@@ -1,0 +1,3 @@
+# Datasets built by these scripts contain journal data: never commit them.
+*.pkl
+*.json
