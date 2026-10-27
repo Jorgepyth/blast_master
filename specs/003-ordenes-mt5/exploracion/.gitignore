@@ -1,0 +1,4 @@
+# Datasets and the option B report contain per-analysis journal data: never commit them.
+*.pkl
+*.json
+opcion_b.md
