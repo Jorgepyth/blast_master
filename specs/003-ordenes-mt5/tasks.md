@@ -28,11 +28,14 @@
 
 ## A. Punto de partida
 
-- [ ] T1. Esqueleto: los módulos vacíos del plan (`config/execution.py`, `core/order_plan.py`,
+- [x] T1. Esqueleto: los módulos vacíos del plan (`config/execution.py`, `core/order_plan.py`,
       `core/execution_rules.py`, `core/execution_status.py`, `core/execution_results.py`,
       `tools/execution_channel.py`, `tools/execution_store.py`, `tools/execution_engine.py`) y
       `tests/test_execution_skeleton.py`, que los importa. (RF: —)
       Hecho cuando: SUITE en verde con `1393 passed, 3 skipped`.
+      **Hecho 2026-10-28:** el test se escribió primero y falló (`ModuleNotFoundError`); después se crearon los
+      ocho módulos, solo con su docstring (qué van a contener y qué RF cubren). `core/` sigue sin `__init__.py`, como
+      hoy. SUITE: `1393 passed, 3 skipped, 511 warnings in 81.32s`; `.data/` no existe antes ni después.
 
 ## B. Configuración y esquema
 
