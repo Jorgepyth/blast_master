@@ -39,11 +39,17 @@
 
 ## B. Configuración y esquema
 
-- [ ] T2. `config/execution.py`: las claves de la tabla "Configuración" de la spec, leídas del `.env`, con sus valores
+- [x] T2. `config/execution.py`: las claves de la tabla "Configuración" de la spec, leídas del `.env`, con sus valores
       por defecto, y su plantilla en `.env.template`. `EXECUTION_MODE` acepta solo `off`, `suggest`, `confirm` o
       `auto` (por defecto `off`); `RISK_PCT` mayor que 1 levanta un error. (RF-11, RF-14)
       Hecho cuando: `tests/test_config_execution.py` cubre los valores por defecto, un modo inválido y `RISK_PCT=1.5`,
       y SUITE en verde.
+      **Hecho 2026-10-28:** tests primero (fallaron al importar). `load_execution_config(env)` es una función pura y
+      `CONFIG` la aplica al entorno real; los tests no recargan el módulo. Los límites de decisiones (D4, D7,
+      D10/D30, D17, D18, D38) aceptan valores iguales o más estrictos y rechazan los más flojos; el resto solo exige
+      números positivos. `COMMISSION_PER_LOT` y `MT5_COMMON_FILES_DIR` sin valor por defecto. `MAGIC_BASE` fijo en el
+      código (protocolo). Las 24 claves están en `.env.template` (test). 36 tests nuevos; SUITE:
+      `1429 passed, 3 skipped, 511 warnings in 141.00s`; `.data/` no existe antes ni después.
 - [ ] T3. `BrokerAccount` (número, servidor, tipo, modo, carpeta del canal = `MT5_COMMON_FILES_DIR/BlastMaster/<número>`).
       Sin `MT5_COMMON_FILES_DIR`, el canal queda desactivado con un error claro, nunca con una ruta inventada.
       (RF-22, RF-62)

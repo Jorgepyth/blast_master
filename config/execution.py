@@ -1,6 +1,176 @@
 """
-config/execution.py — configuración de las órdenes automáticas en la cuenta demo (spec 003; plan.md §1, §2.6).
+config/execution.py — configuración de las órdenes automáticas en la cuenta demo (spec 003, RF-11, RF-14; spec.md
+"Configuración"; plan.md §1, §2.6).
 
-Claves leídas del `.env` con sus valores por defecto y sus topes, y el objeto `BrokerAccount` con los datos de la
-cuenta del broker. Se completa en T2 y T3.
+Las claves se leen del `.env` del repo (anclado vía `__file__`, como `config/auto_resolution.py`) con sus valores por
+defecto. Los límites que vienen de decisiones del usuario (D4, D7, D10/D30, D17, D18, D38) se pueden ajustar más
+estrictos, nunca más flojos: un valor más flojo es un error y el sistema no arranca (RF-11).
+
+`load_execution_config(env)` es una función pura sobre un diccionario, para que los tests no tengan que recargar el
+módulo; `CONFIG` es esa misma función aplicada al entorno real al importar. El objeto `BrokerAccount` se agrega en T3.
 """
+import os
+from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
+from typing import Callable, Dict, Mapping, Optional, Tuple
+
+from dotenv import load_dotenv
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+load_dotenv(dotenv_path=os.path.join(ROOT_DIR, ".env"))
+
+EXECUTION_MODES = ("off", "suggest", "confirm", "auto")
+DEFAULT_DEMO_SERVER = "ICMarketsSC-Demo"
+DEFAULT_METAEDITOR_PATH = r"C:\Program Files\MetaTrader 5\MetaEditor64.exe"
+
+# Número mágico de las posiciones (plan.md §2.5). Es parte del protocolo con el programa automático, no se configura:
+# cambiarlo dejaría sin dueño a las posiciones ya abiertas.
+MAGIC_BASE = 300300000000
+
+
+class ExecutionConfigError(ValueError):
+    """Un valor del `.env` inválido o más flojo que una decisión del usuario."""
+
+
+@dataclass(frozen=True)
+class ExecutionConfig:
+    mode: str
+    risk_pct: Decimal
+    risk_cap_tolerance: Decimal
+    max_exposed_analyses: int
+    daily_loss_cap_pct: Decimal
+    weekly_loss_cap_pct: Decimal
+    confirm_window_min: int
+    instruction_max_age_s: int
+    data_max_age_s: int
+    clock_skew_max_s: int
+    account_status_interval_s: int
+    protection_timeout_s: int
+    status_check_timeout_s: int
+    unreconciled_after_h: int
+    spread_max_pct_of_risk: Decimal
+    shadow_limit_expiry_h: int
+    demo_server: str
+    mt5_metaeditor_path: str
+    commission_per_lot: Optional[Decimal] = None   # se confirma en la Etapa 0 (T70)
+    demo_account_login: Optional[str] = None
+    mt5_common_files_dir: Optional[str] = None     # sin valor por defecto (RF-62)
+    notion_origin_property: Optional[str] = None   # Notion recibe el origen solo si existe la propiedad (plan T17)
+    spread_max_price: Mapping[str, Decimal] = field(default_factory=dict)   # percentil 99 del pre-registro (D39)
+    market_hours: Mapping[str, str] = field(default_factory=dict)           # texto por activo; se interpreta en T22
+
+
+def _blank_to_none(raw: Optional[str]) -> Optional[str]:
+    if raw is None:
+        return None
+    raw = raw.strip()
+    return raw or None
+
+
+def _decimal(key: str, raw: str) -> Decimal:
+    try:
+        value = Decimal(raw)
+    except InvalidOperation:
+        raise ExecutionConfigError(f"{key}={raw!r} is not a number") from None
+    if not value.is_finite():
+        raise ExecutionConfigError(f"{key}={raw!r} is not a number")
+    return value
+
+
+def _int(key: str, raw: str) -> int:
+    value = _decimal(key, raw)
+    if value != value.to_integral_value():
+        raise ExecutionConfigError(f"{key}={raw!r} must be a whole number")
+    return int(value)
+
+
+# clave → (atributo, conversión, valor por defecto, tope decidido o None). El tope es inclusivo: se acepta un valor
+# igual o más estricto (más chico) y se rechaza uno más grande.
+_NUMERIC: Tuple[Tuple[str, str, Callable[[str, str], object], str, Optional[str]], ...] = (
+    ("RISK_PCT", "risk_pct", _decimal, "1.0", "1.0"),                       # D4
+    ("RISK_CAP_TOLERANCE", "risk_cap_tolerance", _decimal, "0.05", "0.05"),  # D38
+    ("MAX_EXPOSED_ANALYSES", "max_exposed_analyses", _int, "3", "3"),        # D7
+    ("DAILY_LOSS_CAP_PCT", "daily_loss_cap_pct", _decimal, "3", "3"),        # D10, D30
+    ("WEEKLY_LOSS_CAP_PCT", "weekly_loss_cap_pct", _decimal, "6", "6"),      # D10, D30
+    ("CONFIRM_WINDOW_MIN", "confirm_window_min", _int, "15", "15"),          # D17
+    ("INSTRUCTION_MAX_AGE_S", "instruction_max_age_s", _int, "60", "60"),    # RF-28
+    ("DATA_MAX_AGE_S", "data_max_age_s", _int, "60", "60"),                  # D18
+    ("CLOCK_SKEW_MAX_S", "clock_skew_max_s", _int, "5", None),
+    ("ACCOUNT_STATUS_INTERVAL_S", "account_status_interval_s", _int, "10", None),
+    ("PROTECTION_TIMEOUT_S", "protection_timeout_s", _int, "10", None),
+    ("STATUS_CHECK_TIMEOUT_S", "status_check_timeout_s", _int, "10", None),
+    ("UNRECONCILED_AFTER_H", "unreconciled_after_h", _int, "24", None),
+    ("SPREAD_MAX_PCT_OF_RISK", "spread_max_pct_of_risk", _decimal, "10", None),
+    ("SHADOW_LIMIT_EXPIRY_H", "shadow_limit_expiry_h", _int, "4", None),
+)
+
+
+def _symbol_map(key: str, raw: Optional[str], convert: Callable[[str, str], object]) -> Dict[str, object]:
+    """`SÍMBOLO=valor; SÍMBOLO=valor` → diccionario. Vacío si la clave no está."""
+    out: Dict[str, object] = {}
+    if raw is None:
+        return out
+    for part in raw.split(";"):
+        part = part.strip()
+        if not part:
+            continue
+        symbol, sep, value = part.partition("=")
+        symbol, value = symbol.strip(), value.strip()
+        if not sep or not symbol or not value:
+            raise ExecutionConfigError(f"{key}: {part!r} must look like SYMBOL=value")
+        out[symbol] = convert(key, value)
+    return out
+
+
+def _positive_price(key: str, raw: str) -> Decimal:
+    value = _decimal(key, raw)
+    if value <= 0:
+        raise ExecutionConfigError(f"{key}: {raw!r} must be greater than 0")
+    return value
+
+
+def load_execution_config(env: Mapping[str, str]) -> ExecutionConfig:
+    """La configuración a partir de un entorno (`os.environ` o un diccionario de prueba). Levanta
+    `ExecutionConfigError` ante un valor inválido o más flojo que una decisión del usuario."""
+    get = lambda key: _blank_to_none(env.get(key))  # noqa: E731
+
+    mode = (get("EXECUTION_MODE") or "off").lower()
+    if mode not in EXECUTION_MODES:
+        raise ExecutionConfigError(f"EXECUTION_MODE={mode!r} must be one of {EXECUTION_MODES}")
+
+    values = {"mode": mode}
+    for key, attr, convert, default, cap in _NUMERIC:
+        value = convert(key, get(key) or default)
+        if value <= 0:
+            raise ExecutionConfigError(f"{key}={value} must be greater than 0")
+        if cap is not None and value > convert(key, cap):
+            raise ExecutionConfigError(f"{key}={value} is looser than the decided limit {cap}; only stricter values "
+                                       "are allowed")
+        values[attr] = value
+
+    commission = get("COMMISSION_PER_LOT")
+    if commission is not None:
+        commission = _decimal("COMMISSION_PER_LOT", commission)
+        if commission < 0:
+            raise ExecutionConfigError(f"COMMISSION_PER_LOT={commission} must not be negative")
+
+    return ExecutionConfig(
+        **values,
+        demo_server=get("DEMO_SERVER") or DEFAULT_DEMO_SERVER,
+        mt5_metaeditor_path=get("MT5_METAEDITOR_PATH") or DEFAULT_METAEDITOR_PATH,
+        commission_per_lot=commission,
+        demo_account_login=get("DEMO_ACCOUNT_LOGIN"),
+        mt5_common_files_dir=get("MT5_COMMON_FILES_DIR"),
+        notion_origin_property=get("NOTION_ORIGIN_PROPERTY"),
+        spread_max_price=_symbol_map("SPREAD_MAX_PRICE", get("SPREAD_MAX_PRICE"), _positive_price),
+        market_hours=_symbol_map("MARKET_HOURS", get("MARKET_HOURS"), lambda _key, raw: raw),
+    )
+
+
+# Todas las claves que lee este módulo (las documenta `.env.template`).
+ENV_KEYS = ("EXECUTION_MODE",) + tuple(key for key, *_ in _NUMERIC) + (
+    "COMMISSION_PER_LOT", "SPREAD_MAX_PRICE", "MARKET_HOURS", "DEMO_ACCOUNT_LOGIN", "DEMO_SERVER",
+    "MT5_COMMON_FILES_DIR", "MT5_METAEDITOR_PATH", "NOTION_ORIGIN_PROPERTY",
+)
+
+CONFIG = load_execution_config(os.environ)
