@@ -4,4 +4,4 @@
 |---|---|---|---|
 | 001 | P2 por consenso con el modelo activo D | Cerrada sin implementación (2026-09-24); archivada en `docs/archive/specs/001-p2-consenso-modelo-f/` | — |
 | 002 | Auto-resolución con velas | Cerrada, `verdict: pass` (2026-10-05) | RF-1 a RF-21 (banco de velas, resolvedor, propuestas de los audits, reporte, backfill, export automático, registro del P2 sistemático) |
-| 003 | Órdenes automáticas en la cuenta demo | Spec y plan aprobados (2026-10-28); siguiente: tareas (F5) | RF-1 a RF-63 (plan de orden, modos, topes de riesgo, programa automático en MetaTrader, estado de las órdenes al abrir, conciliación con origen de cada ejecución, registros en paralelo, apagado de emergencia) |
+| 003 | Órdenes automáticas en la cuenta demo | Spec, plan y tareas aprobados (2026-10-28); siguiente: consistencia (F6) | RF-1 a RF-63 (plan de orden, modos, topes de riesgo, programa automático en MetaTrader, estado de las órdenes al abrir, conciliación con origen de cada ejecución, registros en paralelo, apagado de emergencia) |

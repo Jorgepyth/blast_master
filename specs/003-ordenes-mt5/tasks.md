@@ -1,0 +1,343 @@
+# Tareas — Spec 003: órdenes automáticas en la cuenta demo
+
+- **Fecha:** 2026-10-28.
+- **Fase:** F5. **Aprobada por el usuario el 2026-10-28.**
+- **Base:** `spec.md` (aprobada en `1bf527c`) y `plan.md` (aprobado en `3808271`).
+- **Ritmo:** una tarea por turno, con la suite en verde y la salida mostrada (F7). El usuario revisa el cambio de cada
+  tarea antes de la siguiente.
+
+**Convenciones**
+- `WT` = `/home/jorgecg/projects/trading/blast_master/.claude/worktrees/spec-003-ordenes-mt5-b048db`, sin `.data/` ni
+  `.env` reales.
+- **SUITE** = tres pasos, siempre en `WT`:
+  1. `ls -d $WT/.data` debe fallar (no existe);
+  2. `/home/jorgecg/miniconda3/envs/blast_master/bin/python -m pytest -q -p no:cacheprovider`;
+  3. `ls -d $WT/.data` vuelve a fallar después de correr.
+- "En verde" significa `0 failed`, con el conteo de `passed` informado. Referencia de partida: `1392 passed,
+  3 skipped`.
+- La guarda de `tests/conftest.py` (spec 002) ya hace fallar cualquier test que abra algo bajo `.data/` o `/mnt/c/`.
+- **🖐 = tarea manual:** necesita que estés presente o tu aprobación explícita (MetaTrader abierto, datos reales o
+  documentos protegidos).
+- **Ninguna tarea coloca una orden en la cuenta demo.** El comportamiento del programa automático con órdenes se
+  prueba en el probador de estrategias de MetaTrader, que simula. Las órdenes en la demo empiezan en la Etapa 2, con
+  la spec terminada (D3).
+
+## A. Punto de partida
+
+- [ ] T1. Esqueleto: los módulos vacíos del plan (`config/execution.py`, `core/order_plan.py`,
+      `core/execution_rules.py`, `core/execution_status.py`, `core/execution_results.py`,
+      `tools/execution_channel.py`, `tools/execution_store.py`, `tools/execution_engine.py`) y
+      `tests/test_execution_skeleton.py`, que los importa. (RF: —)
+      Hecho cuando: SUITE en verde con `1393 passed, 3 skipped`.
+
+## B. Configuración y esquema
+
+- [ ] T2. `config/execution.py`: las claves de la tabla "Configuración" de la spec, leídas del `.env`, con sus valores
+      por defecto, y su plantilla en `.env.template`. `EXECUTION_MODE` acepta solo `off`, `suggest`, `confirm` o
+      `auto` (por defecto `off`); `RISK_PCT` mayor que 1 levanta un error. (RF-11, RF-14)
+      Hecho cuando: `tests/test_config_execution.py` cubre los valores por defecto, un modo inválido y `RISK_PCT=1.5`,
+      y SUITE en verde.
+- [ ] T3. `BrokerAccount` (número, servidor, tipo, modo, carpeta del canal = `MT5_COMMON_FILES_DIR/BlastMaster/<número>`).
+      Sin `MT5_COMMON_FILES_DIR`, el canal queda desactivado con un error claro, nunca con una ruta inventada.
+      (RF-22, RF-62)
+      Hecho cuando: tests de la carpeta derivada y del caso sin `MT5_COMMON_FILES_DIR`, y SUITE en verde.
+- [ ] T4. Tabla `order_plan` en `tools/database.py`, sin clave foránea, con los dos triggers de solo inserción.
+      (RF-1, RF-49)
+      Hecho cuando: un test sobre `:memory:` inserta un plan, comprueba que `UPDATE` y `DELETE` abortan y que borrar
+      el análisis no toca el plan; SUITE en verde.
+- [ ] T5. Tablas `order_event` (`event_uid` único) y `shadow_signal`, con sus triggers. (RF-37, RF-50)
+      Hecho cuando: tests de inserción, de `event_uid` repetido rechazado y de `UPDATE`/`DELETE` abortados; SUITE en
+      verde.
+- [ ] T6. Columnas `tactical_audit.origin` (por defecto `manual`) y `tactical_audit.order_plan_number`, en el modelo y
+      en el shim de `init_db`. (RF-46)
+      Hecho cuando: un test crea en `tmp_path` una DB con el esquema actual sin esas columnas, corre `init_db` y lee
+      `origin = 'manual'` en las filas que ya estaban; SUITE en verde.
+- [ ] T7. Numeración de planes (índice de la cuenta × 1 000 000 + `id`) y número mágico (`MAGIC_BASE` + plan × 10 +
+      mitad), con su decodificación y el rango propio (`MAGIC_BASE` a `MAGIC_BASE + 10^10`). (RF-35)
+      Hecho cuando: tests con el ejemplo del plan (`1000042` → `300310000421` y `300310000422`) y con los bordes del
+      rango; SUITE en verde.
+
+## C. Cálculo del plan
+
+- [ ] T8. `core/order_plan`: dirección y niveles, con los motivos `choppy`, `no_levels` y
+      `levels_contradict_direction`. (RF-4, RF-5)
+      Hecho cuando: `tests/test_order_plan.py` cubre los tres motivos, la entrada igual al stop y una compra y una
+      venta válidas; SUITE en verde.
+- [ ] T9. Entrada al precio de compra o venta según la dirección, unidad de riesgo, primer objetivo y objetivo de la
+      mitad B, con la regla de las dos mitades al precio de validación. (RF-8, RF-9)
+      Hecho cuando: tests con los dos ejemplos de §3.1 del plan y con un primer objetivo más allá del precio de
+      validación; SUITE en verde.
+- [ ] T10. Tamaño con `Decimal`: riesgo por lote con la comisión de ida y vuelta, redondeo hacia abajo a 2 × el paso,
+      `lot_below_minimum`. (RF-10, RF-11)
+      Hecho cuando: tests con los dos ejemplos de §3.1 (0.0199 → `lot_below_minimum`; 0.0495 → 0.04) y con
+      `0.06 / 0.02` sin error de coma flotante; SUITE en verde.
+- [ ] T11. Entrada de la orden límite en paralelo (mitad de camino entre el precio al guardar y la entrada
+      estructural). (RF-50)
+      Hecho cuando: test con el ejemplo de la spec (precio 7739.70, validación 7770, invalidación 7680 →
+      7723.91); SUITE en verde.
+- [ ] T12. Script de solo lectura `specs/003-ordenes-mt5/exploracion/verify_calculator.py`: compara `core/order_plan`
+      con "siempre a mercado al guardar" de `al_guardar.py`, con el mismo precio de entrada, en los análisis de la
+      exploración. (RF-13)
+      Hecho cuando: el script, corrido sobre una copia de los datos en la carpeta temporal, informa 0 diferencias en
+      los 68 análisis no excluidos y lista los excluidos con su motivo.
+
+## D. Canal y programa automático simulado
+
+- [ ] T13. `tools/execution_channel`: interfaz `Channel` e implementación por archivos; formato `key=value` con
+      `version=1` y `checksum` SHA-256; escritura en archivo temporal y renombre; `unsupported_version`; negativa a
+      escribir bajo `/mnt/c` dentro de los tests. (RF-62, NFR-4)
+      Hecho cuando: tests en `tmp_path` de ida y vuelta, de suma de verificación alterada, de versión desconocida y de
+      la negativa; SUITE en verde.
+- [ ] T14. Escritura de órdenes en `instructions/<plan>.txt`, con `expires_utc` = el menor entre guardado + 15 min y
+      escritura + 60 s. (RF-28)
+      Hecho cuando: test que compara el archivo con el ejemplo de §2.4 del plan y los dos casos de vencimiento; SUITE
+      en verde.
+- [ ] T15. Lectura de `status.txt` (cuenta, contrato, precios, spread, sesiones) y escritura de `symbols.txt`.
+      (RF-7, RF-38)
+      Hecho cuando: test que lee el ejemplo de §2.4 y escribe `symbols.txt` con los activos verificados; SUITE en
+      verde.
+- [ ] T16. Lectura de `events/*.log`: ignora la última línea sin salto, no repite eventos por `uid`. (RF-37)
+      Hecho cuando: tests con una línea cortada a la mitad y con un evento repetido; SUITE en verde.
+- [ ] T17. Pedidos y respuestas: velas de 1 minuto entre dos horas y transacciones desde una hora, con tiempo
+      máximo. (RF-6, RF-38)
+      Hecho cuando: tests de ida y vuelta y de respuesta que no llega; SUITE en verde.
+- [ ] T18. Archivo bandera del apagado de emergencia y registro de control `.data/execution/control_log.jsonl` (solo
+      agregar, con candado). (RF-53, RF-54)
+      Hecho cuando: tests de encender, apagar y registrar en `tmp_path`; SUITE en verde.
+- [ ] T19. Programa automático falso para los tests (`tests/fakes/fake_ea.py`): lee órdenes y escribe estado,
+      eventos y respuestas según un guion. (NFR-2)
+      Hecho cuando: un test de ida y vuelta orden → `placed` → `filled` pasa; SUITE en verde.
+
+## E. Reglas al enviar
+
+- [ ] T20. "El precio ya tocó un nivel" con velas de 1 minuto y la cobertura del intervalo (`level_already_touched`,
+      `touch_unknown`). (RF-6)
+      Hecho cuando: tests de §3.2 del plan: toque en una compra y en una venta, vela que contiene el ancla, hueco
+      durante mercado abierto y falta de cobertura; SUITE en verde.
+- [ ] T21. Edad de los datos y desfase de relojes, con la lectura de la hora de Windows por `powershell.exe`
+      reemplazable en los tests. (RF-19)
+      Hecho cuando: tests de §3.3 del plan (61 s, −6 s, desfase de 6 s, todo en orden); SUITE en verde.
+- [ ] T22. Horario de mercado desde `MARKET_HOURS` o desde las sesiones del estado (`market_closed`). (RF-20, RF-57)
+      Hecho cuando: tests con un sábado, la pausa diaria y un día hábil; SUITE en verde.
+- [ ] T23. Spread: el menor entre el 10% de la unidad y el tope fijo del activo (`spread_too_wide`). (RF-21)
+      Hecho cuando: test con el ejemplo de la revisión 1 (stop de 3.00 y spread 0.55 → no se envía) y con un spread
+      normal; SUITE en verde.
+- [ ] T24. Cuenta demo (modo, número y servidor; dato faltante) y datos del contrato (`not_demo_account`,
+      `contract_mismatch`). (RF-12, RF-22)
+      Hecho cuando: tests con cada dato distinto, uno faltante y la moneda distinta de USD; SUITE en verde.
+- [ ] T25. Activo verificado: contrato `VERIFICADO` y reloj verificado en el banco (`symbol_not_verified`,
+      `clock_not_verified`). (RF-7)
+      Hecho cuando: tests con `status.json` de prueba en `tmp_path`; SUITE en verde.
+- [ ] T26. Exposición: análisis distintos con posición abierta u orden enviada sin resolver en las cuentas de
+      `REAL_ACCOUNTS` (`max_exposure`). (RF-23)
+      Hecho cuando: tests con 2 y 3 análisis expuestos en dos cuentas; SUITE en verde.
+- [ ] T27. Topes en % del balance: balance de referencia reconstruido con las transacciones, día y semana de Guatemala,
+      operación contada el día en que cierra su última mitad, levantamiento semanal hasta el lunes. (RF-24, RF-25,
+      RF-26)
+      Hecho cuando: tests de §3.4 del plan, incluidos una operación cuyas mitades cierran en días distintos, un
+      levantamiento vigente y uno vencido; SUITE en verde.
+- [ ] T28. Duplicados, con la excepción del rechazo de las dos mitades. (RF-27, RF-33)
+      Hecho cuando: tests de §3.5 del plan, incluido el escenario de la revisión 2 (una mitad llenada sin evento
+      anotado); SUITE en verde.
+- [ ] T29. Elegibilidad: sesión de prueba fuera de `REAL_ACCOUNTS` (`test_session`) y análisis retroactivo
+      (`backdated`). (RF-2, RF-3)
+      Hecho cuando: tests con una sesión de prueba, un retroactivo y un análisis normal; SUITE en verde.
+
+## F. Estado y resultados
+
+- [ ] T30. `core/execution_status`: máquina de estados de §3.6 del plan, con `instruction_expired`,
+      `confirmation_expired` y `program offline`. (RF-40, RF-42)
+      Hecho cuando: un test por cada estado de la tabla de RF-40; SUITE en verde.
+- [ ] T31. Alertas de reglas incumplidas: sin stop u objetivo, mitad B fuera de la entrada después del primer
+      objetivo, más de una operación por análisis, riesgo por encima del tope. (RF-41)
+      Hecho cuando: un test por alerta; SUITE en verde.
+- [ ] T32. Criterios de las etapas y bloqueo del modo `auto`. (RF-59, RF-60)
+      Hecho cuando: tests con los criterios de la Etapa 2 incompletos (`auto` trabaja como `confirm`) y completos;
+      SUITE en verde.
+- [ ] T33. `core/execution_results`: resultado combinado en unidades y en % del balance, conciliación con diferencias
+      y `unreconciled` a las 24 h. (RF-44, RF-45)
+      Hecho cuando: tests de §3.8 del plan (dos mitades, una sola en su primer objetivo = +0.5, deslizamiento, una
+      diferencia de comisión); SUITE en verde.
+
+## G. Persistencia y motor
+
+- [ ] T34. `tools/execution_store`: guardar y leer planes y eventos por cuenta, y sumar entre las cuentas de
+      `REAL_ACCOUNTS`. (RF-1, RF-23)
+      Hecho cuando: tests con dos DBs de cuenta en `tmp_path`; SUITE en verde.
+- [ ] T35. `tools/execution_engine`: plan al guardar en los modos `off` y `suggest`, con todas las reglas y su motivo.
+      (RF-1, RF-2, RF-3, RF-14)
+      Hecho cuando: tests con el programa falso: `off` no guarda nada, `suggest` guarda el plan con `suggest_mode`;
+      SUITE en verde.
+- [ ] T36. Camino del modo `confirm`: recálculo al confirmar, vencimiento a los 15 min, rechazo, y la regla del nivel
+      de ansiedad. (RF-15, RF-16, RF-18)
+      Hecho cuando: tests de confirmación a tiempo, a los 16 min y rechazada; SUITE en verde.
+- [ ] T37. Envío: escribir la orden, registrar `sent`, y reintentar dentro de la ventana ante `stale_data`,
+      `spread_too_wide` y `broker_rejected`. (RF-19, RF-21, RF-33)
+      Hecho cuando: tests con el programa falso que responde datos viejos y después frescos; SUITE en verde.
+- [ ] T38. `tools/execution_worker`: proceso de fondo del modo `auto`, lanzado como el export automático. (RF-19,
+      RF-21, RF-33)
+      Hecho cuando: test que lanza el proceso con `Popen` reemplazado y comprueba que termina al enviar o al vencer;
+      SUITE en verde.
+- [ ] T39. Apagado de emergencia en el motor (cancela planes que esperan, bloquea envíos) y levantamiento de la pausa
+      semanal con motivo. (RF-25, RF-53, RF-54)
+      Hecho cuando: tests de envío bloqueado con la bandera y de levantamiento registrado; SUITE en verde.
+- [ ] T40. Ingesta de eventos del programa automático a `order_event` de la cuenta que corresponde, sin repetir.
+      (RF-37, RF-43)
+      Hecho cuando: tests con eventos de dos cuentas y una ingesta repetida; SUITE en verde.
+
+## H. CLI
+
+- [ ] T41. Gancho después de guardar en `flow_new_analysis`: `suggest` muestra el plan y deja la pregunta del Tactical
+      Audit; `confirm` y `auto` la reemplazan. Un error del plan nunca deshace el guardado. (RF-1, RF-17, INV-1,
+      INV-2)
+      Hecho cuando: tests en el estilo de `tests/test_flow_new_analysis.py` en los cuatro modos y con el motor que
+      falla; SUITE en verde.
+- [ ] T42. Pantalla de confirmación: panel con el plan y el tiempo que queda, nivel de ansiedad y justificación si es
+      4 o más. (RF-15, RF-18)
+      Hecho cuando: tests con `inquirer` simulado para ansiedad 3 y 4; SUITE en verde.
+- [ ] T43. Verificación de estado al abrir, antes del menú, con tiempo máximo de 10 s. (RF-40, RF-41, RF-42)
+      Hecho cuando: tests del comando `start` con planes en distintos estados, con el programa fuera de línea y con el
+      tiempo máximo vencido (el menú igual aparece); SUITE en verde.
+- [ ] T44. Pedido del motivo de una intervención manual al abrir. (RF-43)
+      Hecho cuando: tests con motivo cargado (desaparece la alerta) y omitido (la alerta sigue); SUITE en verde.
+- [ ] T45. Grupo de comandos `orders`: `status`, `kill-switch`, `lift-weekly-pause`, `record-test`, `stage`. (RF-25,
+      RF-53, RF-59)
+      Hecho cuando: tests con `CliRunner` y los códigos de salida de §4.1 del plan; SUITE en verde.
+- [ ] T46. Opción "[O] Orders" en el menú principal, con las mismas acciones. (RF-53, RF-59)
+      Hecho cuando: test de navegación del menú hasta el estado y vuelta; SUITE en verde.
+- [ ] T47. Bloqueo de la purga de un análisis con un plan enviado. (RF-49)
+      Hecho cuando: tests de purga bloqueada y de purga permitida (plan no enviado, que queda como historial); SUITE en
+      verde.
+- [ ] T48. La reparación del Tactical Audit no ofrece filas `demo_auto`. (RF-47)
+      Hecho cuando: test en el estilo de `tests/test_repair_analysis_audits.py` con una fila manual y una
+      `demo_auto`; SUITE en verde.
+
+## I. Conciliación, reportes y Notion
+
+- [ ] T49. Conciliación con las transacciones de la cuenta y fila `demo_auto` en el Tactical Audit, una sola por
+      operación, con la tabla de §2.2 del plan. (RF-44, RF-45, RF-46)
+      Hecho cuando: tests con dos mitades, una sola, una diferencia de precio y una conciliación repetida (no duplica);
+      SUITE en verde.
+- [ ] T50. Flujo de juicio de una operación automática: lección y emociones sobre su propia fila, sin gates de
+      entrada y sin crear filas. (RF-47)
+      Hecho cuando: test que edita la lección de una fila `demo_auto` y comprueba que no hay filas nuevas; SUITE en
+      verde.
+- [ ] T51. Reportes: `origin` en `tools/report_data.py` y en las columnas de segmento de `core/analytics_engine.py`.
+      (RF-46)
+      Hecho cuando: test con filas manuales y `demo_auto` que muestra los totales en dinero por origen; SUITE en verde.
+- [ ] T52. Notion: la propiedad de origen solo si `NOTION_ORIGIN_PROPERTY` está configurada. (RF-46)
+      Hecho cuando: tests con `requests_mock` con y sin la clave; SUITE en verde.
+
+## J. Registros en paralelo
+
+- [ ] T53. `tools/execution_shadow`: orden límite en paralelo con vencimiento de 4 h y sin vencimiento, con el motor
+      de la simulación de referencia. (RF-50)
+      Hecho cuando: tests con velas de prueba (se llena, se cancela por el objetivo, vence); SUITE en verde.
+- [ ] T54. Edge mixto y O2 desde los registros del P0 y el P2, ocultos. (RF-51)
+      Hecho cuando: tests del cálculo y un test que recorre las salidas del CLI y no encuentra `mixed_edge` ni `o2`;
+      SUITE en verde.
+- [ ] T55. Resultado medido de cada plan y gancho en el catch-up de `tools/candle_sync.py`. (RF-52)
+      Hecho cuando: test del catch-up con un export fusionado falso que agrega los registros una sola vez; SUITE en
+      verde.
+
+## K. Guarda y backup
+
+- [ ] T56. `tests/test_broker_write_guard.py`: falla si algún archivo fuera del módulo de esta spec escribe órdenes
+      del canal o contiene una función de envío de órdenes. (RF-62)
+      Hecho cuando: el test pasa sobre el repo y falla sobre un archivo de prueba que viola la regla; SUITE en verde.
+- [ ] T57. `tools/backup.py` incluye `.data/execution/`. (NFR-1)
+      Hecho cuando: test en el estilo de `tests/test_backup.py` que lista el artefacto nuevo; SUITE en verde.
+
+## L. Programa automático en MetaTrader 🖐
+
+Se valida en el probador de estrategias, que simula. Ninguna de estas tareas coloca una orden en la cuenta demo.
+
+- [ ] T58. 🖐 Esqueleto de `mt5/BlastMasterExecutor.mq5` y `tools/ea_deploy.py` (copia a `MQL5/Experts/BlastMaster/`
+      y compilación con `MetaEditor64.exe`). (RF-61)
+      Hecho cuando: `orders deploy-ea` muestra la compilación con 0 errores.
+- [ ] T59. 🖐 Al arrancar: una sola copia, cuenta demo, número de cuenta; rango propio de números mágicos. (RF-22,
+      RF-35)
+      Hecho cuando: con el programa en un gráfico, una segunda copia no arranca y queda el motivo en el log de
+      MetaTrader.
+- [ ] T60. 🖐 Estado cada 10 s: activos de `symbols.txt`, sesiones, datos del contrato, precios, spread, horas en UTC
+      y latido. (RF-12, RF-38, RF-57)
+      Hecho cuando: `orders status` lee el estado con edad menor a 10 s y los datos coinciden con
+      `exploracion/mt5_probe.py`.
+- [ ] T61. 🖐 Pedidos y respuestas: velas de 1 minuto y transacciones. (RF-38)
+      Hecho cuando: un pedido desde WSL devuelve las velas de la última hora de XAUUSD y coinciden con
+      `copy_rates_range`.
+- [ ] T62. 🖐 Lectura de órdenes con suma de verificación y versión, y la lista de verificaciones de RF-28, sin
+      colocar. (RF-6, RF-27, RF-28, RF-53)
+      Hecho cuando: en el probador, una orden válida pasa todas las verificaciones; una vencida, una con la bandera,
+      una procesada y una de otra cuenta se rechazan con su motivo.
+- [ ] T63. 🖐 Colocación de las dos mitades con stop y objetivo, y cierre si no quedan protegidas en 10 s. (RF-29)
+      Hecho cuando: en el probador, las dos posiciones aparecen con stop y objetivo; con stop forzado a fallar, la
+      posición se cierra y queda `protection_failed`.
+- [ ] T64. 🖐 Gestión de la mitad B: stop a la entrada o `breakeven_missed`. (RF-30)
+      Hecho cuando: en el probador, un caso con el precio del lado bueno mueve el stop y uno con el precio pasado de la
+      entrada cierra la mitad B.
+- [ ] T65. 🖐 Mitad sola y reinicio: reconstrucción desde posiciones, transacciones y eventos; revisión de velas desde
+      el último latido; sin cierre por fin de semana. (RF-34, RF-36, RF-39)
+      Hecho cuando: en el probador, reiniciar el programa con una operación abierta no duplica nada y retoma la
+      gestión.
+- [ ] T66. 🖐 Eventos: deslizamiento, llenado parcial, rechazo, stop, objetivo final, intervención manual y cierre
+      forzado por el broker. (RF-31, RF-32, RF-33, RF-37, RF-43)
+      Hecho cuando: en el probador, cada caso que el probador permita deja su evento, y la ingesta de T40 los lee.
+- [ ] T67. 🖐 Golden master: `tools/golden_master.py` arma el calendario histórico y compara el resultado del
+      probador con la simulación. (RF-61)
+      Hecho cuando: la diferencia por análisis es 0 en los análisis sin toques dentro del spread, y cada caso restante
+      queda listado con su explicación.
+
+## M. Etapa 0 🖐
+
+- [ ] T68. 🖐 `windows_export/measure_spread.py` y `tools/spread_report.py`; medición con al menos 10 días de ticks.
+      (RF-56)
+      Hecho cuando: existe `.data/reports/spread_<fecha>.md` con los percentiles 95 y 99 por activo y por hora.
+- [ ] T69. 🖐 Horarios de mercado desde las sesiones del estado, guardados en la configuración. (RF-57)
+      Hecho cuando: `MARKET_HOURS` tiene los cuatro activos y el test de T22 pasa con esos valores.
+- [ ] T70. 🖐 Comisión por lote de la cuenta demo y si el broker acepta stop y objetivo adjuntos en una orden a
+      mercado. (Dependencias)
+      Hecho cuando: `COMMISSION_PER_LOT` está en el `.env` y la spec anota las dos respuestas con su fecha.
+- [ ] T71. 🖐 Pre-registro `docs/preregistro-ordenes-demo.md`, con los topes de spread medidos (D39), los criterios
+      de D33 y la zona intermedia. (RF-55)
+      Hecho cuando: aprobado por el usuario y comiteado antes de pasar a `suggest`.
+- [ ] T72. 🖐 Adenda en `docs/p0-reglas-opcion2.md` y `tools/p0_level_drift.py`. (RF-58)
+      Hecho cuando: la adenda está aprobada y comiteada, y el reporte de deriva corre en solo lectura sobre las DBs
+      reales.
+- [ ] T73. 🖐 Migración de las DBs reales: ensayo sobre copias, backup y aprobación. (NFR-1)
+      Hecho cuando: las cuatro DBs tienen las tablas y columnas nuevas, `PRAGMA integrity_check` da `ok` y el backup
+      queda en `.data/archives/`.
+- [ ] T74. 🖐 Excepción de `CLAUDE.md` (§9 del documento, limitada a la cuenta demo). (RF-63)
+      Hecho cuando: el usuario aprueba el texto y se comitea.
+
+## N. Validación
+
+- [ ] T75. Validación final: recorrido RF por RF, INV e NFR; incluye que el Efficiency Audit no cambió. (Todos;
+      RF-48)
+      Hecho cuando: `validation.md` da veredicto por cada RF citando su test o su evidencia, y SUITE en verde.
+
+## Trazabilidad RF → Tarea
+
+| RF | Tareas | RF | Tareas | RF | Tareas |
+|---|---|---|---|---|---|
+| RF-1 | T4, T34, T35, T41 | RF-22 | T3, T24, T59 | RF-43 | T40, T44, T66 |
+| RF-2 | T29, T35 | RF-23 | T26, T34 | RF-44 | T33, T49 |
+| RF-3 | T29, T35 | RF-24 | T27 | RF-45 | T33, T49 |
+| RF-4 | T8 | RF-25 | T27, T39, T45 | RF-46 | T6, T49, T51, T52 |
+| RF-5 | T8 | RF-26 | T27 | RF-47 | T48, T50 |
+| RF-6 | T17, T20, T62 | RF-27 | T28, T62 | RF-48 | T75 |
+| RF-7 | T15, T25 | RF-28 | T14, T62 | RF-49 | T4, T47 |
+| RF-8 | T9 | RF-29 | T63 | RF-50 | T5, T11, T53 |
+| RF-9 | T9 | RF-30 | T64 | RF-51 | T54 |
+| RF-10 | T10 | RF-31 | T66 | RF-52 | T55 |
+| RF-11 | T2, T10 | RF-32 | T66 | RF-53 | T18, T39, T45, T46, T62 |
+| RF-12 | T24, T60 | RF-33 | T28, T37, T38, T66 | RF-54 | T18, T39 |
+| RF-13 | T12 | RF-34 | T65 | RF-55 | T71 |
+| RF-14 | T2, T35 | RF-35 | T7, T59 | RF-56 | T68 |
+| RF-15 | T36, T42 | RF-36 | T65 | RF-57 | T22, T60, T69 |
+| RF-16 | T36 | RF-37 | T5, T16, T40, T66 | RF-58 | T72 |
+| RF-17 | T41 | RF-38 | T15, T17, T60, T61 | RF-59 | T32, T45, T46 |
+| RF-18 | T36, T42 | RF-39 | T65 | RF-60 | T32 |
+| RF-19 | T21, T37, T38 | RF-40 | T30, T43 | RF-61 | T58, T67 |
+| RF-20 | T22 | RF-41 | T31, T43 | RF-62 | T3, T13, T56 |
+| RF-21 | T23, T37, T38 | RF-42 | T30, T43 | RF-63 | T74 |
