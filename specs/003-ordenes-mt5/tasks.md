@@ -21,6 +21,10 @@
 - **Ninguna tarea coloca una orden en la cuenta demo.** El comportamiento del programa automático con órdenes se
   prueba en el probador de estrategias de MetaTrader, que simula. Las órdenes en la demo empiezan en la Etapa 2, con
   la spec terminada (D3).
+- **Ninguna tarea corre el CLI en `WT`:** abrirlo crea `.data/` (CLAUDE.md). Las comprobaciones con MetaTrader usan
+  programas sueltos (`python -m tools.…`), que no abren blast_master; el CLI se prueba con `CliRunner` en los tests.
+- **La rama no se integra al checkout principal antes de T73** (consistencia, K3): `init_db` migra cada DB al
+  abrirla, y la migración de las DBs reales tiene que pasar antes por las tres puertas.
 
 ## A. Punto de partida
 
@@ -92,10 +96,10 @@
       escritura + 60 s. (RF-28)
       Hecho cuando: test que compara el archivo con el ejemplo de §2.4 del plan y los dos casos de vencimiento; SUITE
       en verde.
-- [ ] T15. Lectura de `status.txt` (cuenta, contrato, precios, spread, sesiones) y escritura de `symbols.txt`.
-      (RF-7, RF-38)
-      Hecho cuando: test que lee el ejemplo de §2.4 y escribe `symbols.txt` con los activos verificados; SUITE en
-      verde.
+- [ ] T15. Lectura de `status.txt` (cuenta, contrato, precios, spread, sesiones), escritura de `symbols.txt` y el
+      programa suelto `python -m tools.execution_channel status`. (RF-7, RF-38)
+      Hecho cuando: test que lee el ejemplo de §2.4 y escribe `symbols.txt` con la lista de activos que recibe (qué
+      activo está verificado lo decide T25); SUITE en verde.
 - [ ] T16. Lectura de `events/*.log`: ignora la última línea sin salto, no repite eventos por `uid`. (RF-37)
       Hecho cuando: tests con una línea cortada a la mitad y con un evento repetido; SUITE en verde.
 - [ ] T17. Pedidos y respuestas: velas de 1 minuto entre dos horas y transacciones desde una hora, con tiempo
@@ -126,11 +130,11 @@
       `contract_mismatch`). (RF-12, RF-22)
       Hecho cuando: tests con cada dato distinto, uno faltante y la moneda distinta de USD; SUITE en verde.
 - [ ] T25. Activo verificado: contrato `VERIFICADO` y reloj verificado en el banco (`symbol_not_verified`,
-      `clock_not_verified`). (RF-7)
-      Hecho cuando: tests con `status.json` de prueba en `tmp_path`; SUITE en verde.
-- [ ] T26. Exposición: análisis distintos con posición abierta u orden enviada sin resolver en las cuentas de
-      `REAL_ACCOUNTS` (`max_exposure`). (RF-23)
-      Hecho cuando: tests con 2 y 3 análisis expuestos en dos cuentas; SUITE en verde.
+      `clock_not_verified`), y la lista de activos verificados que se escribe en `symbols.txt` con T15. (RF-7)
+      Hecho cuando: tests con `status.json` de prueba en `tmp_path`, incluido uno que arma la lista; SUITE en verde.
+- [ ] T26. Exposición: análisis distintos con posición abierta u orden enviada sin resolver (`max_exposure`). Es una
+      función pura sobre los estados que recibe; la lectura de las DBs de `REAL_ACCOUNTS` llega en T34. (RF-23)
+      Hecho cuando: tests con 2 y 3 análisis expuestos, de dos cuentas, en datos de prueba; SUITE en verde.
 - [ ] T27. Topes en % del balance: balance de referencia reconstruido con las transacciones, día y semana de Guatemala,
       operación contada el día en que cierra su última mitad, levantamiento semanal hasta el lunes. (RF-24, RF-25,
       RF-26)
@@ -151,7 +155,8 @@
 - [ ] T31. Alertas de reglas incumplidas: sin stop u objetivo, mitad B fuera de la entrada después del primer
       objetivo, más de una operación por análisis, riesgo por encima del tope. (RF-41)
       Hecho cuando: un test por alerta; SUITE en verde.
-- [ ] T32. Criterios de las etapas y bloqueo del modo `auto`. (RF-59, RF-60)
+- [ ] T32. Criterios de las etapas y bloqueo del modo `auto`. Función pura sobre los conteos que recibe; los conteos
+      reales de órdenes conciliadas llegan con T49. (RF-59, RF-60)
       Hecho cuando: tests con los criterios de la Etapa 2 incompletos (`auto` trabaja como `confirm`) y completos;
       SUITE en verde.
 - [ ] T33. `core/execution_results`: resultado combinado en unidades y en % del balance, conciliación con diferencias
@@ -191,7 +196,8 @@
       Audit; `confirm` y `auto` la reemplazan. Un error del plan nunca deshace el guardado. (RF-1, RF-17, INV-1,
       INV-2)
       Hecho cuando: tests en el estilo de `tests/test_flow_new_analysis.py` en los cuatro modos y con el motor que
-      falla; SUITE en verde.
+      falla; `tests/test_tactical_tier_gate.py`, `tests/test_emotional_gate.py`, `tests/test_stop_deviation_journal.py`
+      y `tests/test_icd_consolidation.py` pasan sin cambios (INV-3); SUITE en verde.
 - [ ] T42. Pantalla de confirmación: panel con el plan y el tiempo que queda, nivel de ansiedad y justificación si es
       4 o más. (RF-15, RF-18)
       Hecho cuando: tests con `inquirer` simulado para ansiedad 3 y 4; SUITE en verde.
@@ -243,8 +249,9 @@
 ## K. Guarda y backup
 
 - [ ] T56. `tests/test_broker_write_guard.py`: falla si algún archivo fuera del módulo de esta spec escribe órdenes
-      del canal o contiene una función de envío de órdenes. (RF-62)
-      Hecho cuando: el test pasa sobre el repo y falla sobre un archivo de prueba que viola la regla; SUITE en verde.
+      del canal o contiene una función de envío de órdenes, o si `MetaTrader5` aparece en `requirements.txt`. (RF-62,
+      INV-6)
+      Hecho cuando: el test pasa sobre el repo y falla sobre un archivo de prueba que viola cada regla; SUITE en verde.
 - [ ] T57. `tools/backup.py` incluye `.data/execution/`. (NFR-1)
       Hecho cuando: test en el estilo de `tests/test_backup.py` que lista el artefacto nuevo; SUITE en verde.
 
@@ -254,15 +261,15 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
 
 - [ ] T58. 🖐 Esqueleto de `mt5/BlastMasterExecutor.mq5` y `tools/ea_deploy.py` (copia a `MQL5/Experts/BlastMaster/`
       y compilación con `MetaEditor64.exe`). (RF-61)
-      Hecho cuando: `orders deploy-ea` muestra la compilación con 0 errores.
+      Hecho cuando: `python -m tools.ea_deploy` muestra la compilación con 0 errores.
 - [ ] T59. 🖐 Al arrancar: una sola copia, cuenta demo, número de cuenta; rango propio de números mágicos. (RF-22,
       RF-35)
       Hecho cuando: con el programa en un gráfico, una segunda copia no arranca y queda el motivo en el log de
       MetaTrader.
 - [ ] T60. 🖐 Estado cada 10 s: activos de `symbols.txt`, sesiones, datos del contrato, precios, spread, horas en UTC
       y latido. (RF-12, RF-38, RF-57)
-      Hecho cuando: `orders status` lee el estado con edad menor a 10 s y los datos coinciden con
-      `exploracion/mt5_probe.py`.
+      Hecho cuando: `python -m tools.execution_channel status` lee el estado con edad menor a 10 s y los datos
+      coinciden con `exploracion/mt5_probe.py`.
 - [ ] T61. 🖐 Pedidos y respuestas: velas de 1 minuto y transacciones. (RF-38)
       Hecho cuando: un pedido desde WSL devuelve las velas de la última hora de XAUUSD y coinciden con
       `copy_rates_range`.
@@ -282,21 +289,29 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       gestión.
 - [ ] T66. 🖐 Eventos: deslizamiento, llenado parcial, rechazo, stop, objetivo final, intervención manual y cierre
       forzado por el broker. (RF-31, RF-32, RF-33, RF-37, RF-43)
-      Hecho cuando: en el probador, cada caso que el probador permita deja su evento, y la ingesta de T40 los lee.
+      Hecho cuando:
+      - en el probador, estos casos dejan su evento y la ingesta de T40 los lee: stop, objetivo final, primer
+        objetivo con el stop de la mitad B movido a la entrada, `breakeven_missed`, y un rechazo forzado con un tamaño
+        por encima del máximo del símbolo;
+      - el deslizamiento, el llenado parcial, la intervención manual y el cierre forzado por falta de margen, que el
+        probador no reproduce, quedan cubiertos por los tests con el programa simulado (T19) y, la intervención
+        manual, por las pruebas a propósito de la Etapa 2 que lista el requisito 59.
 - [ ] T67. 🖐 Golden master: `tools/golden_master.py` arma el calendario histórico y compara el resultado del
       probador con la simulación. (RF-61)
-      Hecho cuando: la diferencia por análisis es 0 en los análisis sin toques dentro del spread, y cada caso restante
-      queda listado con su explicación.
+      Hecho cuando: la diferencia por análisis es 0 en los análisis sin toques dentro del spread, cada caso restante
+      queda listado con su explicación en `Common\Files\BlastMaster\tester\golden_comparison.csv`, y el resumen sin
+      ids queda en `exploracion/golden_master_<fecha>.md`.
 
 ## M. Etapa 0 🖐
 
 - [ ] T68. 🖐 `windows_export/measure_spread.py` y `tools/spread_report.py`; medición con al menos 10 días de ticks.
       (RF-56)
-      Hecho cuando: existe `.data/reports/spread_<fecha>.md` con los percentiles 95 y 99 por activo y por hora.
+      Hecho cuando: los resúmenes están en `MT5Exports\_spread\<corrida>\` y existe `exploracion/spread_<fecha>.md` con
+      los percentiles 95 y 99 por activo y por hora.
 - [ ] T69. 🖐 Horarios de mercado desde las sesiones del estado, guardados en la configuración. (RF-57)
       Hecho cuando: `MARKET_HOURS` tiene los cuatro activos y el test de T22 pasa con esos valores.
 - [ ] T70. 🖐 Comisión por lote de la cuenta demo y si el broker acepta stop y objetivo adjuntos en una orden a
-      mercado. (Dependencias)
+      mercado. (RF-10, RF-29)
       Hecho cuando: `COMMISSION_PER_LOT` está en el `.env` y la spec anota las dos respuestas con su fecha.
 - [ ] T71. 🖐 Pre-registro `docs/preregistro-ordenes-demo.md`, con los topes de spread medidos (D39), los criterios
       de D33 y la zona intermedia. (RF-55)
@@ -304,9 +319,14 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
 - [ ] T72. 🖐 Adenda en `docs/p0-reglas-opcion2.md` y `tools/p0_level_drift.py`. (RF-58)
       Hecho cuando: la adenda está aprobada y comiteada, y el reporte de deriva corre en solo lectura sobre las DBs
       reales.
-- [ ] T73. 🖐 Migración de las DBs reales: ensayo sobre copias, backup y aprobación. (NFR-1)
-      Hecho cuando: las cuatro DBs tienen las tablas y columnas nuevas, `PRAGMA integrity_check` da `ok` y el backup
-      queda en `.data/archives/`.
+- [ ] T73. 🖐 Migración de las DBs reales con `python -m tools.migrate_execution_schema`, desde `WT`: ensayo sobre
+      copias, backup y aprobación. (NFR-1)
+      Hecho cuando: el programa tiene su test sobre DBs de prueba en `tmp_path` (SUITE en verde); el ensayo sobre
+      copias de las reales sale bien; y, con tu aprobación, las cuatro DBs tienen las tablas y columnas nuevas,
+      `PRAGMA integrity_check` da `ok` y el backup queda en `.data/archives/`.
+- [ ] T73b. 🖐 Integrar la rama al checkout principal, solo después de T73 y con tu aprobación. (NFR-1)
+      Hecho cuando: el checkout principal tiene la rama integrada y, al abrir `trading`, el esquema de las cuatro DBs
+      no cambia (`PRAGMA table_info` igual antes y después), porque ya estaban migradas en T73.
 - [ ] T74. 🖐 Excepción de `CLAUDE.md` (§9 del documento, limitada a la cuenta demo). (RF-63)
       Hecho cuando: el usuario aprueba el texto y se comitea.
 
@@ -327,9 +347,9 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
 | RF-5 | T8 | RF-26 | T27 | RF-47 | T48, T50 |
 | RF-6 | T17, T20, T62 | RF-27 | T28, T62 | RF-48 | T75 |
 | RF-7 | T15, T25 | RF-28 | T14, T62 | RF-49 | T4, T47 |
-| RF-8 | T9 | RF-29 | T63 | RF-50 | T5, T11, T53 |
+| RF-8 | T9 | RF-29 | T63, T70 | RF-50 | T5, T11, T53 |
 | RF-9 | T9 | RF-30 | T64 | RF-51 | T54 |
-| RF-10 | T10 | RF-31 | T66 | RF-52 | T55 |
+| RF-10 | T10, T70 | RF-31 | T66 | RF-52 | T55 |
 | RF-11 | T2, T10 | RF-32 | T66 | RF-53 | T18, T39, T45, T46, T62 |
 | RF-12 | T24, T60 | RF-33 | T28, T37, T38, T66 | RF-54 | T18, T39 |
 | RF-13 | T12 | RF-34 | T65 | RF-55 | T71 |

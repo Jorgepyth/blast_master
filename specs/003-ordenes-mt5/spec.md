@@ -3,7 +3,8 @@
 - **Ruta:** Estándar (F2 a F8). La constitución (`docs/constitution.md`) ya existe; F0 y F1 no corren.
 - **Fecha:** 2026-10-27. Versión 3 (2026-10-28): incorpora dos revisiones externas, verificadas contra el código (19
   hallazgos de la primera y 8 de la segunda), y las decisiones D27 a D39. Incluye lo verificado en MetaTrader el 2026-10-28. **Aprobada por el usuario el
-  2026-10-28.**
+  2026-10-28.** Ajustes aprobados el mismo día tras el chequeo de consistencia (F6): una prueba más en RF-59 y el
+  motivo `unsupported_version`.
 - **Base:** `b422261` (documento de entrada), `33d1d32` (simulación de referencia), `4d5a6fc` (exploración del tipo de
   orden).
 - **Fuentes, en orden de prioridad:**
@@ -441,7 +442,7 @@ las reglas funcionan fuera de muestra. La cuenta real queda para una spec futura
   |---|---|---|
   | 0 | — | RF-55 a RF-58 terminados |
   | 1 | `suggest` | 10 planes seguidos revisados por el operador contra un cálculo a mano, sin diferencias (D32) |
-  | 2 | `confirm` (cuenta demo) | 30 órdenes conciliadas sin diferencias, y estas pruebas hechas a propósito con el usuario presente: apagado de emergencia, reinicio de MetaTrader con una operación abierta, orden duplicada, rechazo del broker, mitad sola, `breakeven_missed`, posición ajena en la cuenta, cambio de cuenta en MetaTrader y una segunda copia del programa |
+  | 2 | `confirm` (cuenta demo) | 30 órdenes conciliadas sin diferencias, y estas pruebas hechas a propósito con el usuario presente: apagado de emergencia, reinicio de MetaTrader con una operación abierta, orden duplicada, rechazo del broker, mitad sola, `breakeven_missed`, posición ajena en la cuenta, cambio de cuenta en MetaTrader, una segunda copia del programa y una intervención manual sobre una posición del programa |
   | 3 | `auto` (cuenta demo) | Fase de validación: cerca de 100 operaciones, con los criterios del pre-registro |
 
 - **RF-60:** EL SISTEMA no permitirá el modo `auto` mientras no se cumplan los criterios de la Etapa 2 (D34).
@@ -483,6 +484,7 @@ Todo plan sin orden guarda uno de estos motivos. Ninguno bloquea el guardado del
 | `kill_switch` | Apagado de emergencia activo |
 | `confirmation_expired` / `declined_by_operator` | Sin confirmación en 15 minutos, o rechazado |
 | `instruction_expired` / `already_processed` | El programa automático recibió una orden vencida o ya procesada |
+| `unsupported_version` | El programa automático recibió una orden con una versión del formato que no conoce |
 | `insufficient_margin` / `volume_above_max` | Sin margen libre o tamaño por encima del máximo del símbolo |
 | `broker_rejected` | El broker rechazó las dos mitades (con su motivo) |
 | `suggest_mode` | Modo `suggest`: el plan nunca se envía |

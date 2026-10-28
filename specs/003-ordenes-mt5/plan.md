@@ -36,15 +36,16 @@
 | `core/execution_rules.py` (nuevo) | Reglas puras al enviar: toque de nivel en velas de 1 minuto, edad de los datos y desfase de relojes, horario de mercado, spread, cuenta demo, contrato, exposición, topes diario y semanal con balance reconstruido, duplicados, vencimiento de la orden | RF-6, RF-7, RF-12, RF-16, RF-19 a RF-27, RF-28 (lado Python) |
 | `core/execution_status.py` (nuevo) | Estado de cada plan derivado de sus eventos (máquina de estados), alertas de reglas incumplidas, criterios de las etapas | RF-40 a RF-42, RF-59, RF-60 |
 | `core/execution_results.py` (nuevo) | Resultado combinado de una operación en unidades de riesgo y en % del balance, conciliación contra las transacciones de la cuenta | RF-44, RF-45, RF-52 |
-| `tools/execution_channel.py` (nuevo) | Interfaz `Channel` del intercambio con el programa automático y su implementación por archivos (T27): escritura atómica de órdenes, lectura del estado, lectura de eventos ignorando la línea incompleta, pedidos y respuestas, archivo bandera; se niega a escribir bajo `/mnt/c` dentro de los tests | RF-17, RF-38, RF-53, RF-62, NFR-4 |
+| `tools/execution_channel.py` (nuevo) | Interfaz `Channel` del intercambio con el programa automático y su implementación por archivos (T27): escritura atómica de órdenes, lectura del estado, lectura de eventos ignorando la línea incompleta, pedidos y respuestas, archivo bandera; se niega a escribir bajo `/mnt/c` dentro de los tests. Se corre suelto con `python -m tools.execution_channel status`, sin abrir blast_master | RF-17, RF-38, RF-53, RF-62, NFR-4 |
 | `tools/execution_store.py` (nuevo) | Tablas nuevas de cada DB de cuenta (solo inserción), suma entre las cuentas de `REAL_ACCOUNTS`, registro de control global en `.data/execution/` | RF-1, RF-23 a RF-25, RF-49, NFR-1 |
 | `tools/execution_engine.py` (nuevo) | Orquestación: plan al guardar, modos, confirmación con ventana de 15 min, envío, reintentos, apagado de emergencia, levantamiento de la pausa semanal | RF-1 a RF-3, RF-14 a RF-27, RF-33, RF-53, RF-54 |
 | `tools/execution_worker.py` (nuevo) | Proceso de fondo que reintenta un envío del modo `auto` hasta enviarlo o hasta que venza la ventana | RF-19, RF-21, RF-33 (en `auto`) |
 | `tools/execution_reconcile.py` (nuevo) | Ingesta de eventos del programa automático a `order_event`, conciliación con las transacciones de la cuenta, fila `demo_auto` en el Tactical Audit, motivo de intervención manual | RF-43 a RF-46 |
 | `tools/execution_shadow.py` (nuevo) | Registros en paralelo (orden límite, edge mixto, O2) y resultado medido de cada plan con las velas del banco; corre en el catch-up después de cada export fusionado | RF-50 a RF-52 |
-| `tools/ea_deploy.py` (nuevo) | Copia del programa automático a `MQL5/Experts/BlastMaster/` y compilación con `MetaEditor64.exe` por `powershell.exe`, leyendo el log de compilación | RF-61 (preparación), Dependencias |
-| `tools/spread_report.py` (nuevo) | Lanza la medición del spread con ticks en Windows y arma el reporte por activo y hora (percentiles 95 y 99) | RF-56 |
-| `tools/golden_master.py` (nuevo) | Arma el calendario histórico de órdenes para el probador de estrategias y compara su resultado, análisis por análisis, con la simulación | RF-61 |
+| `tools/ea_deploy.py` (nuevo) | Copia del programa automático a `MQL5/Experts/BlastMaster/` y compilación con `MetaEditor64.exe` por `powershell.exe`, leyendo el log de compilación. Se corre suelto con `python -m tools.ea_deploy` | RF-61 (preparación), Dependencias |
+| `tools/spread_report.py` (nuevo) | Lanza la medición del spread con ticks en Windows y arma el reporte por activo y hora (percentiles 95 y 99). Se corre suelto con `python -m tools.spread_report --days N` | RF-56 |
+| `tools/golden_master.py` (nuevo) | Arma el calendario histórico de órdenes para el probador de estrategias y compara su resultado, análisis por análisis, con la simulación. Se corre suelto con `python -m tools.golden_master` | RF-61 |
+| `tools/migrate_execution_schema.py` (nuevo) | Migración de las cuatro DBs reales con las tres puertas (ensayo sobre copias, backup, aprobación), desde un programa suelto, antes de integrar la rama al checkout principal (T30) | NFR-1 |
 | `tools/p0_level_drift.py` (nuevo) | Reporte de solo lectura de la distancia mediana a los niveles antes y después del inicio de las Etapas 1 y 2 | RF-58 |
 | `tools/database.py` (cambio) | Tablas `order_plan`, `order_event`, `shadow_signal` (solo inserción, sin clave foránea); columnas `tactical_audit.origin` (por defecto `manual`) y `tactical_audit.order_plan_number`; shim aditivo | RF-45, RF-46, RF-49, NFR-1 |
 | `tools/notion_sync.py` (cambio) | Propiedad de origen en la página táctica, solo si `NOTION_ORIGIN_PROPERTY` está configurada | RF-46, D37 |
@@ -64,7 +65,7 @@
 | `mt5/include/BlastMaster/Checks.mqh` | Verificaciones antes de colocar (lista de RF-28), sin recalcular nada | RF-22, RF-27, RF-28 |
 | `mt5/include/BlastMaster/Manage.mqh` | Protección (stop y objetivo en 10 s), mover a la entrada o cerrar la mitad B, mitad sola, reconstrucción tras reinicio | RF-29 a RF-36 |
 | `mt5/include/BlastMaster/Events.mqh` | Eventos de solo agregado; detección de intervención manual y de cierre forzado por el broker por el motivo de cada transacción | RF-34, RF-37, RF-43 |
-| `windows_export/measure_spread.py` (nuevo) | Python de Windows con `MetaTrader5`: ticks de un rango, spread por tick, salida en CSV | RF-56 |
+| `windows_export/measure_spread.py` (nuevo) | Python de Windows con `MetaTrader5`: ticks de un rango, spread por tick, y en Windows mismo los resúmenes por activo y por hora (cantidad de ticks y percentiles); nunca escribe los ticks crudos | RF-56 |
 
 ## 2. Modelo de datos
 
@@ -235,6 +236,14 @@ programa automático considera propia toda posición cuyo número mágico esté 
 - **Configuración:** las claves nuevas van al `.env` del checkout principal, y su plantilla a `.env.template`.
 - **Programa automático compilado:** solo en Windows (`MQL5/Experts/BlastMaster/BlastMasterExecutor.ex5`); nunca se
   comitea.
+- **Golden master (RF-61):** el calendario de órdenes históricas, el resultado del probador y la comparación análisis
+  por análisis viven en `Common\Files\BlastMaster\tester\` (`golden_schedule.txt`, `golden_results.txt`,
+  `golden_comparison.csv`), fuera del repo, porque tienen datos del diario. Al repo va solo un resumen sin ids de
+  análisis: `specs/003-ordenes-mt5/exploracion/golden_master_<fecha>.md`.
+- **Spread (RF-56):** los resúmenes por activo y por hora que calcula Windows van a
+  `C:\Users\jcifu\MT5Exports\_spread\<corrida>\<SÍMBOLO>.csv` (junto a los exports de velas, desde WSL
+  `$MT5_INCOMING_DIR/../_spread/`). El reporte final va a `specs/003-ordenes-mt5/exploracion/spread_<fecha>.md`: no
+  tiene datos del diario y lo cita el pre-registro.
 
 ## 3. Algoritmos no triviales
 
@@ -344,9 +353,10 @@ usa "siempre a mercado al guardar" con el mismo motor (`exploracion/al_guardar.p
 ### 3.10 Spread (RF-56)
 
 `windows_export/measure_spread.py` pide los ticks de cada activo para el rango (al menos 10 días de mercado), calcula
-precio de compra − precio de venta por tick y escribe un CSV por activo. `tools/spread_report.py` saca los percentiles
-95 y 99 por activo y por hora de Guatemala y escribe el reporte en `.data/reports/spread_<fecha>.md`. El percentil 99
-de cada activo pasa al pre-registro (D39).
+precio de compra − precio de venta por tick y, en Windows mismo, los resume por activo y por hora de Guatemala
+(cantidad de ticks, percentiles 50, 95 y 99, máximo). Escribe solo esos resúmenes (§2.6): los ticks crudos de BTCUSD
+son casi un millón por día. `tools/spread_report.py` junta los resúmenes y escribe el reporte en
+`specs/003-ordenes-mt5/exploracion/spread_<fecha>.md`. El percentil 99 de cada activo pasa al pre-registro (D39).
 
 ## 4. Contrato de interfaz
 
@@ -362,11 +372,20 @@ de cada activo pasa al pre-registro (D39).
 | `orders lift-weekly-pause --reason TEXT` | Registra el levantamiento hasta el lunes siguiente | 1 si no hay pausa activa o falta el motivo |
 | `orders record-test NAME --notes TEXT` | Registra una prueba de la Etapa 2 | 1 si el nombre no está en la lista de RF-59 |
 | `orders stage` | Etapa actual y criterios cumplidos o pendientes | Salida 0 |
-| `orders deploy-ea` | Copia y compila el programa automático; muestra errores y advertencias del compilador | 1 si la compilación falla |
-| `orders spread-report --days N` | Mide el spread con ticks y escribe el reporte | 1 si MetaTrader no responde |
 
 `EXECUTION_MODE=auto` con los criterios de la Etapa 2 sin cumplir: al abrir, el sistema avisa y trabaja como `confirm`
 (RF-60).
+
+**Programas sueltos** (no abren blast_master, así que se pueden correr en el worktree; CLAUDE.md prohíbe correr el CLI
+ahí):
+
+| Entrada | Salida | Códigos |
+|---|---|---|
+| `python -m tools.execution_channel status` | El estado que informa el programa automático, con su edad | 1 si no hay estado o el canal no está configurado |
+| `python -m tools.ea_deploy` | Copia y compila el programa automático; muestra errores y advertencias del compilador | 1 si la compilación falla |
+| `python -m tools.spread_report --days N` | Mide el spread con ticks y escribe el reporte | 1 si MetaTrader no responde |
+| `python -m tools.golden_master --schedule` / `--compare` | Arma el calendario para el probador / compara su resultado con la simulación | 1 si falta el resultado del probador |
+| `python -m tools.migrate_execution_schema [--apply]` | Sin `--apply`: ensayo sobre copias y reporte. Con `--apply`: backup, migración de las cuatro DBs y `PRAGMA integrity_check` | 1 si el ensayo o la verificación fallan |
 
 ### 4.2 Programa automático
 
@@ -408,6 +427,7 @@ de cada activo pasa al pre-registro (D39).
 | T27 | El intercambio pasa por una interfaz `Channel`, con una implementación por archivos (en Python y en MQL5) | Llamadas directas a archivos desde todo el código | Si un día el programa corre en un servidor remoto, cambia una sola pieza y el resto del sistema no se entera |
 | T28 | Protocolo versionado (`version=1`), y el programa automático rechaza una versión que no conoce | Formato implícito | Permite evolucionar el formato sin que una versión vieja del programa ejecute una orden que no entiende |
 | T29 | Los datos de la cuenta del broker en un objeto `BrokerAccount` | Claves sueltas en todo el código | La cuenta real será otro objeto con su propia carpeta, modo y verificación; el código que calcula y envía no cambia |
+| T30 | Las DBs reales se migran con un programa suelto y las tres puertas, y la rama se integra al checkout principal recién después | Dejar que `init_db` migre las DBs la primera vez que se abre `trading` con el código nuevo | Eso saltearía la copia de prueba, el backup y la aprobación del principio 5 (consistencia, K3); es la misma solución que N41 en la spec 002 |
 
 ## 6. Estrategia de tests
 
@@ -470,8 +490,10 @@ de cada activo pasa al pre-registro (D39).
    2. Comisión por lote y si el broker acepta stop y objetivo adjuntos.
    3. Pre-registro comiteado.
    4. Adenda del P0 y reporte de deriva de niveles.
-   5. Migración de las DBs reales: copias, backup y aprobación.
-   6. Excepción de `CLAUDE.md` (al final, con aprobación).
+   5. Migración de las DBs reales con `tools/migrate_execution_schema.py`: copias, backup y aprobación.
+   6. Integración de la rama al checkout principal, **solo después del paso 5**: `init_db` migra cada DB al abrirla, y
+      así las DBs reales ya están migradas y respaldadas cuando se abre `trading` con el código nuevo.
+   7. Excepción de `CLAUDE.md` (al final, con aprobación).
 
 ## 8. Cobertura RF
 

@@ -133,6 +133,8 @@ análisis exploratorio en solo lectura, sobre velas 15M/1H de XAU y BTC.
   el cuaderno y `tools/edge_evaluation.py`, o los migrará con su propio test (R4; baseline §3).
 - **INV-7:** EL SISTEMA seguirá pidiendo en `flow_new_analysis` los mismos campos en el mismo orden. Registrar
   `analysis_start_time` (RF-13) no agrega ningún prompt.
+  *(Nota del 2026-10-28: desde la spec 003, RF-17, en los modos de envío `confirm` y `auto` la pregunta del Tactical
+  Audit al guardar se reemplaza por la confirmación o el aviso de la orden.)*
 - **INV-8:** EL SISTEMA dejará manuales `bias_a`, `real_bias_b`, `specific_bias_compliance`,
   `false_regime_rate`, las emociones, los gates G1–G7, las confirmaciones C1–C8, `lesson_learned`,
   `followed_plan`, `market_state`, `htf_trend_context` y `ltf_trend_context` (R8).
