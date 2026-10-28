@@ -50,10 +50,15 @@
       números positivos. `COMMISSION_PER_LOT` y `MT5_COMMON_FILES_DIR` sin valor por defecto. `MAGIC_BASE` fijo en el
       código (protocolo). Las 24 claves están en `.env.template` (test). 36 tests nuevos; SUITE:
       `1429 passed, 3 skipped, 511 warnings in 141.00s`; `.data/` no existe antes ni después.
-- [ ] T3. `BrokerAccount` (número, servidor, tipo, modo, carpeta del canal = `MT5_COMMON_FILES_DIR/BlastMaster/<número>`).
+- [x] T3. `BrokerAccount` (número, servidor, tipo, modo, carpeta del canal = `MT5_COMMON_FILES_DIR/BlastMaster/<número>`).
       Sin `MT5_COMMON_FILES_DIR`, el canal queda desactivado con un error claro, nunca con una ruta inventada.
       (RF-22, RF-62)
       Hecho cuando: tests de la carpeta derivada y del caso sin `MT5_COMMON_FILES_DIR`, y SUITE en verde.
+      **Hecho 2026-10-28:** tests primero (fallaron al importar). `BrokerAccount` en `config/execution.py`, con
+      `channel_enabled` y `channel_dir` (`posixpath`, sin barra doble); `ChannelNotConfigured` si falta la carpeta o el
+      número de cuenta. El número tiene que ser solo dígitos (evita rutas como `../x`) y el tipo solo `demo` (D24,
+      D26). `BROKER_ACCOUNT` sale de `CONFIG`. 10 tests nuevos; SUITE: `1439 passed, 3 skipped, 511 warnings in
+      122.15s`; `.data/` no existe antes ni después.
 - [ ] T4. Tabla `order_plan` en `tools/database.py`, sin clave foránea, con los dos triggers de solo inserción.
       (RF-1, RF-49)
       Hecho cuando: un test sobre `:memory:` inserta un plan, comprueba que `UPDATE` y `DELETE` abortan y que borrar

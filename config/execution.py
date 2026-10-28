@@ -7,9 +7,14 @@ defecto. Los límites que vienen de decisiones del usuario (D4, D7, D10/D30, D17
 estrictos, nunca más flojos: un valor más flojo es un error y el sistema no arranca (RF-11).
 
 `load_execution_config(env)` es una función pura sobre un diccionario, para que los tests no tengan que recargar el
-módulo; `CONFIG` es esa misma función aplicada al entorno real al importar. El objeto `BrokerAccount` se agrega en T3.
+módulo; `CONFIG` es esa misma función aplicada al entorno real al importar.
+
+`BrokerAccount` junta los datos de la cuenta del broker (T3, plan.md T29) y deriva la carpeta del canal,
+`MT5_COMMON_FILES_DIR/BlastMaster/<número de cuenta>` (plan.md §2.4, T25). Sin carpeta o sin número, el canal queda
+desactivado: nunca se arma una ruta por defecto (RF-62). Esta spec solo admite cuentas demo (D24, D26).
 """
 import os
+import posixpath
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Callable, Dict, Mapping, Optional, Tuple
@@ -30,6 +35,10 @@ MAGIC_BASE = 300300000000
 
 class ExecutionConfigError(ValueError):
     """Un valor del `.env` inválido o más flojo que una decisión del usuario."""
+
+
+class ChannelNotConfigured(ExecutionConfigError):
+    """Falta `MT5_COMMON_FILES_DIR` o `DEMO_ACCOUNT_LOGIN`: el canal con el programa automático está desactivado."""
 
 
 @dataclass(frozen=True)
@@ -174,3 +183,45 @@ ENV_KEYS = ("EXECUTION_MODE",) + tuple(key for key, *_ in _NUMERIC) + (
 )
 
 CONFIG = load_execution_config(os.environ)
+
+
+ACCOUNT_KINDS = ("demo",)   # la cuenta real será otra spec (D24)
+CHANNEL_ROOT = "BlastMaster"
+
+
+@dataclass(frozen=True)
+class BrokerAccount:
+    """Una cuenta del broker y la carpeta del canal de su programa automático. Agregar otra cuenta (la real, en una spec
+    futura) es agregar otro objeto: el cálculo y el envío no cambian (plan.md T29, §10)."""
+    login: Optional[str]
+    server: str
+    kind: str
+    mode: str
+    common_files_dir: Optional[str]
+
+    def __post_init__(self):
+        if self.kind not in ACCOUNT_KINDS:
+            raise ExecutionConfigError(f"account kind {self.kind!r} is not supported: only demo accounts (spec 003, D24)")
+        if self.login is not None and not self.login.isdigit():
+            raise ExecutionConfigError(f"DEMO_ACCOUNT_LOGIN={self.login!r} must be the account number (digits only)")
+
+    @property
+    def channel_enabled(self) -> bool:
+        return self.login is not None and self.common_files_dir is not None
+
+    @property
+    def channel_dir(self) -> str:
+        """`<MT5_COMMON_FILES_DIR>/BlastMaster/<número de cuenta>`, ruta de WSL."""
+        if self.common_files_dir is None:
+            raise ChannelNotConfigured("MT5_COMMON_FILES_DIR is not set: the channel with MetaTrader is disabled")
+        if self.login is None:
+            raise ChannelNotConfigured("DEMO_ACCOUNT_LOGIN is not set: the channel with MetaTrader is disabled")
+        return posixpath.join(self.common_files_dir.rstrip("/"), CHANNEL_ROOT, self.login)
+
+
+def broker_account_from_config(cfg: ExecutionConfig) -> BrokerAccount:
+    return BrokerAccount(login=cfg.demo_account_login, server=cfg.demo_server, kind="demo", mode=cfg.mode,
+                         common_files_dir=cfg.mt5_common_files_dir)
+
+
+BROKER_ACCOUNT = broker_account_from_config(CONFIG)
