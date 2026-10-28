@@ -49,11 +49,12 @@ def run(name, c, d, delay=0, anchor=False, expiry=EXPIRY):
     return ob.simulate(cs, d, name, "T1", EXPIRY)
 
 
-def summarize(rs):
+def summarize(rs, cases=None):
+    cases = CASES if cases is None else cases
     R = [r["R"] for r in rs]
-    s = stats(R, len(CASES))
+    s = stats(R, len(cases))
     vals = sorted(x for x in R if x is not None)
-    net = sum(ob.net(r, c) for r, c in zip(rs, CASES) if r["R"] is not None)
+    net = sum(ob.net(r, c) for r, c in zip(rs, cases) if r["R"] is not None)
     st = collections.Counter(r.get("status") for r in rs if r.get("status") != "sin_opinion")
     return dict(s, net=net, top5=sum(vals[:-5]), status=st, R=R)
 
@@ -88,7 +89,8 @@ def main():
       f"operaciones ({anchor_a0['tot']:+.1f} en {anchor_a0['n']} sin vencimiento, la cifra de la §1.1 del documento de "
       f"entrada); calculada y enviada al guardar da {res['A']['tot']:+.1f} en {res['A']['n']}. Al guardar, el precio "
       f"estaba más allá de la entrada estructural en {one_side} de {len(opinion)} análisis: por eso las propuestas 2, 3 y 4 "
-      f"hacen lo mismo en casi todos.")
+      f"hacen lo mismo en casi todos. Las secciones 2 a 4 incluyen los análisis retroactivos; la cifra realista, sin "
+      f"ellos, está en la §5.")
     w("")
     w("## 2. Las cuatro propuestas, todas al guardar")
     w("")
@@ -153,7 +155,56 @@ def main():
           f"{s['status'].get('sin_dato', 0)} | {s['tot']:+.1f} | "
           f"{s['exp']:+.2f} | {diff} |")
     w("")
-    w("## 5. Límites")
+    keep = [c for c in CASES if not c["is_backdated_db"]]
+    n_bd = sum(1 for c in opinion if c["is_backdated_db"])
+    sub = {k: summarize([run(k, c, EDGE(c)) for c in keep], keep) for k, _ in PROPOSALS}
+    w("## 5. Sin los análisis retroactivos (la cifra realista)")
+    w("")
+    w(f"El sistema nunca opera un análisis retroactivo: se carga después de que pasó todo. Las secciones 2 a 4 incluyen "
+      f"{n_bd} retroactivos recuperados con dirección; sin ellos quedan {len(opinion) - n_bd} análisis.")
+    w("")
+    w("| | " + " | ".join(f"{i}. {n}" for i, (_, n) in enumerate(PROPOSALS, 1)) + " |")
+    w("|---|" + "---|" * len(PROPOSALS))
+    srow = lambda label, f: w(f"| {label} | " + " | ".join(f(sub[k]) for k, _ in PROPOSALS) + " |")
+    srow("Operaciones", lambda s: f"{s['n']}")
+    srow("Resultado total (unidades)", lambda s: f"{s['tot']:+.1f}")
+    srow("Después de costos estimados", lambda s: f"{s['net']:+.1f}")
+    srow("Por operación", lambda s: f"{s['exp']:+.2f}")
+    srow("Operaciones ganadoras", lambda s: f"{s['wr']:.0%}")
+    srow("Unidades ganadas por cada unidad perdida", lambda s: f"{s['pf']:.2f}")
+    srow("Peor caída acumulada", lambda s: f"−{s['dd']:.1f}")
+    w("")
+    d = paired_delta(sub["C"]["R"], sub["A"]["R"])
+    w(f"- Siempre a mercado contra la regla actual: {d[0]:+.1f} unidades (rango probable {d[1]:+.1f} a {d[2]:+.1f}).")
+    op_k = [c for c in op if not c["is_backdated_db"]]
+    no_k = [c for c in opinion if not traded[c["id"]] and not c["is_backdated_db"]]
+    real_k = sum(t["R"] for c in op_k for t in traded[c["id"]])
+    by_id = {k: {c["id"]: r for c, r in zip(keep, sub[k]["R"])} for k in sub}
+    w(f"- En los {len(op_k)} análisis que el operador operó: operador {real_k:+.1f}, límite a mitad de camino "
+      f"{sum(by_id['A'][c['id']] or 0 for c in op_k):+.1f}, siempre a mercado "
+      f"{sum(by_id['C'][c['id']] or 0 for c in op_k):+.1f}. En los {len(no_k)} que no operó: límite "
+      f"{sum(by_id['A'][c['id']] or 0 for c in no_k):+.1f}, siempre a mercado {sum(by_id['C'][c['id']] or 0 for c in no_k):+.1f}.")
+    delays = []
+    for delay in DELAYS:
+        s = summarize([run("C", c, EDGE(c), delay) for c in keep], keep)
+        delays.append(f"{delay} min {s['tot']:+.1f} ({s['n']})")
+    w("- Siempre a mercado con demora después de guardar (resultado y operaciones): " + "; ".join(delays) + ".")
+    contra = sum(1 for c in keep if EDGE(c) != 0 and c["S1"] is not None and
+                 ((c["evp"] - c["S1"]) * EDGE(c) <= 0 or (c["si"] - c["S1"]) * EDGE(c) >= 0))
+    w(f"- Análisis cuyo precio de validación no está del lado de la dirección del edge manual (o el de invalidación no "
+      f"está del lado contrario) al guardar: {contra}.")
+    wk = []
+    for c, r in zip(keep, [run("C", c, EDGE(c)) for c in keep]):
+        if r["R"] is None:
+            continue
+        t_out = c["anchor"] + timedelta(hours=float(c["Tend"][r["k_exit"]]))
+        days = {(c["T1"] + timedelta(days=i)).weekday() for i in range((t_out.date() - c["T1"].date()).days + 1)}
+        if 5 in days or 6 in days:
+            wk.append(r["R"])
+    w(f"- Siempre a mercado, operaciones abiertas durante un fin de semana: {len(wk)} de {sub['C']['n']}; ganaron "
+      f"{sum(x > 0 for x in wk)}, perdieron {sum(x < 0 for x in wk)}, total {sum(wk):+.1f}.")
+    w("")
+    w("## 6. Límites")
     w("")
     w("- In-sample: son los mismos análisis con los que se diseñaron las Reglas 1+2; los números son optimistas.")
     w("- Sin los topes de riesgo (máximo 3 análisis a la vez, pérdida diaria y semanal) ni interés compuesto.")
@@ -162,7 +213,7 @@ def main():
     w("- Rango probable = bootstrap pareado por análisis (`sim_lib.paired_delta`, 4000 remuestreos, seed 1).")
     w("- Sin dato: el precio tocó un nivel dentro de la vela que contiene el momento de enviar (ver `opcion_b.py`).")
     w("")
-    w("## 6. Cómo volver a correrlo")
+    w("## 7. Cómo volver a correrlo")
     w("")
     w("Desde la raíz de un checkout sin `.data/`, con el entorno conda `blast_master`; nunca el CLI. Los `.pkl` van "
       "fuera del repo (`OUT_DIR`): tienen datos del diario.")

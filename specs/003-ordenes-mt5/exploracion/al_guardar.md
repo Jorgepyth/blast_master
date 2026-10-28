@@ -8,7 +8,7 @@ Palabras: *precio de validación* = el objetivo; *precio de invalidación* = el 
 
 ## 1. Por qué al guardar
 
-La simulación original colocaba la orden en el ancla, antes de que existieran el objetivo y el stop. La regla actual (límite a mitad de camino, vence a las 4 h) daba ahí +32.1 unidades en 58 operaciones (+33.6 en 62 sin vencimiento, la cifra de la §1.1 del documento de entrada); calculada y enviada al guardar da +20.4 en 56. Al guardar, el precio estaba más allá de la entrada estructural en 1 de 74 análisis: por eso las propuestas 2, 3 y 4 hacen lo mismo en casi todos.
+La simulación original colocaba la orden en el ancla, antes de que existieran el objetivo y el stop. La regla actual (límite a mitad de camino, vence a las 4 h) daba ahí +32.1 unidades en 58 operaciones (+33.6 en 62 sin vencimiento, la cifra de la §1.1 del documento de entrada); calculada y enviada al guardar da +20.4 en 56. Al guardar, el precio estaba más allá de la entrada estructural en 1 de 74 análisis: por eso las propuestas 2, 3 y 4 hacen lo mismo en casi todos. Las secciones 2 a 4 incluyen los análisis retroactivos; la cifra realista, sin ellos, está en la §5.
 
 ## 2. Las cuatro propuestas, todas al guardar
 
@@ -53,7 +53,27 @@ Precio de entrada = el del momento de enviar; si antes se tocó el objetivo o el
 | 30 min | 71 | 3 | 0 | +22.0 | +0.31 | -0.0 (rango probable -8.6 a +8.8) |
 | 60 min | 68 | 6 | 0 | +10.9 | +0.16 | -11.1 (rango probable -23.0 a +0.4) |
 
-## 5. Límites
+## 5. Sin los análisis retroactivos (la cifra realista)
+
+El sistema nunca opera un análisis retroactivo: se carga después de que pasó todo. Las secciones 2 a 4 incluyen 6 retroactivos recuperados con dirección; sin ellos quedan 68 análisis.
+
+| | 1. Límite a mitad de camino (regla actual del documento) | 2. Tabla literal, con orden stop | 3. Tabla literal, sin orden en ese caso | 4. Siempre a mercado |
+|---|---|---|---|---|
+| Operaciones | 51 | 68 | 67 | 68 |
+| Resultado total (unidades) | +13.9 | +15.6 | +15.1 | +15.6 |
+| Después de costos estimados | +13.2 | +14.9 | +14.4 | +14.9 |
+| Por operación | +0.27 | +0.23 | +0.23 | +0.23 |
+| Operaciones ganadoras | 67% | 71% | 70% | 71% |
+| Unidades ganadas por cada unidad perdida | 1.82 | 1.78 | 1.76 | 1.78 |
+| Peor caída acumulada | −5.5 | −5.6 | −5.6 | −5.6 |
+
+- Siempre a mercado contra la regla actual: +1.7 unidades (rango probable -6.6 a +10.2).
+- En los 26 análisis que el operador operó: operador +2.2, límite a mitad de camino +6.9, siempre a mercado +3.1. En los 42 que no operó: límite +7.0, siempre a mercado +12.5.
+- Siempre a mercado con demora después de guardar (resultado y operaciones): 0 min +15.6 (68); 5 min +15.2 (67); 15 min +16.8 (65); 30 min +17.3 (65); 60 min +6.3 (62).
+- Análisis cuyo precio de validación no está del lado de la dirección del edge manual (o el de invalidación no está del lado contrario) al guardar: 0.
+- Siempre a mercado, operaciones abiertas durante un fin de semana: 8 de 68; ganaron 5, perdieron 3, total +0.1.
+
+## 6. Límites
 
 - In-sample: son los mismos análisis con los que se diseñaron las Reglas 1+2; los números son optimistas.
 - Sin los topes de riesgo (máximo 3 análisis a la vez, pérdida diaria y semanal) ni interés compuesto.
@@ -62,7 +82,7 @@ Precio de entrada = el del momento de enviar; si antes se tocó el objetivo o el
 - Rango probable = bootstrap pareado por análisis (`sim_lib.paired_delta`, 4000 remuestreos, seed 1).
 - Sin dato: el precio tocó un nivel dentro de la vela que contiene el momento de enviar (ver `opcion_b.py`).
 
-## 6. Cómo volver a correrlo
+## 7. Cómo volver a correrlo
 
 Desde la raíz de un checkout sin `.data/`, con el entorno conda `blast_master`; nunca el CLI. Los `.pkl` van fuera del repo (`OUT_DIR`): tienen datos del diario.
 
