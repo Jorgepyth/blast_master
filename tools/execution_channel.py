@@ -44,6 +44,10 @@ T17: pedidos y respuestas (RF-6, RF-38, RF-44). blast_master escribe `requests/<
 que usa hora de Guatemala sin zona). Transacciones: `deal.<n>.<dato>` (`Deal`). Al leer la respuesta se borran el
 pedido y la respuesta; si se vence el tiempo máximo se borra el pedido y es `ResponseTimeout`. El reloj y la espera se
 reciben como funciones, para los tests y para el programa falso de T19.
+
+T18: el apagado de emergencia (RF-53, RF-54) es el archivo `kill_switch.flag` en la carpeta de la cuenta: el programa
+automático solo mira si existe, antes de cada colocación. Encenderlo lo escribe de una vez (con la hora y quién, para
+una persona que lo abra); apagarlo lo borra. El registro de la acción es de `tools/execution_store.py`.
 """
 import hashlib
 import os
@@ -72,6 +76,7 @@ REQUESTS = "requests"
 RESPONSES = "responses"
 REQUEST_CANDLES = "candles_1m"
 REQUEST_DEALS = "deals"
+KILL_SWITCH_FILE = "kill_switch.flag"
 HALVES = ("A", "B")
 SIDES = ("buy", "sell")
 
@@ -650,6 +655,14 @@ class Channel(ABC):
         return parse_deals(self.request(REQUEST_DEALS, {"since_utc": utc_text(since_utc)}, timeout_s=timeout_s,
                                         **wait))
 
+    @abstractmethod
+    def set_kill_switch(self, on: bool, *, at_utc: datetime, by: str) -> None:
+        """Enciende o apaga el apagado de emergencia (RF-53, RF-54). Repetir el mismo estado no cambia nada."""
+
+    @abstractmethod
+    def kill_switch_on(self) -> bool:
+        """Si el apagado de emergencia está encendido."""
+
     def read_status(self) -> Optional[AccountStatus]:
         """El último estado del programa automático, o `None` si todavía no escribió ninguno."""
         fields = self.read_message(STATUS)
@@ -683,7 +696,10 @@ class FileChannel(Channel):
     def write_message(self, address: str, fields: Mapping[str, Value]) -> None:
         path = self.path_of(address)
         check_write_allowed(path)
-        data = encode(fields)
+        self._write_atomic(path, encode(fields))
+
+    def _write_atomic(self, path: str, data: bytes) -> None:
+        check_write_allowed(path)
         folder = os.path.dirname(path)
         os.makedirs(folder, exist_ok=True)
         tmp = os.path.join(folder, f".{os.path.basename(path)}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
@@ -708,12 +724,28 @@ class FileChannel(Channel):
         return decode(data)
 
     def delete_message(self, address: str) -> None:
-        path = self.path_of(address)
+        self._remove(self.path_of(address))
+
+    @staticmethod
+    def _remove(path: str) -> None:
         check_write_allowed(path)
         try:
             os.remove(path)
         except FileNotFoundError:
             pass
+
+    @property
+    def kill_switch_path(self) -> str:
+        return os.path.join(self.root, KILL_SWITCH_FILE)
+
+    def set_kill_switch(self, on: bool, *, at_utc: datetime, by: str) -> None:
+        if not on:
+            self._remove(self.kill_switch_path)
+        elif not self.kill_switch_on():
+            self._write_atomic(self.kill_switch_path, encode({"state": "on", "at_utc": utc_text(at_utc), "by": by}))
+
+    def kill_switch_on(self) -> bool:
+        return os.path.exists(self.kill_switch_path)
 
     def read_events(self) -> EventsRead:
         folder = os.path.join(self.root, EVENTS)

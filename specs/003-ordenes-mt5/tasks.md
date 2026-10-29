@@ -232,9 +232,18 @@
       volumen, precio, resultado, comisión, swap, fee, número mágico, posición, motivo, comentario). `delete_message`
       también se niega bajo `/mnt/c` en los tests. 16 tests nuevos con reloj falso y un programa falso en la función de
       espera. SUITE: `1667 passed, 3 skipped, 511 warnings in 77.56s`; `.data/` no existe antes ni después.
-- [ ] T18. Archivo bandera del apagado de emergencia y registro de control `.data/execution/control_log.jsonl` (solo
+- [x] T18. Archivo bandera del apagado de emergencia y registro de control `.data/execution/control_log.jsonl` (solo
       agregar, con candado). (RF-53, RF-54)
       Hecho cuando: tests de encender, apagar y registrar en `tmp_path`; SUITE en verde.
+      **Hecho 2026-10-29:** Archivo bandera en el canal: `Channel.set_kill_switch(on, *, at_utc, by)` escribe
+      `kill_switch.flag` de una vez (`state=on`, hora y quién, con el formato del canal) o lo borra; repetir el estado
+      no cambia nada (queda la primera hora); `kill_switch_on()`; también se niega bajo `/mnt/c` en los tests. Registro
+      de control en `tools/execution_store.py`: `append_control(kind, *, at, data_dir, **campos)` agrega una línea JSON
+      a `<ACCOUNTS_DATA_DIR>/execution/control_log.jsonl` con `fcntl.flock` y `fsync`, para `kill_switch`,
+      `weekly_pause_lifted` y `stage2_test`; horas de Guatemala sin zona (con zona es error); una línea cortada por una
+      escritura anterior queda sola y `read_control_log` la saltea, igual que las ilegibles. 13 tests nuevos: el ejemplo
+      de plan.md §2.3 línea por línea, encender y apagar, solo agrega, y 4 procesos escribiendo a la vez dejan 100
+      líneas enteras. SUITE: `1680 passed, 3 skipped, 511 warnings in 81.04s`; `.data/` no existe antes ni después.
 - [ ] T19. Programa automático falso para los tests (`tests/fakes/fake_ea.py`): lee órdenes y escribe estado,
       eventos y respuestas según un guion. (NFR-2)
       Hecho cuando: un test de ida y vuelta orden → `placed` → `filled` pasa; SUITE en verde.

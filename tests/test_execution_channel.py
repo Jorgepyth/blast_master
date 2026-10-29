@@ -792,3 +792,32 @@ def test_bad_deal_responses_are_malformed(tmp_path, extra):
 def test_delete_message_refuses_mnt_c_in_tests():
     with pytest.raises(ChannelWriteRefused):
         FileChannel(WINDOWS_COMMON).delete_message("requests/x")
+
+
+# --- T18: apagado de emergencia ---------------------------------------------------------------------------------------
+
+def test_kill_switch_on_and_off(tmp_path):
+    channel = FileChannel(str(tmp_path))
+    assert not channel.kill_switch_on()
+    channel.set_kill_switch(True, at_utc=at("2026-11-05 15:20:00"), by="cli")
+    assert channel.kill_switch_on()
+    flag = tmp_path / "kill_switch.flag"
+    assert decode(flag.read_bytes()) == {"state": "on", "at_utc": "2026-11-05T15:20:00Z", "by": "cli"}
+    channel.set_kill_switch(False, at_utc=at("2026-11-05 16:00:00"), by="cli")
+    assert not channel.kill_switch_on() and not flag.exists()
+
+
+def test_kill_switch_repeated_states_change_nothing(tmp_path):
+    channel = FileChannel(str(tmp_path))
+    channel.set_kill_switch(False, at_utc=at("2026-11-05 15:00:00"), by="cli")     # apagado y apagar: nada
+    channel.set_kill_switch(True, at_utc=at("2026-11-05 15:20:00"), by="cli")
+    channel.set_kill_switch(True, at_utc=at("2026-11-05 15:30:00"), by="menu")    # ya encendido: queda el primero
+    assert decode((tmp_path / "kill_switch.flag").read_bytes())["at_utc"] == "2026-11-05T15:20:00Z"
+    assert os.listdir(tmp_path) == ["kill_switch.flag"]
+
+
+def test_kill_switch_refuses_mnt_c_in_tests():
+    with pytest.raises(ChannelWriteRefused):
+        FileChannel(WINDOWS_COMMON).set_kill_switch(True, at_utc=at("2026-11-05 15:20:00"), by="cli")
+    with pytest.raises(ChannelWriteRefused):
+        FileChannel(WINDOWS_COMMON).set_kill_switch(False, at_utc=at("2026-11-05 15:20:00"), by="cli")
