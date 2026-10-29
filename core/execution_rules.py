@@ -15,7 +15,13 @@ ticks no hay toque). La regla vale igual al principio (del ancla a la primera ve
 ahora): con el mercado abierto equivale a "primera vela a no más de 1 minuto del ancla, última a no más de 2 minutos de
 ahora" (plan §3.2), y no bloquea por error un ancla que cayó en la pausa diaria. Si el mercado está abierto lo dice
 `is_open` (T22); sin esa función todo minuto cuenta como abierto, que es el lado seguro.
+
+T21: edad de los datos y relojes (RF-19, plan §3.3). Edad = ahora (WSL, UTC) − `written_utc` del estado; desfase =
+ahora (WSL) − hora UTC de Windows, leída aparte por `tools/execution_engine.read_windows_utc`. `stale_data` si la edad
+pasa `DATA_MAX_AGE_S`, si es negativa en más de `CLOCK_SKEW_MAX_S`, si el desfase pasa `CLOCK_SKEW_MAX_S` en valor
+absoluto, o si falta alguna de las dos horas (lado seguro).
 """
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Callable, Optional, Protocol, Sequence
@@ -25,6 +31,7 @@ SELL = "sell"
 
 REASON_LEVEL_ALREADY_TOUCHED = "level_already_touched"
 REASON_TOUCH_UNKNOWN = "touch_unknown"
+REASON_STALE_DATA = "stale_data"
 
 MINUTE = timedelta(minutes=1)
 MAX_HOLE_MINUTES = 1
@@ -77,3 +84,21 @@ def level_touch_reason(direction: str, validation: Decimal, invalidation: Decima
     if _has_long_hole({bar.time for bar in window}, start, end - MINUTE, is_open or (lambda minute: True)):
         return REASON_TOUCH_UNKNOWN
     return None
+
+
+# --- T21: edad de los datos y relojes (RF-19, plan §3.3) ----------------------------------------------------------------
+
+@dataclass(frozen=True)
+class DataAge:
+    reason: Optional[str]          # None o stale_data
+    age_s: Optional[float]         # ahora − written_utc del estado
+    skew_s: Optional[float]        # ahora (WSL) − hora de Windows
+
+
+def data_age_check(written_utc: Optional[datetime], now_utc: datetime, windows_utc: Optional[datetime], *,
+                   max_age_s: int, max_skew_s: int) -> DataAge:
+    """`stale_data` si el estado es viejo, viene del futuro o los relojes no coinciden (RF-19)."""
+    age = None if written_utc is None else (now_utc - written_utc).total_seconds()
+    skew = None if windows_utc is None else (now_utc - windows_utc).total_seconds()
+    stale = (age is None or skew is None or age > max_age_s or age < -max_skew_s or abs(skew) > max_skew_s)
+    return DataAge(REASON_STALE_DATA if stale else None, age, skew)

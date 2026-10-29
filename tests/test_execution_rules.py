@@ -13,8 +13,10 @@ import pytest
 from core.execution_rules import (
     BUY,
     REASON_LEVEL_ALREADY_TOUCHED,
+    REASON_STALE_DATA,
     REASON_TOUCH_UNKNOWN,
     SELL,
+    data_age_check,
     level_touch_reason,
 )
 
@@ -133,3 +135,39 @@ def test_late_start_while_closed_is_fine():
 def test_direction_must_be_buy_or_sell(candles):
     with pytest.raises(ValueError, match="direction"):
         level_touch_reason("long", Decimal("7640"), Decimal("7726"), ANCHOR, NOW, candles)
+
+
+# --- T21: edad de los datos y relojes ---------------------------------------------------------------------------------
+
+WRITTEN = at("2026-11-02 12:45:20")
+
+
+def age(now_offset_s, windows_offset_s=0.0, written=WRITTEN):
+    now = WRITTEN + timedelta(seconds=now_offset_s)
+    return data_age_check(written, now, now - timedelta(seconds=windows_offset_s), max_age_s=60, max_skew_s=5)
+
+
+@pytest.mark.parametrize("now_offset, windows_offset, reason, age_s, skew_s", [
+    (10, 0.3, None, 10, 0.3),                         # todo en orden
+    (60, 0, None, 60, 0),                             # 60 s justos todavía sirven
+    (61, 0, REASON_STALE_DATA, 61, 0),                # plan §3.3: 61 s
+    (-5, 0, None, -5, 0),
+    (-6, 0, REASON_STALE_DATA, -6, 0),                # plan §3.3: −6 s, estado del futuro
+    (10, 6, REASON_STALE_DATA, 10, 6),                # plan §3.3: desfase de 6 s
+    (10, -6, REASON_STALE_DATA, 10, -6),
+    (10, 5, None, 10, 5),
+])
+def test_data_age_and_clock_skew(now_offset, windows_offset, reason, age_s, skew_s):
+    result = age(now_offset, windows_offset)
+    assert (result.reason, result.age_s, result.skew_s) == (reason, age_s, skew_s)
+
+
+def test_missing_times_are_stale():
+    now = WRITTEN + timedelta(seconds=10)
+    assert data_age_check(None, now, now, max_age_s=60, max_skew_s=5).reason == REASON_STALE_DATA
+    assert data_age_check(WRITTEN, now, None, max_age_s=60, max_skew_s=5).reason == REASON_STALE_DATA
+
+
+def test_limits_come_from_the_config():
+    now = WRITTEN + timedelta(seconds=30)
+    assert data_age_check(WRITTEN, now, now, max_age_s=20, max_skew_s=5).reason == REASON_STALE_DATA

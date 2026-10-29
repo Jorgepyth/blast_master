@@ -277,9 +277,19 @@
       ventana, hueco de 1 y de 2 minutos, hueco con el mercado cerrado, toque con huecos, cobertura en los dos bordes,
       sin velas, ancla en la pausa, dirección inválida. SUITE: `1712 passed, 3 skipped, 511 warnings in 78.97s`;
       `.data/` no existe antes ni después.
-- [ ] T21. Edad de los datos y desfase de relojes, con la lectura de la hora de Windows por `powershell.exe`
+- [x] T21. Edad de los datos y desfase de relojes, con la lectura de la hora de Windows por `powershell.exe`
       reemplazable en los tests. (RF-19)
       Hecho cuando: tests de §3.3 del plan (61 s, −6 s, desfase de 6 s, todo en orden); SUITE en verde.
+      **Hecho 2026-10-29:** Regla pura `core/execution_rules.py:data_age_check(written_utc, now_utc, windows_utc, *,
+      max_age_s, max_skew_s)` → `DataAge(reason, age_s, skew_s)`: `stale_data` si la edad pasa `DATA_MAX_AGE_S`, si es
+      negativa en más de `CLOCK_SKEW_MAX_S`, si el desfase WSL − Windows pasa `CLOCK_SKEW_MAX_S` en valor absoluto, o si
+      falta alguna hora (lado seguro); devuelve edad y desfase para el aviso. Lectura en
+      `tools/execution_engine.py:read_windows_utc(run=, clock=, timeout_s=5)`: `powershell.exe -NoProfile -Command
+      [DateTime]::UtcNow.ToString(o)`, hora de WSL en el punto medio de la llamada (el arranque de PowerShell no cuenta
+      como desfase), `parse_dotnet_utc` con hasta 7 decimales; si la llamada falla o devuelve otra cosa,
+      `windows_utc=None`. 21 tests (los cuatro casos de plan §3.3: 61 s, −6 s, desfase de 6 s, todo en orden, con sus
+      bordes), ninguno llama a PowerShell. SUITE: `1733 passed, 3 skipped, 511 warnings in 78.72s`; `.data/` no existe
+      antes ni después.
 - [ ] T22. Horario de mercado desde `MARKET_HOURS` o desde las sesiones del estado (`market_closed`). (RF-20, RF-57)
       Hecho cuando: tests con un sábado, la pausa diaria y un día hábil; SUITE en verde.
 - [ ] T23. Spread: el menor entre el 10% de la unidad y el tope fijo del activo (`spread_too_wide`). (RF-21)
