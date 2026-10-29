@@ -69,9 +69,14 @@
       `tests/test_database_spec003_schema.py`: 8 tests, incluidos borrar el análisis con `PRAGMA foreign_keys=ON` sin
       tocar el plan y `init_db` sobre un archivo en `tmp_path` sin la tabla (la crea con sus triggers). SUITE:
       `1447 passed, 3 skipped, 511 warnings in 114.93s`; `.data/` no existe antes ni después.
-- [ ] T5. Tablas `order_event` (`event_uid` único) y `shadow_signal`, con sus triggers. (RF-37, RF-50)
+- [x] T5. Tablas `order_event` (`event_uid` único) y `shadow_signal`, con sus triggers. (RF-37, RF-50)
       Hecho cuando: tests de inserción, de `event_uid` repetido rechazado y de `UPDATE`/`DELETE` abortados; SUITE en
       verde.
+      **Hecho 2026-10-29:** tests primero (fallaron al importar). Modelos `OrderEvent` (`event_uid` único; `half` y
+      `payload` JSON) y `ShadowSignal` (`kind`, `row_type` = `signal`/`result`) en `tools/database.py`, sin clave
+      foránea. Los triggers de las tres tablas de la spec salen de un solo bucle (los nombres de T4 no cambian). 12
+      tests nuevos en `tests/test_database_spec003_schema.py`, incluido `init_db` sobre un archivo sin las tablas.
+      SUITE: `1459 passed, 3 skipped, 511 warnings in 168.77s`; `.data/` no existe antes ni después.
 - [ ] T6. Columnas `tactical_audit.origin` (por defecto `manual`) y `tactical_audit.order_plan_number`, en el modelo y
       en el shim de `init_db`. (RF-46)
       Hecho cuando: un test crea en `tmp_path` una DB con el esquema actual sin esas columnas, corre `init_db` y lee

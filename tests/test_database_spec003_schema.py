@@ -1,6 +1,6 @@
 """
-tests/test_database_spec003_schema.py — tablas nuevas de la spec 003 en cada DB de cuenta (T4 a T6; RF-1, RF-49,
-NFR-1; plan.md §2.1, T1 a T3).
+tests/test_database_spec003_schema.py — tablas nuevas de la spec 003 en cada DB de cuenta (T4 a T6; RF-1, RF-37,
+RF-49, RF-50, NFR-1; plan.md §2.1, T1 a T3).
 
 `order_plan` solo acepta inserciones (dos triggers abortan UPDATE y DELETE) y no tiene clave foránea hacia
 `unified_department`: purgar un análisis no toca sus planes (RF-49). Una DB `:memory:` creada con `create_all` no
@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy import create_engine, exc, inspect, text
 from sqlalchemy.orm import sessionmaker
 
-from tools.database import Base, OrderPlan, UnifiedDepartment, init_db
+from tools.database import Base, OrderEvent, OrderPlan, ShadowSignal, UnifiedDepartment, init_db
 
 ORDER_PLAN_COLUMNS = {
     "id", "plan_number", "trade_id", "account_key", "kind", "mode", "created_at", "anchor_at", "saved_at", "symbol",
@@ -122,4 +122,86 @@ def test_init_db_adds_order_plan_to_an_existing_database(tmp_path):
     con = sqlite3.connect(path)
     triggers = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'")}
     assert {"order_plan_no_update", "order_plan_no_delete"} <= triggers
+    con.close()
+
+
+# --- T5: order_event y shadow_signal --------------------------------------------------------------------------------
+
+ORDER_EVENT_COLUMNS = {"id", "event_uid", "plan_number", "trade_id", "source", "kind", "at_utc", "half", "payload"}
+SHADOW_SIGNAL_COLUMNS = {"id", "trade_id", "kind", "row_type", "created_at", "payload"}
+
+
+def _event(event_uid="ea-20261102T124601123Z-000123", **fields):
+    values = dict(event_uid=event_uid, plan_number=1000042, trade_id="a1", source="ea", kind="filled",
+                  at_utc=datetime(2026, 11, 2, 12, 46, 1), half="A",
+                  payload='{"ticket": 9876543, "price": 7685.8, "volume": 0.1, "deal_reason": "expert"}')
+    values.update(fields)
+    return OrderEvent(**values)
+
+
+def _signal(**fields):
+    values = dict(trade_id="a1", kind="limit_midpoint_4h", row_type="signal", created_at=SAVED,
+                  payload='{"direction": "sell", "entry": 7701.6}')
+    values.update(fields)
+    return ShadowSignal(**values)
+
+
+@pytest.mark.parametrize("table, expected", [("order_event", ORDER_EVENT_COLUMNS),
+                                             ("shadow_signal", SHADOW_SIGNAL_COLUMNS)])
+def test_t5_columns(session, table, expected):
+    assert {c["name"] for c in inspect(session.bind).get_columns(table)} == expected
+
+
+def test_order_event_insert_and_blast_master_event_without_half(session):
+    session.add(_event())
+    session.add(_event(event_uid="bm-3f0b6c2e", source="blast_master", kind="sent", half=None, payload="{}"))
+    session.commit()
+    rows = session.execute(text("SELECT source, kind, half FROM order_event ORDER BY id")).all()
+    assert [tuple(r) for r in rows] == [("ea", "filled", "A"), ("blast_master", "sent", None)]
+
+
+def test_order_event_uid_cannot_repeat(session):
+    session.add(_event())
+    session.commit()
+    session.add(_event(kind="placed"))
+    with pytest.raises(exc.IntegrityError):
+        session.commit()
+
+
+def test_shadow_signal_insert_signal_and_result(session):
+    session.add(_signal())
+    session.add(_signal(row_type="result", payload='{"result_units": 1.02, "status": "filled"}'))
+    session.commit()
+    assert session.execute(text("SELECT count(*) FROM shadow_signal")).scalar() == 2
+
+
+@pytest.mark.parametrize("table, make", [("order_event", _event), ("shadow_signal", _signal)])
+@pytest.mark.parametrize("statement", ["UPDATE {table} SET kind = 'x'", "DELETE FROM {table}"])
+def test_t5_tables_are_append_only(session, table, make, statement):
+    session.add(make())
+    session.commit()
+    with pytest.raises(exc.IntegrityError, match="append-only"):
+        session.execute(text(statement.format(table=table)))
+
+
+@pytest.mark.parametrize("table", ["order_event", "shadow_signal"])
+def test_t5_tables_have_no_foreign_key(session, table):
+    assert inspect(session.bind).get_foreign_keys(table) == []
+
+
+def test_init_db_adds_t5_tables_to_an_existing_database(tmp_path):
+    path = tmp_path / "account.db"
+    engine = create_engine(f"sqlite:///{path}")
+    Base.metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE order_event"))
+        conn.execute(text("DROP TABLE shadow_signal"))
+    engine.dispose()
+
+    init_db(f"sqlite:///{path}").dispose()
+
+    con = sqlite3.connect(path)
+    triggers = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'")}
+    assert {"order_event_no_update", "order_event_no_delete", "shadow_signal_no_update",
+            "shadow_signal_no_delete"} <= triggers
     con.close()

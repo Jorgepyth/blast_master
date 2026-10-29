@@ -330,10 +330,48 @@ class OrderPlan(Base):
     shadow_limit_entry: Mapped[Optional[float]] = mapped_column(Numeric, nullable=True)
 
 
-for _statement in ("UPDATE", "DELETE"):
-    event.listen(OrderPlan.__table__, "after_create", DDL(
-        f"CREATE TRIGGER IF NOT EXISTS order_plan_no_{_statement.lower()} BEFORE {_statement} ON order_plan "
-        "BEGIN SELECT RAISE(ABORT, 'order_plan is append-only'); END"))
+class OrderEvent(Base):
+    """
+    Spec 003 (RF-37, NFR-1; plan.md §2.1): cada evento de un plan, del programa automático (`source = ea`) o de
+    blast_master (`source = blast_master`), en el orden en que llega. `event_uid` es único, así una ingesta repetida
+    no duplica nada. `half` es `A`, `B` o nulo; `payload` es JSON (ticket, precio, volumen, resultado, comisión, swap,
+    motivo). El estado de un plan se deriva de sus eventos (plan.md §3.6). Solo inserciones, sin clave foránea.
+    """
+    __tablename__ = "order_event"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    event_uid: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    plan_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    trade_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    source: Mapped[str] = mapped_column(String, nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    at_utc: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False)
+    half: Mapped[Optional[str]] = mapped_column(String(1), nullable=True)
+    payload: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+
+
+class ShadowSignal(Base):
+    """
+    Spec 003 (RF-50 a RF-52; plan.md §2.1): registros en paralelo de cada análisis — qué habrían hecho la orden límite
+    a mitad de camino (`limit_midpoint_4h`, `limit_midpoint_noexp`), el edge mixto (`mixed_edge`), O2 (`o2`), y el
+    resultado medido del plan (`plan_outcome`). `row_type` es `signal` o `result`. `mixed_edge` y `o2` nunca se
+    muestran (INV-4, RF-51). Solo inserciones, sin clave foránea.
+    """
+    __tablename__ = "shadow_signal"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    trade_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    row_type: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False)
+    payload: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+
+
+for _table in (OrderPlan.__table__, OrderEvent.__table__, ShadowSignal.__table__):
+    for _statement in ("UPDATE", "DELETE"):
+        event.listen(_table, "after_create", DDL(
+            f"CREATE TRIGGER IF NOT EXISTS {_table.name}_no_{_statement.lower()} BEFORE {_statement} ON {_table.name} "
+            f"BEGIN SELECT RAISE(ABORT, '{_table.name} is append-only'); END"))
 
 engine_default = None
 
