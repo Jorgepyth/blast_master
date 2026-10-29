@@ -110,10 +110,16 @@
       `check_direction_and_levels` (niveles estrictamente a cada lado de la entrada). Choppy y `no_levels` se deciden
       sin precio; con niveles hace falta la entrada. Precios en `Decimal`. 22 tests con niveles de análisis reales de
       US500. SUITE: `1508 passed, 3 skipped, 511 warnings in 100.68s`; `.data/` no existe antes ni después.
-- [ ] T9. Entrada al precio de compra o venta según la dirección, unidad de riesgo, primer objetivo y objetivo de la
+- [x] T9. Entrada al precio de compra o venta según la dirección, unidad de riesgo, primer objetivo y objetivo de la
       mitad B, con la regla de las dos mitades al precio de validación. (RF-8, RF-9)
       Hecho cuando: tests con los dos ejemplos de §3.1 del plan y con un primer objetivo más allá del precio de
       validación; SUITE en verde.
+      **Hecho 2026-10-29:** tests primero (fallaron al importar). `entry_price_for` (ask en una compra, bid en una
+      venta) y `compute_targets` → `Targets(entry, stop, unit, tp_a, tp_b, partial)`; si el primer objetivo llega o
+      pasa el precio de validación, las dos mitades van ahí (`partial=False`). Rechaza niveles que T8 rechaza. 11
+      tests nuevos: los dos ejemplos de oro de plan.md §3.1, una venta de US500, primer objetivo más allá en compra y
+      en venta, primer objetivo justo en la validación. SUITE: `1519 passed, 3 skipped, 511 warnings in 112.32s`;
+      `.data/` no existe antes ni después.
 - [ ] T10. Tamaño con `Decimal`: riesgo por lote con la comisión de ida y vuelta, redondeo hacia abajo a 2 × el paso,
       `lot_below_minimum`. (RF-10, RF-11)
       Hecho cuando: tests con los dos ejemplos de §3.1 (0.0199 → `lot_below_minimum`; 0.0495 → 0.04) y con

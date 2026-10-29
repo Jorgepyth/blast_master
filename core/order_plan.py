@@ -11,6 +11,10 @@ invalidación abajo, en una venta al revés, siempre estrictamente; una entrada 
 también es `levels_contradict_direction`. Choppy y "faltan niveles" no necesitan precio, así quedan con su motivo
 aunque el precio no esté disponible. El toque de un nivel desde el ancla (RF-6) lo decide `core/execution_rules.py`,
 antes que estos chequeos.
+
+T9: la entrada es el precio de compra en una compra y el de venta en una venta (RF-8). La unidad de riesgo es la
+distancia entre la entrada y el stop; la mitad A va a una unidad de ganancia y la B al precio de validación. Si el
+primer objetivo llega o pasa el precio de validación, las dos mitades van al precio de validación (RF-9).
 """
 from dataclasses import dataclass
 from decimal import Decimal
@@ -59,5 +63,43 @@ def check_direction_and_levels(market_bias: Optional[str], validation_price: Opt
         raise ValueError("entry price is required to check the levels")
 
     target, stop, entry = (to_decimal(validation_price), to_decimal(invalidation_price), to_decimal(entry_price))
-    ok = stop < entry < target if direction == BUY else target < entry < stop
-    return DirectionCheck(direction, None if ok else REASON_LEVELS_CONTRADICT)
+    return DirectionCheck(direction, None if _levels_ok(direction, entry, target, stop) else REASON_LEVELS_CONTRADICT)
+
+
+def _levels_ok(direction: str, entry: Decimal, target: Decimal, stop: Decimal) -> bool:
+    return stop < entry < target if direction == BUY else target < entry < stop
+
+
+# --- T9: entrada, unidad de riesgo y objetivos (RF-8, RF-9) --------------------------------------------------------
+
+def entry_price_for(direction: Optional[str], bid: Number, ask: Number) -> Decimal:
+    """La entrada a mercado: el precio de compra (ask) en una compra y el de venta (bid) en una venta (RF-8). Así el
+    spread ya queda dentro de la distancia al stop, que en una compra se dispara con el bid."""
+    if direction == BUY:
+        return to_decimal(ask)
+    if direction == SELL:
+        return to_decimal(bid)
+    raise ValueError(f"direction {direction!r} must be buy or sell")
+
+
+@dataclass(frozen=True)
+class Targets:
+    entry: Decimal
+    stop: Decimal
+    unit: Decimal       # unidad de riesgo: distancia entre la entrada y el stop
+    tp_a: Decimal       # objetivo de la mitad A: el primer objetivo, o el precio de validación si no hay parcial
+    tp_b: Decimal       # objetivo de la mitad B: siempre el precio de validación
+    partial: bool       # False: las dos mitades van al precio de validación (RF-9)
+
+
+def compute_targets(direction: str, entry: Number, validation_price: Number, invalidation_price: Number) -> Targets:
+    """Unidad de riesgo y objetivos de las dos mitades (RF-8, RF-9). Los niveles tienen que haber pasado
+    `check_direction_and_levels`; si no, es un error."""
+    entry, target, stop = to_decimal(entry), to_decimal(validation_price), to_decimal(invalidation_price)
+    if direction not in (BUY, SELL) or not _levels_ok(direction, entry, target, stop):
+        raise ValueError(f"levels contradict the direction {direction!r}: check_direction_and_levels first")
+    unit = abs(entry - stop)
+    first_target = entry + unit if direction == BUY else entry - unit
+    partial = first_target < target if direction == BUY else first_target > target
+    return Targets(entry=entry, stop=stop, unit=unit, tp_a=first_target if partial else target, tp_b=target,
+                   partial=partial)
