@@ -39,11 +39,16 @@ del activo tiene que coincidir con `config/contract_specs.py` (tamaño de contra
 tick tiene que ser tick × tamaño de contrato (así se ve también un activo que no cotiza en USD, porque la tabla no
 guarda la moneda del activo) y la moneda de la cuenta tiene que ser USD; si no, o si falta un dato, `contract_mismatch`.
 Las dos reglas devuelven qué difiere, para el aviso.
+
+T26: exposición (RF-23, D7, plan §3.4.5). Recibe los análisis expuestos de las cuentas de `REAL_ACCOUNTS`, como pares
+(cuenta, análisis): los que tienen una posición abierta o una orden enviada sin resolver. Qué estado cuenta como
+expuesto lo decide la máquina de estados (T30) y la lectura de las DBs es de T34. Varios planes del mismo análisis
+cuentan una vez. Con `MAX_EXPOSED_ANALYSES` o más, `max_exposure`.
 """
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Callable, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
+from typing import Callable, Dict, Iterable, List, Mapping, Optional, Protocol, Sequence, Tuple
 
 BUY = "buy"
 SELL = "sell"
@@ -57,6 +62,7 @@ REASON_NOT_DEMO_ACCOUNT = "not_demo_account"
 REASON_CONTRACT_MISMATCH = "contract_mismatch"
 REASON_SYMBOL_NOT_VERIFIED = "symbol_not_verified"     # T25, en tools/execution_engine.py (lee el banco)
 REASON_CLOCK_NOT_VERIFIED = "clock_not_verified"
+REASON_MAX_EXPOSURE = "max_exposure"
 DEMO_TRADE_MODE = "demo"
 ACCOUNT_CURRENCY = "USD"
 
@@ -242,3 +248,12 @@ def contract_check(*, reported: Mapping[str, Optional[Decimal]], spec: Mapping[s
     if account_currency != ACCOUNT_CURRENCY:
         differences.append(f"currency: {account_currency!r} (expected {ACCOUNT_CURRENCY!r})")
     return Check(REASON_CONTRACT_MISMATCH if differences else None, tuple(differences))
+
+
+# --- T26: exposición (RF-23) ------------------------------------------------------------------------------------------
+
+def exposure_check(exposed: Iterable[Tuple[str, str]], *, max_exposed: int) -> Check:
+    """`max_exposure` si ya hay `max_exposed` análisis distintos expuestos. `exposed`: pares (cuenta, análisis)."""
+    analyses = sorted(set(exposed))
+    detail = tuple(f"{account}:{trade_id[:8]}" for account, trade_id in analyses)
+    return Check(REASON_MAX_EXPOSURE if len(analyses) >= max_exposed else None, detail)

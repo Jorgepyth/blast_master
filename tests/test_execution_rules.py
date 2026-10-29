@@ -15,6 +15,7 @@ from core.execution_rules import (
     REASON_LEVEL_ALREADY_TOUCHED,
     REASON_CONTRACT_MISMATCH,
     REASON_MARKET_CLOSED,
+    REASON_MAX_EXPOSURE,
     REASON_NOT_DEMO_ACCOUNT,
     REASON_SPREAD_TOO_WIDE,
     REASON_STALE_DATA,
@@ -23,6 +24,7 @@ from core.execution_rules import (
     contract_check,
     data_age_check,
     demo_account_check,
+    exposure_check,
     level_touch_reason,
     market_closed_reason,
     parse_sessions,
@@ -347,3 +349,33 @@ def test_account_currency_must_be_usd(currency):
 def test_unverified_symbol_spec_is_a_mismatch():
     spec = {"contract_size": None, "confidence": "NO VERIFICADO"}
     assert contract_check(reported=US500_REPORTED, spec=spec, account_currency="USD").reason == REASON_CONTRACT_MISMATCH
+
+
+# --- T26: exposición --------------------------------------------------------------------------------------------------
+
+XAU_A = ("001", "4998a838-0d6a-4f7e-9b0e-6c1e2a7f3b11")
+XAU_B = ("001", "70ea32f5-1111-2222-3333-444444444444")
+US500_A = ("000", "c01c9e93-1111-2222-3333-444444444444")
+
+
+def test_two_exposed_analyses_from_two_accounts_still_send():
+    check = exposure_check([XAU_A, US500_A], max_exposed=3)
+    assert check.reason is None and check.differences == ("000:c01c9e93", "001:4998a838")
+
+
+def test_three_exposed_analyses_block():
+    assert exposure_check([XAU_A, XAU_B, US500_A], max_exposed=3).reason == REASON_MAX_EXPOSURE
+
+
+def test_several_plans_of_one_analysis_count_once():
+    """Un reintento después del rechazo, o las dos mitades, no son dos análisis."""
+    assert exposure_check([XAU_A, XAU_A, US500_A, US500_A], max_exposed=3).reason is None
+
+
+def test_nothing_exposed():
+    check = exposure_check([], max_exposed=3)
+    assert (check.reason, check.differences) == (None, ())
+
+
+def test_stricter_configured_limit():
+    assert exposure_check([XAU_A], max_exposed=1).reason == REASON_MAX_EXPOSURE

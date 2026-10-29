@@ -339,9 +339,16 @@
       verificados, BTC con reloj desalineado, USTEC sin `status.json`, activo sin símbolo, contrato no verificado,
       activo fuera de la tabla, la lista escrita en `symbols.txt` y la lista que cambia con el banco. SUITE: `1792
       passed, 3 skipped, 511 warnings in 78.90s`; `.data/` no existe antes ni después.
-- [ ] T26. Exposición: análisis distintos con posición abierta u orden enviada sin resolver (`max_exposure`). Es una
+- [x] T26. Exposición: análisis distintos con posición abierta u orden enviada sin resolver (`max_exposure`). Es una
       función pura sobre los estados que recibe; la lectura de las DBs de `REAL_ACCOUNTS` llega en T34. (RF-23)
       Hecho cuando: tests con 2 y 3 análisis expuestos, de dos cuentas, en datos de prueba; SUITE en verde.
+      **Hecho 2026-10-29:** `core/execution_rules.py:exposure_check(exposed, *, max_exposed)` → `Check(reason,
+      differences)`: recibe los análisis expuestos de las cuentas de `REAL_ACCOUNTS` como pares (cuenta, análisis);
+      varios planes del mismo análisis cuentan una vez; con `MAX_EXPOSED_ANALYSES` o más, `max_exposure`, con la lista
+      de los expuestos para el aviso. Qué estado cuenta como expuesto lo fija la máquina de estados (T30); la lectura de
+      las DBs es de T34. 5 tests: 2 análisis de dos cuentas envían, 3 bloquean, planes repetidos de un análisis, ninguno
+      expuesto, tope más estricto. SUITE: `1797 passed, 3 skipped, 511 warnings in 78.39s`; `.data/` no existe antes ni
+      después.
 - [ ] T27. Topes en % del balance: balance de referencia reconstruido con las transacciones, día y semana de Guatemala,
       operación contada el día en que cierra su última mitad, levantamiento semanal hasta el lunes. (RF-24, RF-25,
       RF-26)
