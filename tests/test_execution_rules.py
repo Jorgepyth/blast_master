@@ -14,22 +14,30 @@ from core.execution_rules import (
     BUY,
     REASON_LEVEL_ALREADY_TOUCHED,
     REASON_CONTRACT_MISMATCH,
+    REASON_DAILY_LOSS_CAP,
     REASON_MARKET_CLOSED,
     REASON_MAX_EXPOSURE,
     REASON_NOT_DEMO_ACCOUNT,
     REASON_SPREAD_TOO_WIDE,
     REASON_STALE_DATA,
     REASON_TOUCH_UNKNOWN,
+    REASON_WEEKLY_LOSS_CAP,
     SELL,
+    ClosedTrade,
     contract_check,
     data_age_check,
+    day_start_utc,
     demo_account_check,
     exposure_check,
     level_touch_reason,
+    loss_caps_check,
     market_closed_reason,
+    next_monday_gt,
     parse_sessions,
+    reference_balance,
     session_clock,
     spread_check,
+    week_start_utc,
 )
 
 UTC = timezone.utc
@@ -379,3 +387,113 @@ def test_nothing_exposed():
 
 def test_stricter_configured_limit():
     assert exposure_check([XAU_A], max_exposed=1).reason == REASON_MAX_EXPOSURE
+
+
+# --- T27: topes diario y semanal --------------------------------------------------------------------------------------
+
+class D(NamedTuple):
+    """Una transacción de la cuenta, solo lo que mueve el balance."""
+    time: datetime
+    profit: Decimal = Decimal("0")
+    commission: Decimal = None
+    swap: Decimal = None
+    fee: Decimal = None
+
+
+def gt(text):
+    """Hora de Guatemala → UTC (2026-11-02 es lunes)."""
+    return at(text) + timedelta(hours=6)
+
+
+def caps(now, balance, deals, trades, lift=None, daily="3", weekly="6"):
+    return loss_caps_check(now, balance=Decimal(balance), deals=deals, closed_trades=trades,
+                           daily_cap_pct=Decimal(daily), weekly_cap_pct=Decimal(weekly), weekly_lift_until_utc=lift)
+
+
+def test_periods_in_guatemala_time():
+    assert day_start_utc(gt("2026-11-03 10:00:00")) == at("2026-11-03 06:00:00")
+    assert week_start_utc(gt("2026-11-03 10:00:00")) == at("2026-11-02 06:00:00")
+    assert day_start_utc(at("2026-11-02 03:00:00")) == at("2026-11-01 06:00:00")   # domingo 21:00 en Guatemala
+    assert week_start_utc(at("2026-11-02 03:00:00")) == at("2026-10-26 06:00:00")
+
+
+def test_lift_lasts_until_next_monday():
+    assert next_monday_gt(datetime(2026, 11, 5, 9, 12)) == datetime(2026, 11, 9)       # plan.md §2.3
+    assert next_monday_gt(datetime(2026, 11, 9, 8, 0)) == datetime(2026, 11, 16)       # un lunes: el siguiente
+
+
+def test_reference_balance_is_rebuilt_from_the_deals():
+    """Balance actual 10 200. Desde las 00:00 del martes: depósito de 500 y una operación de −300 (−293 y −7 de
+    comisión); el lunes, una manual de +50. El martes a las 00:00 había 10 000; el lunes, 9 950."""
+    deals = [D(gt("2026-11-02 14:00:00"), Decimal("50")),
+             D(gt("2026-11-03 01:00:00"), Decimal("500")),
+             D(gt("2026-11-03 02:00:00"), Decimal("-293"), commission=Decimal("-7"))]
+    assert reference_balance(Decimal("10200"), deals, gt("2026-11-03 00:00:00")) == Decimal("10000")
+    assert reference_balance(Decimal("10200"), deals, gt("2026-11-02 00:00:00")) == Decimal("9950")
+
+
+@pytest.mark.parametrize("loss, reason", [("-300", REASON_DAILY_LOSS_CAP), ("-299", None)])
+def test_daily_cap_at_minus_3_percent(loss, reason):
+    close = gt("2026-11-03 02:00:00")
+    balance = 10000 + int(loss)
+    result = caps(gt("2026-11-03 10:00:00"), balance, [D(close, Decimal(loss))],
+                  [ClosedTrade(1000042, (close, close), Decimal(loss))])
+    assert result.reason == reason
+    assert result.day_balance == Decimal("10000") and result.day_pct == Decimal(loss) / 100
+
+
+def test_trade_counts_on_the_day_its_last_half_closes():
+    """La mitad A cierra el lunes a las 23:00 (−150) y la B el martes a la 01:00 (−200): los −350 cuentan el martes."""
+    a, b = gt("2026-11-02 23:00:00"), gt("2026-11-03 01:00:00")
+    deals = [D(a, Decimal("-150")), D(b, Decimal("-200"))]
+    trade = ClosedTrade(1000042, (a, b), Decimal("-350"))
+    tuesday = caps(gt("2026-11-03 10:00:00"), "9650", deals, [trade])
+    assert tuesday.reason == REASON_DAILY_LOSS_CAP
+    assert tuesday.day_balance == Decimal("9850") and tuesday.day_pct < Decimal("-3.5")
+    monday_night = caps(gt("2026-11-02 23:30:00"), "9850", deals[:1], [])     # la B sigue abierta: no cuenta
+    assert monday_night.reason is None and monday_night.day_pct == 0
+    wednesday = caps(gt("2026-11-04 10:00:00"), "9650", deals, [trade])
+    assert wednesday.reason is None and wednesday.day_pct == 0 and wednesday.week_pct < Decimal("-3.4")
+
+
+WEEK_TRADES = [ClosedTrade(1, (gt("2026-11-02 09:00:00"),), Decimal("-200")),
+               ClosedTrade(2, (gt("2026-11-04 09:00:00"),), Decimal("-250")),
+               ClosedTrade(3, (gt("2026-11-05 09:00:00"),), Decimal("-160"))]
+WEEK_DEALS = [D(t.close_times_utc[0], t.net) for t in WEEK_TRADES]
+
+
+def test_weekly_cap_at_minus_6_percent():
+    result = caps(gt("2026-11-06 09:00:00"), "9390", WEEK_DEALS, WEEK_TRADES)
+    assert result.reason == REASON_WEEKLY_LOSS_CAP
+    assert (result.week_balance, result.week_pct, result.day_pct) == (Decimal("10000"), Decimal("-6.1"), 0)
+
+
+def test_a_valid_lift_lets_orders_through_until_monday():
+    lift = gt("2026-11-09 00:00:00")                         # levantado el jueves, vale hasta el lunes
+    result = caps(gt("2026-11-06 09:00:00"), "9390", WEEK_DEALS, WEEK_TRADES, lift=lift)
+    assert result.reason is None and result.weekly_lifted
+
+
+def test_an_expired_lift_does_not():
+    lift = gt("2026-11-02 00:00:00")                         # el de la semana anterior
+    result = caps(gt("2026-11-06 09:00:00"), "9390", WEEK_DEALS, WEEK_TRADES, lift=lift)
+    assert result.reason == REASON_WEEKLY_LOSS_CAP and not result.weekly_lifted
+
+
+def test_the_lift_never_lifts_the_daily_cap():
+    close = gt("2026-11-06 08:00:00")
+    trades = WEEK_TRADES + [ClosedTrade(4, (close,), Decimal("-300"))]
+    deals = WEEK_DEALS + [D(close, Decimal("-300"))]
+    result = caps(gt("2026-11-06 09:00:00"), "9090", deals, trades, lift=gt("2026-11-09 00:00:00"))
+    assert result.reason == REASON_DAILY_LOSS_CAP
+
+
+def test_stricter_configured_caps():
+    close = gt("2026-11-03 02:00:00")
+    result = caps(gt("2026-11-03 10:00:00"), "9800", [D(close, Decimal("-200"))],
+                  [ClosedTrade(1, (close,), Decimal("-200"))], daily="2")
+    assert result.reason == REASON_DAILY_LOSS_CAP
+
+
+def test_no_positive_reference_balance_blocks():
+    assert caps(gt("2026-11-03 10:00:00"), "0", [], []).reason == REASON_DAILY_LOSS_CAP

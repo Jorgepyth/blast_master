@@ -44,9 +44,18 @@ T26: exposición (RF-23, D7, plan §3.4.5). Recibe los análisis expuestos de la
 (cuenta, análisis): los que tienen una posición abierta o una orden enviada sin resolver. Qué estado cuenta como
 expuesto lo decide la máquina de estados (T30) y la lectura de las DBs es de T34. Varios planes del mismo análisis
 cuentan una vez. Con `MAX_EXPOSED_ANALYSES` o más, `max_exposure`.
+
+T27: topes diario y semanal (RF-24 a RF-26, D10, D19, D29, D30; plan §3.4). Día y semana son de Guatemala (UTC−6, sin
+horario de verano): el día empieza a las 06:00 UTC y la semana el lunes a esa hora. Balance de referencia = balance
+actual − lo que movió el balance desde el inicio del período (resultado, comisión, swap, fee y movimientos de balance
+de todas las transacciones de la cuenta desde esa hora). Resultado del período = suma del resultado neto de las
+operaciones del programa cuya última mitad cerró en el período, sobre el balance de referencia. Con −3% o menos en el
+día, `daily_loss_cap`; con −6% o menos en la semana y sin un levantamiento vigente, `weekly_loss_cap`. Un levantamiento
+vale hasta el lunes siguiente a las 00:00 de Guatemala (`next_monday_gt`). Un balance de referencia de 0 o menos cuenta
+como tope alcanzado (lado seguro).
 """
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Callable, Dict, Iterable, List, Mapping, Optional, Protocol, Sequence, Tuple
 
@@ -63,6 +72,9 @@ REASON_CONTRACT_MISMATCH = "contract_mismatch"
 REASON_SYMBOL_NOT_VERIFIED = "symbol_not_verified"     # T25, en tools/execution_engine.py (lee el banco)
 REASON_CLOCK_NOT_VERIFIED = "clock_not_verified"
 REASON_MAX_EXPOSURE = "max_exposure"
+REASON_DAILY_LOSS_CAP = "daily_loss_cap"
+REASON_WEEKLY_LOSS_CAP = "weekly_loss_cap"
+GUATEMALA = timezone(timedelta(hours=-6))      # sin horario de verano
 DEMO_TRADE_MODE = "demo"
 ACCOUNT_CURRENCY = "USD"
 
@@ -257,3 +269,87 @@ def exposure_check(exposed: Iterable[Tuple[str, str]], *, max_exposed: int) -> C
     analyses = sorted(set(exposed))
     detail = tuple(f"{account}:{trade_id[:8]}" for account, trade_id in analyses)
     return Check(REASON_MAX_EXPOSURE if len(analyses) >= max_exposed else None, detail)
+
+
+# --- T27: topes diario y semanal (RF-24 a RF-26; plan §3.4) -----------------------------------------------------------
+
+class BalanceDeal(Protocol):
+    time: datetime                      # UTC con zona
+    profit: Optional[Decimal]
+    commission: Optional[Decimal]
+    swap: Optional[Decimal]
+    fee: Optional[Decimal]
+
+
+@dataclass(frozen=True)
+class ClosedTrade:
+    """Una operación del programa automático ya cerrada: la hora de cierre de cada mitad y su resultado neto
+    (resultado + comisión + swap de las dos mitades, T33)."""
+    plan_number: int
+    close_times_utc: Tuple[datetime, ...]
+    net: Decimal
+
+
+def day_start_utc(now_utc: datetime) -> datetime:
+    """Las 00:00 de Guatemala del día de `now_utc`, en UTC."""
+    local = now_utc.astimezone(GUATEMALA)
+    return local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+
+
+def week_start_utc(now_utc: datetime) -> datetime:
+    """El lunes a las 00:00 de Guatemala de la semana de `now_utc`, en UTC."""
+    start = day_start_utc(now_utc)
+    return start - timedelta(days=start.astimezone(GUATEMALA).weekday())
+
+
+def next_monday_gt(moment_gt: datetime) -> datetime:
+    """El lunes siguiente a las 00:00, en hora de Guatemala sin zona (el vencimiento de un levantamiento, D29)."""
+    day = moment_gt.replace(hour=0, minute=0, second=0, microsecond=0)
+    return day + timedelta(days=7 - day.weekday())
+
+
+def _moved(deal: BalanceDeal) -> Decimal:
+    return sum((value for value in (deal.profit, deal.commission, deal.swap, deal.fee) if value is not None),
+               Decimal("0"))
+
+
+def reference_balance(balance: Decimal, deals: Iterable[BalanceDeal], since_utc: datetime) -> Decimal:
+    """El balance que había en `since_utc`: el actual menos todo lo que lo movió desde entonces (plan §3.4.1)."""
+    return balance - sum((_moved(d) for d in deals if d.time >= since_utc), Decimal("0"))
+
+
+@dataclass(frozen=True)
+class CapsCheck:
+    reason: Optional[str]               # None, daily_loss_cap o weekly_loss_cap
+    day_pct: Optional[Decimal]
+    week_pct: Optional[Decimal]
+    day_balance: Decimal
+    week_balance: Decimal
+    weekly_lifted: bool
+
+
+def _period_pct(trades: Sequence[ClosedTrade], start: datetime, end: datetime,
+                reference: Decimal) -> Optional[Decimal]:
+    if reference <= 0:
+        return None
+    net = sum((t.net for t in trades if start <= max(t.close_times_utc) < end), Decimal("0"))
+    return net / reference * 100
+
+
+def loss_caps_check(now_utc: datetime, *, balance: Decimal, deals: Sequence[BalanceDeal],
+                    closed_trades: Sequence[ClosedTrade], daily_cap_pct: Decimal, weekly_cap_pct: Decimal,
+                    weekly_lift_until_utc: Optional[datetime] = None) -> CapsCheck:
+    """Los topes en % del balance (RF-24, RF-25). El diario manda sobre el semanal en el motivo."""
+    day_start, week_start = day_start_utc(now_utc), week_start_utc(now_utc)
+    day_balance = reference_balance(balance, deals, day_start)
+    week_balance = reference_balance(balance, deals, week_start)
+    day_pct = _period_pct(closed_trades, day_start, day_start + timedelta(days=1), day_balance)
+    week_pct = _period_pct(closed_trades, week_start, week_start + timedelta(days=7), week_balance)
+    lifted = weekly_lift_until_utc is not None and now_utc < weekly_lift_until_utc
+    if day_pct is None or day_pct <= -daily_cap_pct:
+        reason: Optional[str] = REASON_DAILY_LOSS_CAP
+    elif not lifted and (week_pct is None or week_pct <= -weekly_cap_pct):
+        reason = REASON_WEEKLY_LOSS_CAP
+    else:
+        reason = None
+    return CapsCheck(reason, day_pct, week_pct, day_balance, week_balance, lifted)

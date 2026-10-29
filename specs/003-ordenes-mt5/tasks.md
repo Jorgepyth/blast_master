@@ -349,11 +349,24 @@
       las DBs es de T34. 5 tests: 2 análisis de dos cuentas envían, 3 bloquean, planes repetidos de un análisis, ninguno
       expuesto, tope más estricto. SUITE: `1797 passed, 3 skipped, 511 warnings in 78.39s`; `.data/` no existe antes ni
       después.
-- [ ] T27. Topes en % del balance: balance de referencia reconstruido con las transacciones, día y semana de Guatemala,
+- [x] T27. Topes en % del balance: balance de referencia reconstruido con las transacciones, día y semana de Guatemala,
       operación contada el día en que cierra su última mitad, levantamiento semanal hasta el lunes. (RF-24, RF-25,
       RF-26)
       Hecho cuando: tests de §3.4 del plan, incluidos una operación cuyas mitades cierran en días distintos, un
       levantamiento vigente y uno vencido; SUITE en verde.
+      **Hecho 2026-10-29:** `core/execution_rules.py`: `day_start_utc`, `week_start_utc` (Guatemala, UTC−6 sin horario
+      de verano: el día empieza 06:00 UTC, la semana el lunes), `next_monday_gt` (vencimiento de un levantamiento, D29),
+      `reference_balance(balance, deals, since_utc)` (balance actual − resultado, comisión, swap, fee y movimientos de
+      balance de todas las transacciones desde esa hora) y `loss_caps_check(now_utc, *, balance, deals, closed_trades,
+      daily_cap_pct, weekly_cap_pct, weekly_lift_until_utc)` → `CapsCheck(reason, day_pct, week_pct, day_balance,
+      week_balance, weekly_lifted)`. `ClosedTrade(plan_number, close_times_utc, net)`: la operación cuenta en el período
+      de la hora más tardía de cierre de sus mitades. −3% o menos en el día → `daily_loss_cap` (manda sobre el semanal;
+      el levantamiento nunca lo levanta); −6% o menos en la semana sin levantamiento vigente → `weekly_loss_cap`.
+      Balance de referencia ≤ 0 → tope (lado seguro). 12 tests de plan §3.4: períodos, el ejemplo del levantamiento de
+      §2.3, balance reconstruido (depósito y operación manual), −3% justo y −2.99%, mitades que cierran lunes y martes
+      (cuenta el martes, no el lunes ni el miércoles), −6.1% semanal, levantamiento vigente y vencido, diario con
+      levantamiento, topes más estrictos y balance 0. SUITE: `1809 passed, 3 skipped, 511 warnings in 78.00s`; `.data/`
+      no existe antes ni después.
 - [ ] T28. Duplicados, con la excepción del rechazo de las dos mitades. (RF-27, RF-33)
       Hecho cuando: tests de §3.5 del plan, incluido el escenario de la revisión 2 (una mitad llenada sin evento
       anotado); SUITE en verde.
