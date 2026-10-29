@@ -131,10 +131,18 @@
       comisión sin configurar o negativa. 12 tests nuevos: los dos ejemplos de oro, 0.06 exacto, nunca redondea
       hacia arriba, venta de US500 (2.4 lotes), balance chico en índice, riesgo más estricto. SUITE: `1531 passed,
       3 skipped, 511 warnings in 91.97s`; `.data/` no existe antes ni después.
-- [ ] T11. Entrada de la orden límite en paralelo (mitad de camino entre el precio al guardar y la entrada
+- [x] T11. Entrada de la orden límite en paralelo (mitad de camino entre el precio al guardar y la entrada
       estructural). (RF-50)
       Hecho cuando: test con el ejemplo de la spec (precio 7739.70, validación 7770, invalidación 7680 →
       7723.91); SUITE en verde.
+      **Hecho 2026-10-29:** `core/order_plan.py:shadow_limit_entry(price_at_save, validation_price,
+      invalidation_price, *, tick_size)` reusa `core.math_engine.calculate_structural_entry` (la única copia de la
+      fórmula, con `STRUCTURAL_TARGET_RR`) y devuelve la mitad de camino redondeada al tick más cercano
+      (`round_to_tick`, la mitad exacta sube), para que sea un precio que el broker aceptaría; el tick llega por el
+      canal (plan §2.4, `US500.tick_size=0.01`). Ejemplo: estructural 7708.125, mitad 7723.9125 → 7723.91. 11 tests
+      nuevos: el ejemplo, una venta (7692.56), otro `STRUCTURAL_TARGET_RR`, floats y textos, cinco redondeos (tick
+      0.25 y 1 incluidos) y tick 0 o negativo. SUITE: `1542 passed, 3 skipped, 511 warnings in 89.98s`; `.data/` no
+      existe antes ni después.
 - [ ] T12. Script de solo lectura `specs/003-ordenes-mt5/exploracion/verify_calculator.py`: compara `core/order_plan`
       con "siempre a mercado al guardar" de `al_guardar.py`, con el mismo precio de entrada, en los análisis de la
       exploración. (RF-13)

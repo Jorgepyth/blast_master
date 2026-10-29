@@ -25,6 +25,8 @@ from core.order_plan import (
     direction_for,
     entry_price_for,
     round_down_to_multiple,
+    round_to_tick,
+    shadow_limit_entry,
 )
 
 
@@ -218,3 +220,50 @@ def test_size_refuses_bad_inputs(overrides, match):
     args.update(overrides)
     with pytest.raises(ValueError, match=match):
         compute_size(Decimal("4040.12"), Decimal("4020.00"), **args)
+
+
+# --- T11: entrada de la orden límite en paralelo ----------------------------------------------------------------------
+
+@pytest.fixture
+def structural_rr(monkeypatch):
+    monkeypatch.setenv("STRUCTURAL_TARGET_RR", "2.2")
+
+
+def test_spec_example_buy(structural_rr):
+    """tasks.md T11: US500 al guardar en 7739.70, validación 7770, invalidación 7680. Entrada estructural
+    (7770 + 2.2 × 7680) / 3.2 = 7708.125; mitad de camino (7739.70 + 7708.125) / 2 = 7723.9125 → tick 0.01 → 7723.91."""
+    assert shadow_limit_entry(Decimal("7739.70"), 7770, 7680, tick_size=Decimal("0.01")) == Decimal("7723.91")
+
+
+def test_sell_lands_between_the_price_and_the_structural_entry(structural_rr):
+    """Venta de US500 al guardar en 7686.0, validación 7640, invalidación 7726: estructural 7699.125, mitad de camino
+    7692.5625 → 7692.56, por encima del precio (una venta límite se llena si el precio sube)."""
+    assert shadow_limit_entry(Decimal("7686.0"), 7640, 7726, tick_size=Decimal("0.01")) == Decimal("7692.56")
+
+
+def test_uses_the_configured_structural_rr(monkeypatch):
+    """La entrada estructural es la de `core.math_engine.calculate_structural_entry`, con su `STRUCTURAL_TARGET_RR`:
+    con 1.0 es el punto medio entre los niveles (7725), y la entrada límite (7739.70 + 7725) / 2 = 7732.35."""
+    monkeypatch.setenv("STRUCTURAL_TARGET_RR", "1.0")
+    assert shadow_limit_entry(Decimal("7739.70"), 7770, 7680, tick_size=Decimal("0.01")) == Decimal("7732.35")
+
+
+def test_accepts_floats_and_strings(structural_rr):
+    assert shadow_limit_entry(7739.70, "7770", 7680.0, tick_size="0.01") == Decimal("7723.91")
+
+
+@pytest.mark.parametrize("price, tick, expected", [
+    (Decimal("7723.9125"), Decimal("0.01"), Decimal("7723.91")),
+    (Decimal("7723.915"), Decimal("0.01"), Decimal("7723.92")),     # la mitad exacta sube
+    (Decimal("4040.123"), Decimal("0.01"), Decimal("4040.12")),
+    (Decimal("7723.9125"), Decimal("0.25"), Decimal("7724.00")),    # tick que no es potencia de 10
+    (Decimal("108513.4"), Decimal("1"), Decimal("108513")),
+])
+def test_round_to_tick(price, tick, expected):
+    assert round_to_tick(price, tick) == expected
+
+
+@pytest.mark.parametrize("tick", [Decimal("0"), Decimal("-0.01")])
+def test_tick_size_must_be_positive(structural_rr, tick):
+    with pytest.raises(ValueError, match="tick"):
+        shadow_limit_entry(Decimal("7739.70"), 7770, 7680, tick_size=tick)

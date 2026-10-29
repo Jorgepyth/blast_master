@@ -20,11 +20,17 @@ T10: el tamaño arriesga `RISK_PCT` del balance contando la comisión de ida y v
 lote sale de `tools.pnl_calculator.leg_usd`, la única copia de esa fórmula en el repo (un módulo sin consola, disco ni
 red). El tamaño se redondea **hacia abajo** a un múltiplo de 2 × el paso del broker, para que las dos mitades sean
 iguales y válidas, y nunca se sube: si no llega a 2 × el mínimo, el motivo es `lot_below_minimum` (RF-11, D6).
+
+T11: la orden límite en paralelo (RF-50) entra a mitad de camino entre el precio al guardar y la entrada estructural de
+`core.math_engine.calculate_structural_entry` (`STRUCTURAL_TARGET_RR`, 2.2), la única copia de esa fórmula. Nunca se
+envía: solo se registra en `order_plan.shadow_limit_entry`, redondeada al tick más cercano del activo para que sea un
+precio que el broker aceptaría.
 """
 from dataclasses import dataclass
-from decimal import ROUND_FLOOR, Decimal
+from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 from typing import Optional, Union
 
+from core.math_engine import calculate_structural_entry
 from tools.pnl_calculator import leg_usd
 
 Number = Union[Decimal, float, int, str]
@@ -150,3 +156,21 @@ def compute_size(entry: Number, stop: Number, *, balance: Number, risk_pct: Numb
     reason = REASON_LOT_BELOW_MINIMUM if volume_total < 2 * to_decimal(min_volume) else None
     return Sizing(volume_total=volume_total, volume_half=volume_total / 2, risk_per_lot=risk_per_lot,
                   risk_money=risk_money, reason=reason)
+
+
+# --- T11: orden límite en paralelo (RF-50) ----------------------------------------------------------------------
+
+def round_to_tick(price: Number, tick_size: Number) -> Decimal:
+    """El múltiplo de `tick_size` más cercano a `price` (la mitad exacta sube)."""
+    price, tick_size = to_decimal(price), to_decimal(tick_size)
+    if tick_size <= 0:
+        raise ValueError(f"tick size {tick_size} must be greater than 0")
+    return (price / tick_size).to_integral_value(rounding=ROUND_HALF_UP) * tick_size
+
+
+def shadow_limit_entry(price_at_save: Number, validation_price: Number, invalidation_price: Number, *,
+                       tick_size: Number) -> Decimal:
+    """Entrada de la orden límite que solo se registra: mitad de camino entre el precio al guardar y la entrada
+    estructural. La fórmula es simétrica, sirve igual para compra y venta."""
+    structural = calculate_structural_entry(to_decimal(validation_price), to_decimal(invalidation_price))
+    return round_to_tick((to_decimal(price_at_save) + structural) / 2, tick_size)
