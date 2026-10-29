@@ -293,6 +293,48 @@ for _statement in ("UPDATE", "DELETE"):
         f"CREATE TRIGGER IF NOT EXISTS backfill_history_no_{_statement.lower()} BEFORE {_statement} ON backfill_history "
         "BEGIN SELECT RAISE(ABORT, 'backfill_history is append-only'); END"))
 
+
+class OrderPlan(Base):
+    """
+    Spec 003 (RF-1, RF-49, NFR-1; plan.md §2.1): un registro por cada cálculo de un plan de orden (al guardar, al
+    confirmar y en cada reintento), haya orden o no; si no la hay, `reason` lleva el motivo. Solo acepta inserciones:
+    dos triggers abortan cualquier UPDATE o DELETE. **Sin clave foránea** hacia `unified_department`: el plan conserva
+    el `trade_id` aunque el análisis se purgue. `plan_number` = índice de la cuenta × 1 000 000 + `id` (T7).
+    """
+    __tablename__ = "order_plan"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    plan_number: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
+    trade_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    account_key: Mapped[str] = mapped_column(String, nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    mode: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False)
+    anchor_at: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False)
+    saved_at: Mapped[datetime.datetime] = mapped_column(DateTime, nullable=False)
+    symbol: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    direction: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    entry_ref: Mapped[Optional[float]] = mapped_column(Numeric, nullable=True)
+    stop: Mapped[Optional[float]] = mapped_column(Numeric, nullable=True)
+    tp_a: Mapped[Optional[float]] = mapped_column(Numeric, nullable=True)
+    tp_b: Mapped[Optional[float]] = mapped_column(Numeric, nullable=True)
+    unit: Mapped[Optional[float]] = mapped_column(Numeric, nullable=True)
+    volume_total: Mapped[Optional[float]] = mapped_column(Numeric, nullable=True)
+    volume_half: Mapped[Optional[float]] = mapped_column(Numeric, nullable=True)
+    balance_used: Mapped[Optional[float]] = mapped_column(Numeric, nullable=True)
+    risk_pct: Mapped[Optional[float]] = mapped_column(Numeric, nullable=True)
+    commission_per_lot: Mapped[Optional[float]] = mapped_column(Numeric, nullable=True)
+    spread_at_calc: Mapped[Optional[float]] = mapped_column(Numeric, nullable=True)
+    reason: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    caps_snapshot: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    shadow_limit_entry: Mapped[Optional[float]] = mapped_column(Numeric, nullable=True)
+
+
+for _statement in ("UPDATE", "DELETE"):
+    event.listen(OrderPlan.__table__, "after_create", DDL(
+        f"CREATE TRIGGER IF NOT EXISTS order_plan_no_{_statement.lower()} BEFORE {_statement} ON order_plan "
+        "BEGIN SELECT RAISE(ABORT, 'order_plan is append-only'); END"))
+
 engine_default = None
 
 def init_db(db_url: str = "sqlite:///.data/flight_account_001_xauusd.db"):

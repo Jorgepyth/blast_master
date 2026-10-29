@@ -59,10 +59,16 @@
       número de cuenta. El número tiene que ser solo dígitos (evita rutas como `../x`) y el tipo solo `demo` (D24,
       D26). `BROKER_ACCOUNT` sale de `CONFIG`. 10 tests nuevos; SUITE: `1439 passed, 3 skipped, 511 warnings in
       122.15s`; `.data/` no existe antes ni después.
-- [ ] T4. Tabla `order_plan` en `tools/database.py`, sin clave foránea, con los dos triggers de solo inserción.
+- [x] T4. Tabla `order_plan` en `tools/database.py`, sin clave foránea, con los dos triggers de solo inserción.
       (RF-1, RF-49)
       Hecho cuando: un test sobre `:memory:` inserta un plan, comprueba que `UPDATE` y `DELETE` abortan y que borrar
       el análisis no toca el plan; SUITE en verde.
+      **Hecho 2026-10-28:** tests primero (fallaron al importar `OrderPlan`). Modelo `OrderPlan` en
+      `tools/database.py` con las columnas de plan.md §2.1 (`plan_number` único; precios y tamaños nulos cuando no hay
+      orden) y los triggers `order_plan_no_update`/`order_plan_no_delete`, mismo patrón que `backfill_history`.
+      `tests/test_database_spec003_schema.py`: 8 tests, incluidos borrar el análisis con `PRAGMA foreign_keys=ON` sin
+      tocar el plan y `init_db` sobre un archivo en `tmp_path` sin la tabla (la crea con sus triggers). SUITE:
+      `1447 passed, 3 skipped, 511 warnings in 114.93s`; `.data/` no existe antes ni después.
 - [ ] T5. Tablas `order_event` (`event_uid` único) y `shadow_signal`, con sus triggers. (RF-37, RF-50)
       Hecho cuando: tests de inserción, de `event_uid` repetido rechazado y de `UPDATE`/`DELETE` abortados; SUITE en
       verde.
