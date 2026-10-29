@@ -77,10 +77,18 @@
       foránea. Los triggers de las tres tablas de la spec salen de un solo bucle (los nombres de T4 no cambian). 12
       tests nuevos en `tests/test_database_spec003_schema.py`, incluido `init_db` sobre un archivo sin las tablas.
       SUITE: `1459 passed, 3 skipped, 511 warnings in 168.77s`; `.data/` no existe antes ni después.
-- [ ] T6. Columnas `tactical_audit.origin` (por defecto `manual`) y `tactical_audit.order_plan_number`, en el modelo y
+- [x] T6. Columnas `tactical_audit.origin` (por defecto `manual`) y `tactical_audit.order_plan_number`, en el modelo y
       en el shim de `init_db`. (RF-46)
       Hecho cuando: un test crea en `tmp_path` una DB con el esquema actual sin esas columnas, corre `init_db` y lee
       `origin = 'manual'` en las filas que ya estaban; SUITE en verde.
+      **Hecho 2026-10-29:** tests primero (4 fallaron). `origin` (`NOT NULL DEFAULT 'manual'`, también en el modelo) y
+      `order_plan_number` (`INTEGER`, nulo) en `TacticalAudit` y en el shim de `init_db`. 4 tests nuevos: DB en
+      `tmp_path` con el esquema de hoy y una fila manual → `manual` después de `init_db`; `init_db` dos veces; fila
+      nueva manual; fila `demo_auto` con número de plan. SUITE: `1463 passed, 3 skipped, 511 warnings in 116.27s`;
+      `.data/` no existe antes ni después. **Ensayo sobre copias de las 4 DBs reales** (copiadas con `mode=ro` a la
+      carpeta temporal): las 143 filas tácticas (21 + 86 + 30 + 6) quedan `manual`, sin número de plan; las tres
+      tablas nuevas con sus 6 triggers; `PRAGMA integrity_check` = `ok`; los originales sin cambios de tamaño ni
+      fecha. La migración real sigue siendo T73.
 - [ ] T7. Numeración de planes (índice de la cuenta × 1 000 000 + `id`) y número mágico (`MAGIC_BASE` + plan × 10 +
       mitad), con su decodificación y el rango propio (`MAGIC_BASE` a `MAGIC_BASE + 10^10`). (RF-35)
       Hecho cuando: tests con el ejemplo del plan (`1000042` → `300310000421` y `300310000422`) y con los bordes del

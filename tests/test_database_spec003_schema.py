@@ -1,6 +1,6 @@
 """
 tests/test_database_spec003_schema.py — tablas nuevas de la spec 003 en cada DB de cuenta (T4 a T6; RF-1, RF-37,
-RF-49, RF-50, NFR-1; plan.md §2.1, T1 a T3).
+RF-46, RF-49, RF-50, NFR-1, INV-7, INV-8; plan.md §2.1, §2.2, T1 a T3, T14).
 
 `order_plan` solo acepta inserciones (dos triggers abortan UPDATE y DELETE) y no tiene clave foránea hacia
 `unified_department`: purgar un análisis no toca sus planes (RF-49). Una DB `:memory:` creada con `create_all` no
@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy import create_engine, exc, inspect, text
 from sqlalchemy.orm import sessionmaker
 
-from tools.database import Base, OrderEvent, OrderPlan, ShadowSignal, UnifiedDepartment, init_db
+from tools.database import Base, OrderEvent, OrderPlan, ShadowSignal, TacticalAudit, UnifiedDepartment, init_db
 
 ORDER_PLAN_COLUMNS = {
     "id", "plan_number", "trade_id", "account_key", "kind", "mode", "created_at", "anchor_at", "saved_at", "symbol",
@@ -205,3 +205,56 @@ def test_init_db_adds_t5_tables_to_an_existing_database(tmp_path):
     assert {"order_event_no_update", "order_event_no_delete", "shadow_signal_no_update",
             "shadow_signal_no_delete"} <= triggers
     con.close()
+
+
+# --- T6: origen y número de plan en tactical_audit ------------------------------------------------------------------
+
+def _account_db_with_todays_schema(path):
+    """Una DB como las reales de hoy: un análisis y una ejecución manual, sin `origin` ni `order_plan_number`."""
+    engine = create_engine(f"sqlite:///{path}")
+    Base.metadata.create_all(engine)
+    with sessionmaker(bind=engine)() as s:
+        s.add(_unified("a1"))
+        s.add(TacticalAudit(id="x1", trade_id="a1", entry_price=7686.0))
+        s.commit()
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE tactical_audit DROP COLUMN origin"))
+        conn.execute(text("ALTER TABLE tactical_audit DROP COLUMN order_plan_number"))
+    engine.dispose()
+
+
+def test_init_db_adds_origin_and_existing_rows_read_manual(tmp_path):
+    path = tmp_path / "account.db"
+    _account_db_with_todays_schema(path)
+    columns = {r[1] for r in sqlite3.connect(path).execute("PRAGMA table_info(tactical_audit)")}
+    assert "origin" not in columns and "order_plan_number" not in columns
+
+    init_db(f"sqlite:///{path}").dispose()
+
+    con = sqlite3.connect(path)
+    assert con.execute("SELECT id, origin, order_plan_number, entry_price FROM tactical_audit").fetchall() == [
+        ("x1", "manual", None, 7686.0)]
+    con.close()
+
+
+def test_init_db_twice_is_harmless(tmp_path):
+    path = tmp_path / "account.db"
+    _account_db_with_todays_schema(path)
+    init_db(f"sqlite:///{path}").dispose()
+    init_db(f"sqlite:///{path}").dispose()
+    assert sqlite3.connect(path).execute("SELECT origin FROM tactical_audit").fetchall() == [("manual",)]
+
+
+def test_new_manual_execution_defaults_to_manual(session):
+    session.add(_unified("a1"))
+    session.add(TacticalAudit(id="x1", trade_id="a1"))
+    session.commit()
+    assert session.execute(text("SELECT origin, order_plan_number FROM tactical_audit")).one() == ("manual", None)
+
+
+def test_demo_execution_keeps_origin_and_plan_number(session):
+    session.add(_unified("a1"))
+    session.add(TacticalAudit(id="x1", trade_id="a1", origin="demo_auto", order_plan_number=1000042))
+    session.commit()
+    assert session.execute(text("SELECT origin, order_plan_number FROM tactical_audit")).one() == ("demo_auto",
+                                                                                                 1000042)

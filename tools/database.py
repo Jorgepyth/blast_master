@@ -266,6 +266,11 @@ class TacticalAudit(Base):
     size_match_confidence: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     size_migrated_at: Mapped[Optional[str]] = mapped_column(String, nullable=True)
 
+    # Spec 003 (RF-46, D27; plan.md §2.2): origen de la ejecución, `manual` o `demo_auto`. Las filas de antes de la
+    # spec se leen `manual` (INV-7). `order_plan_number` une una ejecución automática con su plan; nulo en las manuales.
+    origin: Mapped[str] = mapped_column(String, nullable=False, default="manual", server_default="manual")
+    order_plan_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
     unified_department: Mapped["UnifiedDepartment"] = relationship(back_populates="tactical_audits")
 
 class BackfillHistory(Base):
@@ -472,6 +477,11 @@ def init_db(db_url: str = "sqlite:///.data/flight_account_001_xauusd.db"):
                 conn.execute(text("ALTER TABLE tactical_audit ADD COLUMN stop_deviation_reason VARCHAR"))
             if 'stop_deviation_note' not in columns:
                 conn.execute(text("ALTER TABLE tactical_audit ADD COLUMN stop_deviation_note TEXT"))
+            # Spec 003 (RF-46, plan.md §2.2): las filas que ya existen quedan `manual` por el DEFAULT.
+            if 'origin' not in columns:
+                conn.execute(text("ALTER TABLE tactical_audit ADD COLUMN origin VARCHAR NOT NULL DEFAULT 'manual'"))
+            if 'order_plan_number' not in columns:
+                conn.execute(text("ALTER TABLE tactical_audit ADD COLUMN order_plan_number INTEGER"))
 
         # Migrate EfficiencyAudit table
         if "efficiency_audit" in inspector.get_table_names():
