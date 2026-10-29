@@ -143,11 +143,24 @@
       nuevos: el ejemplo, una venta (7692.56), otro `STRUCTURAL_TARGET_RR`, floats y textos, cinco redondeos (tick
       0.25 y 1 incluidos) y tick 0 o negativo. SUITE: `1542 passed, 3 skipped, 511 warnings in 89.98s`; `.data/` no
       existe antes ni después.
-- [ ] T12. Script de solo lectura `specs/003-ordenes-mt5/exploracion/verify_calculator.py`: compara `core/order_plan`
+- [x] T12. Script de solo lectura `specs/003-ordenes-mt5/exploracion/verify_calculator.py`: compara `core/order_plan`
       con "siempre a mercado al guardar" de `al_guardar.py`, con el mismo precio de entrada, en los análisis de la
       exploración. (RF-13)
       Hecho cuando: el script, corrido sobre una copia de los datos en la carpeta temporal, informa 0 diferencias en
       los 68 análisis no excluidos y lista los excluidos con su motivo.
+      **Hecho 2026-10-29:** compara dirección (el `market_bias` guardado contra el edge que recalcula la simulación),
+      entrada, stop, unidad, objetivos de las dos mitades, cierre parcial y la entrada límite en paralelo (contra la
+      propuesta A al guardar, sin redondear al tick), con tolerancia de 1e-6; el tamaño no, porque la simulación mide
+      en unidades. `build_dataset_opcion_b.py` ganó `DATA_DIR` (por defecto, la ruta de siempre). Corrido sobre una
+      copia de las 4 DBs (copia de SQLite desde una conexión de solo lectura) y del banco de velas, en la carpeta
+      temporal: `run_all.py` vuelve a dar `Reglas n=62 Σ +33.6 E+0.54 PF3.10 DD4.3`, y el script da **113 análisis:
+      68 comparados con 0 diferencias**, 45 excluidos y listados (38 `choppy`, 7 `backdated`, 6 de ellos operados por
+      la simulación), 0 que la simulación no opere; fuera de la simulación, 13 `no_levels` (XAU 6, BTC 2, US500 5).
+      En ningún análisis el `market_bias` guardado difiere del edge recalculado; `levels_contradict_direction` no
+      ocurre. 35 de los 68 tienen cierre parcial y en 33 las dos mitades van al precio de validación. Control de que
+      la comparación detecta errores: con el stop del plan corrido 0.01 da 68 diferencias, y sin cierre parcial 35;
+      las dos salen con 1. Las DBs reales quedaron iguales (md5) y no apareció ningún `.data/`. SUITE: `1542 passed,
+      3 skipped, 511 warnings in 97.15s`.
 
 ## D. Canal y programa automático simulado
 

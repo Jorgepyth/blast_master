@@ -16,7 +16,7 @@ import os, sys, pickle, sqlite3, collections
 from datetime import datetime, timedelta
 
 WT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
-DATA = "/home/jorgecg/projects/trading/blast_master/.data"
+DATA = os.environ.get("DATA_DIR", "/home/jorgecg/projects/trading/blast_master/.data")   # T12: una copia de los datos
 OUT_DIR = os.environ["OUT_DIR"]
 sys.path.insert(0, WT)
 os.environ.setdefault("ACCOUNTS_DATA_DIR", DATA)
