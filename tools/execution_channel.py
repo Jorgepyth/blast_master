@@ -20,22 +20,31 @@ anterior queda como estaba y el temporal se borra.
 
 RF-62: dentro de los tests (`PYTEST_CURRENT_TEST` presente) el módulo se niega a escribir bajo `/mnt/c`, también a
 través de un enlace simbólico, antes de tocar el disco. Es independiente de la guarda de `tests/conftest.py`.
+
+T14: la orden (`instructions/<plan_number>.txt`, plan.md §2.4). Todas las horas del canal van en UTC con zona explícita
+(`2026-11-02T12:45:24Z`, truncadas al segundo); una hora sin zona es un error, porque las DBs guardan la hora de
+Guatemala sin zona y confundirlas correría la orden 6 horas. `expires_utc` es el menor entre el guardado +
+`CONFIRM_WINDOW_MIN` y la escritura + `INSTRUCTION_MAX_AGE_S` (RF-28); una orden que ya nace vencida no se escribe.
 """
 import hashlib
 import os
 import re
 import secrets
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, List, Mapping, Optional, Union
 
-from config.execution import BrokerAccount
+from config.execution import BrokerAccount, ExecutionConfig
 
 PROTOCOL_VERSION = 1
 SUPPORTED_VERSIONS = frozenset({PROTOCOL_VERSION})
 VERSION_KEY = "version"
 CHECKSUM_KEY = "checksum"
 MESSAGE_SUFFIX = ".txt"
+INSTRUCTIONS = "instructions"
+SIDES = ("buy", "sell")
 
 ERROR_MALFORMED = "malformed"
 ERROR_BAD_CHECKSUM = "bad_checksum"
@@ -164,6 +173,81 @@ def check_write_allowed(path: str) -> None:
         raise ChannelWriteRefused(f"refusing to write {path!r} under {WINDOWS_MOUNT} inside the tests (RF-62)")
 
 
+# --- T14: la orden (RF-28; plan.md §2.4) ----------------------------------------------------------------------------
+
+def utc_text(moment: datetime) -> str:
+    """`2026-11-02T12:45:24Z`: la hora en UTC, truncada al segundo. Una hora sin zona es un error."""
+    if moment.tzinfo is None or moment.utcoffset() is None:
+        raise ValueError(f"{moment!r} has no time zone: channel times must be aware (UTC)")
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@dataclass(frozen=True)
+class Instruction:
+    """Una orden para el programa automático: las dos mitades de un plan. El programa verifica y nunca recalcula
+    (plan.md T23): el tamaño y el estado de los topes llegan acá."""
+    plan_number: int
+    trade_id: str
+    account_login: str
+    symbol: str                   # el símbolo de MetaTrader
+    side: str                     # buy o sell
+    volume_half: Decimal
+    stop: Decimal
+    tp_a: Decimal
+    tp_b: Decimal
+    level_validation: Decimal
+    level_invalidation: Decimal
+    anchor_utc: datetime
+    saved_utc: datetime
+    risk_pct: Decimal
+    balance_used: Decimal
+    caps_checked_utc: datetime    # cuándo se verificaron los topes (caps_state=ok@...)
+
+    def __post_init__(self):
+        if isinstance(self.plan_number, bool) or not isinstance(self.plan_number, int) or self.plan_number <= 0:
+            raise ValueError(f"plan number {self.plan_number!r} must be a positive integer")
+        if self.side not in SIDES:
+            raise ValueError(f"side {self.side!r} must be one of {SIDES}")
+        if not self.account_login.isdigit():
+            raise ValueError(f"account login {self.account_login!r} must be digits only")
+        if self.volume_half <= 0:
+            raise ValueError(f"volume per half {self.volume_half} must be greater than 0")
+        for moment in (self.anchor_utc, self.saved_utc, self.caps_checked_utc):
+            utc_text(moment)
+
+
+def instruction_expiry(saved_utc: datetime, written_utc: datetime, cfg: ExecutionConfig) -> datetime:
+    """El menor entre el guardado + la ventana de confirmación y la escritura + la edad máxima de una orden (RF-28)."""
+    return min(saved_utc + timedelta(minutes=cfg.confirm_window_min),
+               written_utc + timedelta(seconds=cfg.instruction_max_age_s))
+
+
+def instruction_fields(instruction: Instruction, *, written_utc: datetime,
+                       expires_utc: datetime) -> Dict[str, Value]:
+    """Las claves de la orden, en el orden de plan.md §2.4."""
+    i = instruction
+    return {
+        "plan_number": i.plan_number,
+        "trade_id": i.trade_id,
+        "account_login": i.account_login,
+        "symbol": i.symbol,
+        "side": i.side,
+        "volume_half": i.volume_half,
+        "stop": i.stop,
+        "tp_a": i.tp_a,
+        "tp_b": i.tp_b,
+        "level_validation": i.level_validation,
+        "level_invalidation": i.level_invalidation,
+        "anchor_utc": utc_text(i.anchor_utc),
+        "saved_utc": utc_text(i.saved_utc),
+        "written_utc": utc_text(written_utc),
+        "expires_utc": utc_text(expires_utc),
+        "risk_pct": i.risk_pct,
+        "balance_used": i.balance_used,
+        "caps_state": f"ok@{utc_text(i.caps_checked_utc)}",
+    }
+
+
 # --- interfaz y canal por archivos --------------------------------------------------------------------------------
 
 class Channel(ABC):
@@ -177,6 +261,18 @@ class Channel(ABC):
     @abstractmethod
     def read_message(self, address: str) -> Optional[Dict[str, str]]:
         """El mensaje de esa dirección, o `None` si no hay. Uno roto es `ChannelFileError`."""
+
+    def write_instruction(self, instruction: Instruction, *, written_utc: datetime, cfg: ExecutionConfig) -> datetime:
+        """Escribe la orden en `instructions/<plan_number>` y devuelve su vencimiento. Una orden que ya nace vencida no
+        se escribe (`ValueError`)."""
+        utc_text(written_utc)
+        expires_utc = instruction_expiry(instruction.saved_utc, written_utc, cfg)
+        if expires_utc <= written_utc:
+            raise ValueError(f"plan {instruction.plan_number}: the instruction would expire at {utc_text(expires_utc)}, "
+                             f"not after it is written at {utc_text(written_utc)}")
+        self.write_message(f"{INSTRUCTIONS}/{instruction.plan_number}",
+                           instruction_fields(instruction, written_utc=written_utc, expires_utc=expires_utc))
+        return expires_utc
 
 
 def _check_address(address: str) -> List[str]:

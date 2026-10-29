@@ -182,10 +182,19 @@
       posible del archivo se rechaza, y con el chequeo del módulo apagado los 3 tests de la negativa fallan (la guarda
       de `conftest.py` frena con otro error), así que prueban la negativa propia. SUITE: `1598 passed, 3 skipped, 511
       warnings in 86.89s`; `.data/` no existe antes ni después.
-- [ ] T14. Escritura de órdenes en `instructions/<plan>.txt`, con `expires_utc` = el menor entre guardado + 15 min y
+- [x] T14. Escritura de órdenes en `instructions/<plan>.txt`, con `expires_utc` = el menor entre guardado + 15 min y
       escritura + 60 s. (RF-28)
       Hecho cuando: test que compara el archivo con el ejemplo de §2.4 del plan y los dos casos de vencimiento; SUITE
       en verde.
+      **Hecho 2026-10-29:** `Instruction` (dataclass congelada: número de plan positivo, `buy`/`sell`, login de dígitos,
+      volumen > 0, horas con zona) y `Channel.write_instruction(instruction, *, written_utc, cfg)`, que escribe
+      `instructions/<plan_number>` con las claves en el orden de plan.md §2.4 y devuelve el vencimiento.
+      `instruction_expiry` = el menor entre guardado + `CONFIRM_WINDOW_MIN` y escritura + `INSTRUCTION_MAX_AGE_S`; una
+      orden que ya nace vencida no se escribe. `utc_text`: horas en UTC con `Z`, truncadas al segundo; una hora sin zona
+      es error (las DBs guardan Guatemala sin zona; la conversión es del motor, T35). 12 tests nuevos: el archivo es
+      byte a byte el ejemplo de §2.4 (con un login de prueba), los dos casos de vencimiento (12:46:24 y 13:00:21),
+      límites configurados, la orden nacida vencida, zonas y valores inválidos. SUITE: `1610 passed, 3 skipped, 511
+      warnings in 79.58s`; `.data/` no existe antes ni después.
 - [ ] T15. Lectura de `status.txt` (cuenta, contrato, precios, spread, sesiones), escritura de `symbols.txt` y el
       programa suelto `python -m tools.execution_channel status`. (RF-7, RF-38)
       Hecho cuando: test que lee el ejemplo de §2.4 y escribe `symbols.txt` con la lista de activos que recibe (qué

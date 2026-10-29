@@ -1,6 +1,6 @@
 """
-tests/test_execution_channel.py — el canal con el programa automático (spec 003, T13; RF-62, NFR-4; plan.md §2.4, T27,
-T28).
+tests/test_execution_channel.py — el canal con el programa automático (spec 003, T13 a T18; RF-28, RF-62, NFR-4; plan.md
+§2.4, T27, T28).
 
 Formato `key=value` con `version=1` en la primera línea y `checksum=<SHA-256>` en la última; escritura en un archivo
 temporal y renombre; versión desconocida (`unsupported_version`); negativa a escribir bajo `/mnt/c` dentro de los
@@ -8,11 +8,13 @@ tests. Todo en `tmp_path`.
 """
 import hashlib
 import os
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
 
-from config.execution import BrokerAccount, ChannelNotConfigured
+from config.execution import BrokerAccount, ChannelNotConfigured, load_execution_config
 from tools import execution_channel as ec
 from tools.execution_channel import (
     ERROR_BAD_CHECKSUM,
@@ -22,8 +24,11 @@ from tools.execution_channel import (
     ChannelFileError,
     ChannelWriteRefused,
     FileChannel,
+    Instruction,
     decode,
     encode,
+    instruction_expiry,
+    utc_text,
 )
 
 # La orden del ejemplo de plan.md §2.4, sin las horas
@@ -289,3 +294,101 @@ def test_outside_tests_mnt_c_is_allowed(monkeypatch):
     prueba solo el chequeo: escribir de verdad ahí lo impide la guarda de `conftest.py`."""
     monkeypatch.delenv("PYTEST_CURRENT_TEST")
     ec.check_write_allowed(os.path.join(WINDOWS_COMMON, "status.txt"))
+
+
+# --- T14: la orden ----------------------------------------------------------------------------------------------------
+
+CFG = load_execution_config({})
+UTC = timezone.utc
+
+
+def at(text):
+    return datetime.strptime(text, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
+
+
+PLAN_EXAMPLE = Instruction(
+    plan_number=1000042, trade_id="4998a838-0d6a-4f7e-9b0e-6c1e2a7f3b11", account_login="1234544", symbol="US500",
+    side="sell", volume_half=Decimal("0.1"), stop=Decimal("7726.00"), tp_a=Decimal("7646.00"), tp_b=Decimal("7640.00"),
+    level_validation=Decimal("7640.00"), level_invalidation=Decimal("7726.00"), anchor_utc=at("2026-11-02 12:34:25"),
+    saved_utc=at("2026-11-02 12:45:21"), risk_pct=Decimal("1.0"), balance_used=Decimal("10000.00"),
+    caps_checked_utc=at("2026-11-02 12:45:23"))
+
+# plan.md §2.4, con un número de cuenta de prueba en lugar de XXXXXX544
+PLAN_EXAMPLE_LINES = """version=1
+plan_number=1000042
+trade_id=4998a838-0d6a-4f7e-9b0e-6c1e2a7f3b11
+account_login=1234544
+symbol=US500
+side=sell
+volume_half=0.1
+stop=7726.00
+tp_a=7646.00
+tp_b=7640.00
+level_validation=7640.00
+level_invalidation=7726.00
+anchor_utc=2026-11-02T12:34:25Z
+saved_utc=2026-11-02T12:45:21Z
+written_utc=2026-11-02T12:45:24Z
+expires_utc=2026-11-02T12:46:24Z
+risk_pct=1.0
+balance_used=10000.00
+caps_state=ok@2026-11-02T12:45:23Z""".split("\n")
+
+
+def test_instruction_file_is_the_plan_example(tmp_path):
+    channel = FileChannel(str(tmp_path))
+    expires = channel.write_instruction(PLAN_EXAMPLE, written_utc=at("2026-11-02 12:45:24"), cfg=CFG)
+    assert expires == at("2026-11-02 12:46:24")
+    expected = "\n".join(PLAN_EXAMPLE_LINES) + f"\nchecksum={checksum_of(PLAN_EXAMPLE_LINES)}\n"
+    assert (tmp_path / "instructions" / "1000042.txt").read_text(encoding="ascii") == expected
+    assert channel.read_message("instructions/1000042")["expires_utc"] == "2026-11-02T12:46:24Z"
+
+
+def test_expiry_written_right_after_saving_is_write_plus_60_s():
+    """Modo auto: guardada 12:45:21, escrita 12:45:24 → vence 12:46:24 (escritura + 60 s)."""
+    assert instruction_expiry(at("2026-11-02 12:45:21"), at("2026-11-02 12:45:24"), CFG) == at("2026-11-02 12:46:24")
+
+
+def test_expiry_confirmed_late_is_save_plus_15_min():
+    """Modo confirm: guardada 12:45:21, confirmada y escrita 12:59:51 → vence 13:00:21 (guardado + 15 min), antes que
+    13:00:51 (escritura + 60 s)."""
+    assert instruction_expiry(at("2026-11-02 12:45:21"), at("2026-11-02 12:59:51"), CFG) == at("2026-11-02 13:00:21")
+
+
+def test_expiry_follows_the_configured_limits():
+    cfg = load_execution_config({"CONFIRM_WINDOW_MIN": "5", "INSTRUCTION_MAX_AGE_S": "30"})
+    assert instruction_expiry(at("2026-11-02 12:45:21"), at("2026-11-02 12:45:24"), cfg) == at("2026-11-02 12:45:54")
+    assert instruction_expiry(at("2026-11-02 12:45:21"), at("2026-11-02 12:50:00"), cfg) == at("2026-11-02 12:50:21")
+
+
+def test_an_order_that_would_be_born_expired_is_not_written(tmp_path):
+    channel = FileChannel(str(tmp_path))
+    with pytest.raises(ValueError, match="expire"):
+        channel.write_instruction(PLAN_EXAMPLE, written_utc=at("2026-11-02 13:00:21"), cfg=CFG)
+    assert not (tmp_path / "instructions").exists()
+
+
+def test_times_are_converted_to_utc_and_truncated_to_the_second():
+    guatemala = timezone(timedelta(hours=-6))
+    assert utc_text(datetime(2026, 11, 2, 6, 45, 21, 987654, tzinfo=guatemala)) == "2026-11-02T12:45:21Z"
+
+
+def test_times_without_zone_are_refused(tmp_path):
+    with pytest.raises(ValueError, match="time zone"):
+        utc_text(datetime(2026, 11, 2, 6, 45, 21))
+    with pytest.raises(ValueError, match="time zone"):
+        replace(PLAN_EXAMPLE, saved_utc=datetime(2026, 11, 2, 6, 45, 21))
+    with pytest.raises(ValueError, match="time zone"):
+        FileChannel(str(tmp_path)).write_instruction(PLAN_EXAMPLE, written_utc=datetime(2026, 11, 2, 12, 45), cfg=CFG)
+
+
+@pytest.mark.parametrize("change, match", [
+    (dict(side="short"), "side"),
+    (dict(volume_half=Decimal("0")), "volume"),
+    (dict(account_login="XXXXXX544"), "login"),
+    (dict(plan_number=0), "plan number"),
+    (dict(plan_number=True), "plan number"),
+])
+def test_instruction_refuses_bad_values(change, match):
+    with pytest.raises(ValueError, match=match):
+        replace(PLAN_EXAMPLE, **change)
