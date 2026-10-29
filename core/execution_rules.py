@@ -32,11 +32,18 @@ se puede operar (`trade_open=0`), si la hora cae fuera de las sesiones, o si no 
 T23: spread (RF-21, D39). Se envía solo si el spread (compra − venta, en precio) es menor o igual que el menor entre
 `SPREAD_MAX_PCT_OF_RISK` % de la unidad de riesgo y el tope fijo del activo (`SPREAD_MAX_PRICE`, el percentil 99 del
 pre-registro). Sin tope fijo para el activo (se mide en la Etapa 0) o sin spread, `spread_too_wide` (lado seguro).
+
+T24: cuenta demo y contrato (RF-12, RF-22). La cuenta es la demo solo si el modo que informa el programa es `demo`, el
+número es `DEMO_ACCOUNT_LOGIN` y el servidor es `DEMO_SERVER`; si algo difiere o falta, `not_demo_account`. El contrato
+del activo tiene que coincidir con `config/contract_specs.py` (tamaño de contrato, lote mínimo y paso), el valor del
+tick tiene que ser tick × tamaño de contrato (así se ve también un activo que no cotiza en USD, porque la tabla no
+guarda la moneda del activo) y la moneda de la cuenta tiene que ser USD; si no, o si falta un dato, `contract_mismatch`.
+Las dos reglas devuelven qué difiere, para el aviso.
 """
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Callable, Dict, List, Optional, Protocol, Sequence, Tuple
+from typing import Callable, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
 
 BUY = "buy"
 SELL = "sell"
@@ -46,6 +53,10 @@ REASON_TOUCH_UNKNOWN = "touch_unknown"
 REASON_STALE_DATA = "stale_data"
 REASON_MARKET_CLOSED = "market_closed"
 REASON_SPREAD_TOO_WIDE = "spread_too_wide"
+REASON_NOT_DEMO_ACCOUNT = "not_demo_account"
+REASON_CONTRACT_MISMATCH = "contract_mismatch"
+DEMO_TRADE_MODE = "demo"
+ACCOUNT_CURRENCY = "USD"
 
 MINUTE = timedelta(minutes=1)
 MAX_HOLE_MINUTES = 1
@@ -191,3 +202,41 @@ def spread_check(spread: Optional[Decimal], unit: Decimal, *, max_pct_of_risk: D
     limit = min(unit * max_pct_of_risk / 100, max_price)
     ok = spread is not None and spread <= limit
     return SpreadCheck(None if ok else REASON_SPREAD_TOO_WIDE, limit)
+
+
+# --- T24: cuenta demo y contrato (RF-12, RF-22) -----------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Check:
+    reason: Optional[str]
+    differences: Tuple[str, ...] = ()    # qué difiere o falta, para el aviso
+
+
+def demo_account_check(*, trade_mode: Optional[str], login: Optional[str], server: Optional[str],
+                       expected_login: Optional[str], expected_server: str) -> Check:
+    """`not_demo_account` si el modo no es demo o el número o el servidor no son los configurados (RF-22)."""
+    differences = []
+    for name, value, expected in (("account_trade_mode", trade_mode, DEMO_TRADE_MODE),
+                                  ("account_login", login, expected_login),
+                                  ("account_server", server, expected_server)):
+        if value is None or expected is None or value != expected:
+            differences.append(f"{name}: {value!r} (expected {expected!r})")
+    return Check(REASON_NOT_DEMO_ACCOUNT if differences else None, tuple(differences))
+
+
+def contract_check(*, reported: Mapping[str, Optional[Decimal]], spec: Mapping[str, object],
+                   account_currency: Optional[str]) -> Check:
+    """`contract_mismatch` si el contrato que informa el programa difiere de `config/contract_specs.py` (RF-12).
+    `reported`: `contract_size`, `tick_size`, `tick_value`, `volume_min`, `volume_step` del estado."""
+    differences = []
+    for name, spec_key in (("contract_size", "contract_size"), ("volume_min", "min_volume"),
+                           ("volume_step", "volume_step")):
+        value, expected = reported.get(name), spec.get(spec_key)
+        if value is None or expected is None or value != expected:
+            differences.append(f"{name}: {value} (expected {expected})")
+    tick_size, tick_value, size = reported.get("tick_size"), reported.get("tick_value"), spec.get("contract_size")
+    if tick_size is None or tick_value is None or size is None or tick_value != tick_size * size:
+        differences.append(f"tick_value: {tick_value} (expected tick_size {tick_size} x contract_size {size})")
+    if account_currency != ACCOUNT_CURRENCY:
+        differences.append(f"currency: {account_currency!r} (expected {ACCOUNT_CURRENCY!r})")
+    return Check(REASON_CONTRACT_MISMATCH if differences else None, tuple(differences))

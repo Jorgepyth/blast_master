@@ -13,12 +13,16 @@ import pytest
 from core.execution_rules import (
     BUY,
     REASON_LEVEL_ALREADY_TOUCHED,
+    REASON_CONTRACT_MISMATCH,
     REASON_MARKET_CLOSED,
+    REASON_NOT_DEMO_ACCOUNT,
     REASON_SPREAD_TOO_WIDE,
     REASON_STALE_DATA,
     REASON_TOUCH_UNKNOWN,
     SELL,
+    contract_check,
     data_age_check,
+    demo_account_check,
     level_touch_reason,
     market_closed_reason,
     parse_sessions,
@@ -278,3 +282,68 @@ def test_spread_without_a_fixed_cap_or_without_prices():
     assert (result.reason, result.limit) == (REASON_SPREAD_TOO_WIDE, None)
     assert spread_check(None, Decimal("40"), max_pct_of_risk=Decimal("10"),
                         max_price=Decimal("1.0")).reason == REASON_SPREAD_TOO_WIDE
+
+
+# --- T24: cuenta demo y contrato --------------------------------------------------------------------------------------
+
+DEMO = dict(trade_mode="demo", login="1234544", server="ICMarketsSC-Demo", expected_login="1234544",
+            expected_server="ICMarketsSC-Demo")
+
+
+def test_the_configured_demo_account():
+    assert demo_account_check(**DEMO).reason is None
+
+
+@pytest.mark.parametrize("change, field", [
+    (dict(trade_mode="real"), "account_trade_mode"),
+    (dict(trade_mode="contest"), "account_trade_mode"),
+    (dict(login="7654321"), "account_login"),
+    (dict(server="ICMarketsSC-Live07"), "account_server"),
+    (dict(trade_mode=None), "account_trade_mode"),          # dato faltante
+    (dict(login=None), "account_login"),
+    (dict(expected_login=None), "account_login"),            # DEMO_ACCOUNT_LOGIN sin configurar
+])
+def test_not_the_demo_account(change, field):
+    result = demo_account_check(**dict(DEMO, **change))
+    assert result.reason == REASON_NOT_DEMO_ACCOUNT
+    assert [d.split(":")[0] for d in result.differences] == [field]
+
+
+US500_SPEC = {"contract_size": Decimal("1"), "min_volume": Decimal("0.1"), "volume_step": Decimal("0.1"),
+              "confidence": "VERIFICADO"}
+XAU_SPEC = {"contract_size": Decimal("100"), "min_volume": Decimal("0.01"), "volume_step": Decimal("0.01"),
+            "confidence": "VERIFICADO"}
+US500_REPORTED = {"contract_size": Decimal("1"), "tick_size": Decimal("0.01"), "tick_value": Decimal("0.01"),
+                  "volume_min": Decimal("0.1"), "volume_step": Decimal("0.1")}
+
+
+def test_contract_matches():
+    assert contract_check(reported=US500_REPORTED, spec=US500_SPEC, account_currency="USD").reason is None
+    gold = {"contract_size": Decimal("100"), "tick_size": Decimal("0.01"), "tick_value": Decimal("1.00"),
+            "volume_min": Decimal("0.01"), "volume_step": Decimal("0.01")}
+    assert contract_check(reported=gold, spec=XAU_SPEC, account_currency="USD").reason is None
+
+
+@pytest.mark.parametrize("change, field", [
+    (dict(contract_size=Decimal("10")), "contract_size"),
+    (dict(volume_min=Decimal("1")), "volume_min"),
+    (dict(volume_step=Decimal("0.01")), "volume_step"),
+    (dict(tick_value=Decimal("0.0085")), "tick_value"),      # un activo que no cotiza en USD
+    (dict(tick_size=None), "tick_value"),                    # dato faltante
+    (dict(contract_size=None), "contract_size"),
+])
+def test_contract_mismatch(change, field):
+    result = contract_check(reported=dict(US500_REPORTED, **change), spec=US500_SPEC, account_currency="USD")
+    assert result.reason == REASON_CONTRACT_MISMATCH
+    assert [d.split(":")[0] for d in result.differences] == [field]
+
+
+@pytest.mark.parametrize("currency", ["EUR", None])
+def test_account_currency_must_be_usd(currency):
+    result = contract_check(reported=US500_REPORTED, spec=US500_SPEC, account_currency=currency)
+    assert result.reason == REASON_CONTRACT_MISMATCH and result.differences[0].startswith("currency")
+
+
+def test_unverified_symbol_spec_is_a_mismatch():
+    spec = {"contract_size": None, "confidence": "NO VERIFICADO"}
+    assert contract_check(reported=US500_REPORTED, spec=spec, account_currency="USD").reason == REASON_CONTRACT_MISMATCH

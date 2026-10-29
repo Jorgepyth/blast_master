@@ -314,9 +314,18 @@
       pre-registro (T71). 7 tests: el ejemplo de la revisión 1 (stop de 3.00, spread 0.55 contra 0.30 → no se envía), el
       borde exacto, US500 normal (manda el tope fijo), un spread de noticia, otro porcentaje y los faltantes. SUITE:
       `1765 passed, 3 skipped, 511 warnings in 78.69s`; `.data/` no existe antes ni después.
-- [ ] T24. Cuenta demo (modo, número y servidor; dato faltante) y datos del contrato (`not_demo_account`,
+- [x] T24. Cuenta demo (modo, número y servidor; dato faltante) y datos del contrato (`not_demo_account`,
       `contract_mismatch`). (RF-12, RF-22)
       Hecho cuando: tests con cada dato distinto, uno faltante y la moneda distinta de USD; SUITE en verde.
+      **Hecho 2026-10-29:** `core/execution_rules.py`: `demo_account_check(*, trade_mode, login, server, expected_login,
+      expected_server)` → `Check(reason, differences)`, `not_demo_account` si el modo no es `demo` o el número o el
+      servidor no son los de `DEMO_ACCOUNT_LOGIN`/`DEMO_SERVER`, o falta alguno (también si `DEMO_ACCOUNT_LOGIN` no está
+      configurado). `contract_check(*, reported, spec, account_currency)`: `contract_mismatch` si el tamaño de contrato,
+      el lote mínimo o el paso difieren de `config/contract_specs.py`, si el valor del tick no es tick × tamaño de
+      contrato (la tabla no guarda la moneda del activo; así se ve uno que no cotiza en USD), si la moneda de la cuenta
+      no es USD, o si falta un dato. Cada regla devuelve qué difiere, para el aviso. 18 tests: cada dato distinto,
+      faltantes, moneda EUR y vacía, oro y US500 que coinciden, y un símbolo no verificado. SUITE: `1783 passed, 3
+      skipped, 511 warnings in 78.64s`; `.data/` no existe antes ni después.
 - [ ] T25. Activo verificado: contrato `VERIFICADO` y reloj verificado en el banco (`symbol_not_verified`,
       `clock_not_verified`), y la lista de activos verificados que se escribe en `symbols.txt` con T15. (RF-7)
       Hecho cuando: tests con `status.json` de prueba en `tmp_path`, incluido uno que arma la lista; SUITE en verde.
