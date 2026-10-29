@@ -244,9 +244,20 @@
       escritura anterior queda sola y `read_control_log` la saltea, igual que las ilegibles. 13 tests nuevos: el ejemplo
       de plan.md §2.3 línea por línea, encender y apagar, solo agrega, y 4 procesos escribiendo a la vez dejan 100
       líneas enteras. SUITE: `1680 passed, 3 skipped, 511 warnings in 81.04s`; `.data/` no existe antes ni después.
-- [ ] T19. Programa automático falso para los tests (`tests/fakes/fake_ea.py`): lee órdenes y escribe estado,
+- [x] T19. Programa automático falso para los tests (`tests/fakes/fake_ea.py`): lee órdenes y escribe estado,
       eventos y respuestas según un guion. (NFR-2)
       Hecho cuando: un test de ida y vuelta orden → `placed` → `filled` pasa; SUITE en verde.
+      **Hecho 2026-10-29:** `tests/fakes/fake_ea.py`: `FakeEA(root, *, clock, login, scripts)` hace del lado de
+      MetaTrader con el canal real: `write_status` (el estado de plan.md §2.4, con cambios y claves borradas), `emit`
+      (eventos con `uid` `ea-<hora>-<n>`, también a medias), `process_instructions` (mueve la orden a `processing/`
+      antes de colocar; `not_placed` con `reason` si es ilegible —el código del canal—, ya procesada, vencida, con la
+      bandera o de otra cuenta, `not_demo_account`; colocada: `placed` y `filled` por mitad al precio de compra o venta
+      del estado, o al del guion; `rejected` por mitad si el guion lo pide; `ignore` simula el programa caído),
+      `answer_requests` (velas y transacciones, o error) y `as_sleep` para `Channel.request`. Decisión de protocolo: el
+      programa informa que no colocó con `not_placed` + `reason`, distinto de `rejected` (rechazo del broker, que tiene
+      su propia regla de reintento, plan §3.5); el programa real (T62 a T66) usa los mismos nombres. 11 tests en
+      `tests/test_fake_ea.py`, entre ellos la ida y vuelta orden → `placed` → `filled`. SUITE: `1691 passed, 3 skipped,
+      511 warnings in 77.75s`; `.data/` no existe antes ni después.
 
 ## E. Reglas al enviar
 
