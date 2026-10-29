@@ -208,8 +208,17 @@
       `python -m tools.execution_channel status` (`main(argv, account=, now_utc=)`): estado con su edad; 1 sin canal,
       sin estado o con estado roto; 2 con otros argumentos. 25 tests nuevos, entre ellos el ejemplo de estado de plan.md
       §2.4. SUITE: `1635 passed, 3 skipped, 511 warnings in 77.83s`; `.data/` no existe antes ni después.
-- [ ] T16. Lectura de `events/*.log`: ignora la última línea sin salto, no repite eventos por `uid`. (RF-37)
+- [x] T16. Lectura de `events/*.log`: ignora la última línea sin salto, no repite eventos por `uid`. (RF-37)
       Hecho cuando: tests con una línea cortada a la mitad y con un evento repetido; SUITE en verde.
+      **Hecho 2026-10-29:** `Channel.read_events()` → `EventsRead(events, problems, pending)`: lee
+      `events/<yyyymmdd>.log` en orden de nombre (ignora otros archivos, como temporales); cada línea `clave=valor`
+      separada por `|` se lee con `parse_event_line` → `Event(uid, at_utc, kind, plan_number, half, fields)`, con `at`,
+      `uid` y `kind` obligatorios; la última línea sin salto se ignora y cuenta en `pending`; un `uid` repetido se lee
+      una vez, y si trae otros datos va a `problems` como `uid_conflict`; una línea completa ilegible (sin hora UTC,
+      plan no numérico, mitad que no es A ni B, clave repetida, no ASCII) va a `problems` como `bad_line`, nunca se
+      descarta en silencio. Acepta `\r\n` y líneas vacías. 16 tests nuevos (línea cortada que después se completa,
+      evento repetido entre dos días, conflicto de `uid`). SUITE: `1651 passed, 3 skipped, 511 warnings in 77.38s`;
+      `.data/` no existe antes ni después.
 - [ ] T17. Pedidos y respuestas: velas de 1 minuto entre dos horas y transacciones desde una hora, con tiempo
       máximo. (RF-6, RF-38)
       Hecho cuando: tests de ida y vuelta y de respuesta que no llega; SUITE en verde.

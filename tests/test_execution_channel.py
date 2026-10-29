@@ -29,6 +29,7 @@ from tools.execution_channel import (
     encode,
     instruction_expiry,
     main,
+    parse_event_line,
     parse_status,
     parse_utc,
     utc_text,
@@ -541,3 +542,94 @@ def test_status_command_with_a_corrupt_status(tmp_path, capsys):
 @pytest.mark.parametrize("argv", [[], ["state"], ["status", "extra"]])
 def test_status_command_usage(argv, capsys):
     assert main(argv) == 2
+
+
+# --- T16: eventos -----------------------------------------------------------------------------------------------------
+
+# plan.md §2.4
+FILLED = ("at=2026-11-02T12:46:01.123Z|uid=ea-1234544-000123|plan=1000042|half=A|kind=filled|ticket=9876543|"
+          "price=7685.80|volume=0.1|deal_reason=expert")
+PLACED = "at=2026-11-02T12:45:58Z|uid=ea-1234544-000122|plan=1000042|kind=placed"
+FILLED_B = "at=2026-11-02T12:46:01.200Z|uid=ea-1234544-000124|plan=1000042|half=B|kind=filled|price=7685.80"
+
+
+def write_log(root, name, data):
+    folder = root / "events"
+    folder.mkdir(exist_ok=True)
+    (folder / name).write_bytes(data)
+
+
+def test_parse_the_plan_event_example():
+    event = parse_event_line(FILLED)
+    assert (event.uid, event.kind, event.plan_number, event.half) == ("ea-1234544-000123", "filled", 1000042, "A")
+    assert event.at_utc == at("2026-11-02 12:46:01") + timedelta(milliseconds=123)
+    assert event.fields["price"] == "7685.80" and event.fields["deal_reason"] == "expert"
+
+
+def test_reads_complete_lines_in_order(tmp_path):
+    write_log(tmp_path, "20261102.log", f"{PLACED}\n{FILLED}\n".encode())
+    read = FileChannel(str(tmp_path)).read_events()
+    assert [e.uid for e in read.events] == ["ea-1234544-000122", "ea-1234544-000123"]
+    assert read.problems == [] and read.pending == 0
+
+
+def test_line_cut_in_the_middle_is_ignored_until_complete(tmp_path):
+    channel = FileChannel(str(tmp_path))
+    write_log(tmp_path, "20261102.log", f"{PLACED}\n{FILLED[:40]}".encode())
+    read = channel.read_events()
+    assert [e.kind for e in read.events] == ["placed"]
+    assert read.pending == 1 and read.problems == []
+    write_log(tmp_path, "20261102.log", f"{PLACED}\n{FILLED}\n".encode())     # el programa terminó la línea
+    read = channel.read_events()
+    assert [e.kind for e in read.events] == ["placed", "filled"] and read.pending == 0
+
+
+def test_repeated_event_is_read_once(tmp_path):
+    write_log(tmp_path, "20261102.log", f"{PLACED}\n{FILLED}\n{FILLED}\n".encode())
+    write_log(tmp_path, "20261103.log", f"{FILLED}\n{FILLED_B}\n".encode())   # repetido en el archivo del día siguiente
+    read = FileChannel(str(tmp_path)).read_events()
+    assert [e.uid for e in read.events] == ["ea-1234544-000122", "ea-1234544-000123", "ea-1234544-000124"]
+    assert read.problems == []
+
+
+def test_same_uid_with_other_data_is_a_problem(tmp_path):
+    other = FILLED.replace("price=7685.80", "price=7690.00")
+    write_log(tmp_path, "20261102.log", f"{FILLED}\n{other}\n".encode())
+    read = FileChannel(str(tmp_path)).read_events()
+    assert [e.fields["price"] for e in read.events] == ["7685.80"]
+    assert [(p.source, p.reason) for p in read.problems] == [("events/20261102.log:2", "uid_conflict")]
+
+
+@pytest.mark.parametrize("line", [
+    "uid=x|kind=filled",                                  # sin hora
+    "at=2026-11-02T12:46:01Z|kind=filled",                # sin uid
+    "at=2026-11-02T12:46:01Z|uid=x",                      # sin tipo
+    "at=2026-11-02 12:46:01|uid=x|kind=filled",           # hora sin formato UTC
+    "at=2026-11-02T12:46:01Z|uid=x|kind=filled|plan=abc",
+    "at=2026-11-02T12:46:01Z|uid=x|kind=filled|half=C",
+    "at=2026-11-02T12:46:01Z|uid=x|kind=filled|no-equals",
+    "at=2026-11-02T12:46:01Z|uid=x|kind=filled|kind=placed",
+])
+def test_unreadable_complete_lines_are_reported(tmp_path, line):
+    write_log(tmp_path, "20261102.log", f"{PLACED}\n{line}\n".encode())
+    read = FileChannel(str(tmp_path)).read_events()
+    assert [e.kind for e in read.events] == ["placed"]
+    assert [(p.source, p.reason) for p in read.problems] == [("events/20261102.log:2", "bad_line")]
+
+
+def test_non_ascii_line_is_reported(tmp_path):
+    write_log(tmp_path, "20261102.log", "at=2026-11-02T12:46:01Z|uid=x|kind=filled|note=año\n".encode("utf-8"))
+    assert FileChannel(str(tmp_path)).read_events().problems[0].reason == "bad_line"
+
+
+def test_crlf_blank_lines_and_other_files(tmp_path):
+    write_log(tmp_path, "20261102.log", f"{PLACED}\r\n\r\n{FILLED}\r\n".encode())
+    write_log(tmp_path, ".20261102.log.tmp", b"garbage")
+    write_log(tmp_path, "notes.txt", b"garbage")
+    read = FileChannel(str(tmp_path)).read_events()
+    assert [e.kind for e in read.events] == ["placed", "filled"] and read.problems == []
+
+
+def test_no_events_folder(tmp_path):
+    read = FileChannel(str(tmp_path)).read_events()
+    assert (read.events, read.problems, read.pending) == ([], [], 0)

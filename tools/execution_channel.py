@@ -31,6 +31,11 @@ T15: el estado (`status.txt`, RF-38) se lee como `AccountStatus`, con un `Symbol
 lo juzgan las reglas (T24); un número o una hora ilegible es `malformed`. `symbols.txt` lleva los activos que el
 programa informa y puede operar, en una sola clave separada por comas. `python -m tools.execution_channel status`
 muestra el estado con su edad, sin abrir blast_master; sale con 1 si el canal no está configurado o no hay estado.
+
+T16: los eventos (`events/<yyyymmdd>.log`, RF-37), una línea por evento con `clave=valor` separados por `|`
+(`at=...|uid=...|plan=...|half=A|kind=filled|...`). Se leen los archivos en orden de nombre; la última línea sin salto
+todavía se está escribiendo y se ignora (`pending`). Un `uid` ya visto no se repite. Una línea completa que no se puede
+leer, o un `uid` repetido con otro contenido, no se descarta en silencio: va a `problems` para que el motor avise.
 """
 import hashlib
 import os
@@ -53,6 +58,8 @@ MESSAGE_SUFFIX = ".txt"
 INSTRUCTIONS = "instructions"
 STATUS = "status"
 SYMBOLS = "symbols"
+EVENTS = "events"
+HALVES = ("A", "B")
 SIDES = ("buy", "sell")
 
 ERROR_MALFORMED = "malformed"
@@ -68,6 +75,7 @@ _VERSION_LINE = re.compile(r"version=([0-9]+)\Z")
 _CHECKSUM_LINE = re.compile(r"checksum=([0-9a-fA-F]{64})\Z")
 _ADDRESS = re.compile(r"[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*\Z")
 _SYMBOL = re.compile(r"[A-Za-z0-9._-]+\Z")
+_EVENT_FILE = re.compile(r"\d{8}\.log\Z")
 _UTC = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d{1,6})?Z\Z")
 
 Value = Union[str, int, Decimal]
@@ -374,6 +382,85 @@ def symbols_fields(symbols: Iterable[str], *, written_utc: datetime) -> Dict[str
     return {"written_utc": utc_text(written_utc), "symbols": ",".join(names)}
 
 
+# --- T16: eventos (RF-37) --------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Event:
+    uid: str
+    at_utc: datetime
+    kind: str
+    plan_number: Optional[int]
+    half: Optional[str]
+    fields: Mapping[str, str]     # la línea entera, para guardarla tal cual en `order_event.payload`
+
+
+@dataclass(frozen=True)
+class EventProblem:
+    source: str                   # archivo y número de línea
+    reason: str                   # bad_line o uid_conflict
+    detail: str
+
+
+@dataclass(frozen=True)
+class EventsRead:
+    events: List[Event]
+    problems: List[EventProblem]
+    pending: int                  # líneas todavía sin terminar (sin salto final)
+
+
+def parse_event_line(text: str) -> Event:
+    """Una línea `at=...|uid=...|kind=...|...` (sin el salto). `ValueError` si no se puede leer."""
+    fields: Dict[str, str] = {}
+    for part in text.split("|"):
+        key, sep, value = part.partition("=")
+        if not sep or not _KEY.match(key) or not _VALUE.match(value) or key in fields:
+            raise ValueError(f"part {part!r} is not a new key=value")
+        fields[key] = value
+    for key in ("at", "uid", "kind"):
+        if not fields.get(key):
+            raise ValueError(f"missing {key}")
+    try:
+        at_utc = parse_utc(fields["at"])
+    except ChannelFileError as e:
+        raise ValueError(str(e)) from None
+    plan = fields.get("plan")
+    if plan is not None and not plan.isdigit():
+        raise ValueError(f"plan {plan!r} is not a number")
+    half = fields.get("half")
+    if half is not None and half not in HALVES:
+        raise ValueError(f"half {half!r} is not A or B")
+    return Event(uid=fields["uid"], at_utc=at_utc, kind=fields["kind"], plan_number=None if plan is None else int(plan),
+                 half=half, fields=fields)
+
+
+def parse_event_logs(logs: Sequence[tuple]) -> EventsRead:
+    """`logs`: pares (nombre, contenido en bytes), en orden. Junta los eventos completos sin repetir `uid`."""
+    events: Dict[str, Event] = {}
+    problems: List[EventProblem] = []
+    pending = 0
+    for name, data in logs:
+        chunks = data.split(b"\n")
+        if chunks[-1] != b"":
+            pending += 1                                  # la última línea todavía no terminó
+        for number, chunk in enumerate(chunks[:-1], start=1):
+            source = f"{name}:{number}"
+            if chunk.endswith(b"\r"):
+                chunk = chunk[:-1]
+            if not chunk:
+                continue
+            try:
+                event = parse_event_line(chunk.decode("ascii"))
+            except (UnicodeDecodeError, ValueError) as e:
+                problems.append(EventProblem(source, "bad_line", str(e)))
+                continue
+            seen = events.get(event.uid)
+            if seen is None:
+                events[event.uid] = event
+            elif dict(seen.fields) != dict(event.fields):
+                problems.append(EventProblem(source, "uid_conflict", f"uid {event.uid} already read with other data"))
+    return EventsRead(events=list(events.values()), problems=problems, pending=pending)
+
+
 # --- interfaz y canal por archivos --------------------------------------------------------------------------------
 
 class Channel(ABC):
@@ -399,6 +486,10 @@ class Channel(ABC):
         self.write_message(f"{INSTRUCTIONS}/{instruction.plan_number}",
                            instruction_fields(instruction, written_utc=written_utc, expires_utc=expires_utc))
         return expires_utc
+
+    @abstractmethod
+    def read_events(self) -> EventsRead:
+        """Todos los eventos completos del programa automático, sin repetir `uid`."""
 
     def read_status(self) -> Optional[AccountStatus]:
         """El último estado del programa automático, o `None` si todavía no escribió ninguno."""
@@ -456,6 +547,18 @@ class FileChannel(Channel):
         except FileNotFoundError:
             return None
         return decode(data)
+
+    def read_events(self) -> EventsRead:
+        folder = os.path.join(self.root, EVENTS)
+        try:
+            names = sorted(name for name in os.listdir(folder) if _EVENT_FILE.match(name))
+        except FileNotFoundError:
+            names = []
+        logs = []
+        for name in names:
+            with open(os.path.join(folder, name), "rb") as f:
+                logs.append((f"{EVENTS}/{name}", f.read()))
+        return parse_event_logs(logs)
 
 
 # --- python -m tools.execution_channel status (plan.md §4.1) ---------------------------------------------------------
