@@ -25,18 +25,25 @@ T14: la orden (`instructions/<plan_number>.txt`, plan.md §2.4). Todas las horas
 (`2026-11-02T12:45:24Z`, truncadas al segundo); una hora sin zona es un error, porque las DBs guardan la hora de
 Guatemala sin zona y confundirlas correría la orden 6 horas. `expires_utc` es el menor entre el guardado +
 `CONFIRM_WINDOW_MIN` y la escritura + `INSTRUCTION_MAX_AGE_S` (RF-28); una orden que ya nace vencida no se escribe.
+
+T15: el estado (`status.txt`, RF-38) se lee como `AccountStatus`, con un `SymbolStatus` por activo (claves
+`<símbolo>.<dato>`, separadas por el último punto: un símbolo puede tener puntos). Un dato que falta queda en `None` y
+lo juzgan las reglas (T24); un número o una hora ilegible es `malformed`. `symbols.txt` lleva los activos que el
+programa informa y puede operar, en una sola clave separada por comas. `python -m tools.execution_channel status`
+muestra el estado con su edad, sin abrir blast_master; sale con 1 si el canal no está configurado o no hay estado.
 """
 import hashlib
 import os
 import re
 import secrets
+import sys
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
-from typing import Dict, List, Mapping, Optional, Union
+from decimal import Decimal, InvalidOperation
+from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Union
 
-from config.execution import BrokerAccount, ExecutionConfig
+from config.execution import BrokerAccount, ChannelNotConfigured, ExecutionConfig
 
 PROTOCOL_VERSION = 1
 SUPPORTED_VERSIONS = frozenset({PROTOCOL_VERSION})
@@ -44,6 +51,8 @@ VERSION_KEY = "version"
 CHECKSUM_KEY = "checksum"
 MESSAGE_SUFFIX = ".txt"
 INSTRUCTIONS = "instructions"
+STATUS = "status"
+SYMBOLS = "symbols"
 SIDES = ("buy", "sell")
 
 ERROR_MALFORMED = "malformed"
@@ -58,6 +67,8 @@ _VALUE = re.compile(r"[\x20-\x7e]*\Z")                    # ASCII imprimible, si
 _VERSION_LINE = re.compile(r"version=([0-9]+)\Z")
 _CHECKSUM_LINE = re.compile(r"checksum=([0-9a-fA-F]{64})\Z")
 _ADDRESS = re.compile(r"[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*\Z")
+_SYMBOL = re.compile(r"[A-Za-z0-9._-]+\Z")
+_UTC = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d{1,6})?Z\Z")
 
 Value = Union[str, int, Decimal]
 
@@ -248,6 +259,121 @@ def instruction_fields(instruction: Instruction, *, written_utc: datetime,
     }
 
 
+# --- T15: el estado y la lista de activos (RF-7, RF-38; plan.md §2.4) --------------------------------------------------
+
+def parse_utc(text: str) -> datetime:
+    """`2026-11-02T12:45:20Z` o `2026-11-02T12:46:01.123Z` → hora con zona UTC."""
+    match = _UTC.match(text)
+    if match is None:
+        raise ChannelFileError(ERROR_MALFORMED, f"{text!r} is not a UTC time like 2026-11-02T12:45:20Z")
+    moment = datetime.strptime(match.group(1), "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+    if match.group(2):
+        moment += timedelta(microseconds=int(match.group(2)[1:].ljust(6, "0")))
+    return moment
+
+
+def _number(key: str, text: Optional[str]) -> Optional[Decimal]:
+    if text is None:
+        return None
+    try:
+        value = Decimal(text)
+    except InvalidOperation:
+        value = None
+    if value is None or not value.is_finite():
+        raise ChannelFileError(ERROR_MALFORMED, f"{key}={text!r} is not a number")
+    return value
+
+
+def _flag(key: str, text: Optional[str]) -> Optional[bool]:
+    if text is None:
+        return None
+    if text not in ("0", "1"):
+        raise ChannelFileError(ERROR_MALFORMED, f"{key}={text!r} must be 0 or 1")
+    return text == "1"
+
+
+_SYMBOL_NUMBERS = ("bid", "ask", "contract_size", "tick_value", "tick_size", "volume_min", "volume_step", "volume_max",
+                   "stops_level")
+_SYMBOL_FIELDS = _SYMBOL_NUMBERS + ("last_tick_server", "trade_open", "sessions")
+
+
+@dataclass(frozen=True)
+class SymbolStatus:
+    symbol: str
+    bid: Optional[Decimal] = None
+    ask: Optional[Decimal] = None
+    last_tick_server: Optional[str] = None   # hora del servidor del broker, no UTC (RF-38)
+    contract_size: Optional[Decimal] = None
+    tick_value: Optional[Decimal] = None
+    tick_size: Optional[Decimal] = None
+    volume_min: Optional[Decimal] = None
+    volume_step: Optional[Decimal] = None
+    volume_max: Optional[Decimal] = None
+    stops_level: Optional[Decimal] = None
+    trade_open: Optional[bool] = None
+    sessions: Optional[str] = None           # se interpreta en T22
+
+    @property
+    def spread(self) -> Optional[Decimal]:
+        return None if self.bid is None or self.ask is None else self.ask - self.bid
+
+
+@dataclass(frozen=True)
+class AccountStatus:
+    written_utc: Optional[datetime]
+    account_login: Optional[str]
+    account_server: Optional[str]
+    account_trade_mode: Optional[str]
+    margin_mode: Optional[str]
+    currency: Optional[str]
+    balance: Optional[Decimal]
+    terminal_trade_allowed: Optional[bool]
+    ea_trade_allowed: Optional[bool]
+    symbols: Mapping[str, SymbolStatus] = field(default_factory=dict)
+    extra: Mapping[str, str] = field(default_factory=dict)   # claves que esta versión no interpreta
+
+    def age_seconds(self, now_utc: datetime) -> Optional[float]:
+        return None if self.written_utc is None else (now_utc - self.written_utc).total_seconds()
+
+
+_ACCOUNT_TEXT = ("account_login", "account_server", "account_trade_mode", "margin_mode", "currency")
+
+
+def parse_status(fields: Mapping[str, str]) -> AccountStatus:
+    """El estado del programa automático (plan.md §2.4)."""
+    per_symbol: Dict[str, Dict[str, str]] = {}
+    extra: Dict[str, str] = {}
+    known = set(_ACCOUNT_TEXT) | {"written_utc", "balance", "terminal_trade_allowed", "ea_trade_allowed"}
+    for key, value in fields.items():
+        symbol, dot, name = key.rpartition(".")
+        if dot and name in _SYMBOL_FIELDS and _SYMBOL.match(symbol):
+            per_symbol.setdefault(symbol, {})[name] = value
+        elif key not in known:
+            extra[key] = value
+    symbols = {}
+    for symbol, values in sorted(per_symbol.items()):
+        numbers = {name: _number(f"{symbol}.{name}", values.get(name)) for name in _SYMBOL_NUMBERS}
+        symbols[symbol] = SymbolStatus(symbol=symbol, last_tick_server=values.get("last_tick_server"),
+                                       trade_open=_flag(f"{symbol}.trade_open", values.get("trade_open")),
+                                       sessions=values.get("sessions"), **numbers)
+    written = fields.get("written_utc")
+    return AccountStatus(
+        written_utc=None if written is None else parse_utc(written),
+        **{key: fields.get(key) for key in _ACCOUNT_TEXT},
+        balance=_number("balance", fields.get("balance")),
+        terminal_trade_allowed=_flag("terminal_trade_allowed", fields.get("terminal_trade_allowed")),
+        ea_trade_allowed=_flag("ea_trade_allowed", fields.get("ea_trade_allowed")),
+        symbols=symbols, extra=extra)
+
+
+def symbols_fields(symbols: Iterable[str], *, written_utc: datetime) -> Dict[str, Value]:
+    names = sorted(set(symbols))
+    for name in names:
+        if not isinstance(name, str) or not _SYMBOL.match(name) or "," in name:
+            raise ValueError(f"symbol {name!r} must be letters, digits, '.', '_' or '-'")
+    return {"written_utc": utc_text(written_utc), "symbols": ",".join(names)}
+
+
 # --- interfaz y canal por archivos --------------------------------------------------------------------------------
 
 class Channel(ABC):
@@ -273,6 +399,15 @@ class Channel(ABC):
         self.write_message(f"{INSTRUCTIONS}/{instruction.plan_number}",
                            instruction_fields(instruction, written_utc=written_utc, expires_utc=expires_utc))
         return expires_utc
+
+    def read_status(self) -> Optional[AccountStatus]:
+        """El último estado del programa automático, o `None` si todavía no escribió ninguno."""
+        fields = self.read_message(STATUS)
+        return None if fields is None else parse_status(fields)
+
+    def write_symbols(self, symbols: Iterable[str], *, written_utc: datetime) -> None:
+        """Los activos que el programa informa y puede operar (D5, RF-7). Cuáles están verificados lo decide T25."""
+        self.write_message(SYMBOLS, symbols_fields(symbols, written_utc=written_utc))
 
 
 def _check_address(address: str) -> List[str]:
@@ -321,3 +456,49 @@ class FileChannel(Channel):
         except FileNotFoundError:
             return None
         return decode(data)
+
+
+# --- python -m tools.execution_channel status (plan.md §4.1) ---------------------------------------------------------
+
+def format_status(status: AccountStatus, now_utc: datetime) -> List[str]:
+    age = status.age_seconds(now_utc)
+    lines = [
+        f"Account {status.account_login} on {status.account_server} ({status.account_trade_mode}, {status.margin_mode}, "
+        f"{status.currency}), balance {status.balance}",
+        f"Written {utc_text(status.written_utc) if status.written_utc else 'unknown'}"
+        + ("" if age is None else f", {age:.0f} s ago"),
+        f"Trading allowed: terminal {status.terminal_trade_allowed}, program {status.ea_trade_allowed}",
+    ]
+    for symbol in status.symbols.values():
+        lines.append(f"  {symbol.symbol}: bid {symbol.bid} ask {symbol.ask} spread {symbol.spread} "
+                     f"open {symbol.trade_open} last tick (server) {symbol.last_tick_server}")
+    return lines
+
+
+def main(argv: Optional[Sequence[str]] = None, *, account: Optional[BrokerAccount] = None,
+         now_utc: Optional[datetime] = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args != ["status"]:
+        print("usage: python -m tools.execution_channel status", file=sys.stderr)
+        return 2
+    if account is None:
+        from config.execution import BROKER_ACCOUNT
+        account = BROKER_ACCOUNT
+    try:
+        channel = FileChannel.for_account(account)
+        status = channel.read_status()
+    except ChannelNotConfigured as e:
+        print(f"Channel not configured: {e}", file=sys.stderr)
+        return 1
+    except ChannelFileError as e:
+        print(f"Status file unusable: {e}", file=sys.stderr)
+        return 1
+    if status is None:
+        print(f"No status yet in {channel.root}", file=sys.stderr)
+        return 1
+    print("\n".join(format_status(status, now_utc or datetime.now(timezone.utc))))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

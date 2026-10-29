@@ -195,10 +195,19 @@
       byte a byte el ejemplo de §2.4 (con un login de prueba), los dos casos de vencimiento (12:46:24 y 13:00:21),
       límites configurados, la orden nacida vencida, zonas y valores inválidos. SUITE: `1610 passed, 3 skipped, 511
       warnings in 79.58s`; `.data/` no existe antes ni después.
-- [ ] T15. Lectura de `status.txt` (cuenta, contrato, precios, spread, sesiones), escritura de `symbols.txt` y el
+- [x] T15. Lectura de `status.txt` (cuenta, contrato, precios, spread, sesiones), escritura de `symbols.txt` y el
       programa suelto `python -m tools.execution_channel status`. (RF-7, RF-38)
       Hecho cuando: test que lee el ejemplo de §2.4 y escribe `symbols.txt` con la lista de activos que recibe (qué
       activo está verificado lo decide T25); SUITE en verde.
+      **Hecho 2026-10-29:** `parse_status` → `AccountStatus` (cuenta, servidor, modo, margen, moneda, balance, permisos
+      de operar, `written_utc`, `age_seconds`) con un `SymbolStatus` por activo (precios, `spread` = compra − venta,
+      contrato, tick, volúmenes, `stops_level`, `trade_open`, hora del último tick del servidor y sesiones sin
+      interpretar, que son de T22); claves `<símbolo>.<dato>` separadas por el último punto; lo que falta queda en
+      `None` (lo juzga T24), lo ilegible es `malformed`, lo desconocido va a `extra`. `Channel.read_status` y
+      `Channel.write_symbols` (`symbols.txt`: `symbols=BTCUSD,US500,...`, ordenada y sin repetidos, vacía permitida).
+      `python -m tools.execution_channel status` (`main(argv, account=, now_utc=)`): estado con su edad; 1 sin canal,
+      sin estado o con estado roto; 2 con otros argumentos. 25 tests nuevos, entre ellos el ejemplo de estado de plan.md
+      §2.4. SUITE: `1635 passed, 3 skipped, 511 warnings in 77.83s`; `.data/` no existe antes ni después.
 - [ ] T16. Lectura de `events/*.log`: ignora la última línea sin salto, no repite eventos por `uid`. (RF-37)
       Hecho cuando: tests con una línea cortada a la mitad y con un evento repetido; SUITE en verde.
 - [ ] T17. Pedidos y respuestas: velas de 1 minuto entre dos horas y transacciones desde una hora, con tiempo

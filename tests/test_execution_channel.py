@@ -28,6 +28,9 @@ from tools.execution_channel import (
     decode,
     encode,
     instruction_expiry,
+    main,
+    parse_status,
+    parse_utc,
     utc_text,
 )
 
@@ -392,3 +395,149 @@ def test_times_without_zone_are_refused(tmp_path):
 def test_instruction_refuses_bad_values(change, match):
     with pytest.raises(ValueError, match=match):
         replace(PLAN_EXAMPLE, **change)
+
+
+# --- T15: el estado y la lista de activos -----------------------------------------------------------------------------
+
+# plan.md §2.4 (fragmento), con un número de cuenta de prueba y las sesiones completas
+STATUS_EXAMPLE = {
+    "written_utc": "2026-11-02T12:45:20Z",
+    "account_login": "1234544",
+    "account_server": "ICMarketsSC-Demo",
+    "account_trade_mode": "demo",
+    "margin_mode": "hedging",
+    "currency": "USD",
+    "balance": "10000.00",
+    "terminal_trade_allowed": "1",
+    "ea_trade_allowed": "1",
+    "US500.bid": "7686.00",
+    "US500.ask": "7686.50",
+    "US500.last_tick_server": "2026-11-02T14:45:19",
+    "US500.contract_size": "1",
+    "US500.tick_value": "0.01",
+    "US500.tick_size": "0.01",
+    "US500.volume_min": "0.1",
+    "US500.volume_step": "0.1",
+    "US500.volume_max": "250",
+    "US500.stops_level": "0",
+    "US500.trade_open": "1",
+    "US500.sessions": "MON 01:05-23:15;TUE 01:05-23:15;WED 01:05-23:15;THU 01:05-23:15;FRI 01:05-22:00",
+}
+
+
+def write_status(root, fields=STATUS_EXAMPLE):
+    os.makedirs(root, exist_ok=True)
+    with open(os.path.join(root, "status.txt"), "wb") as f:
+        f.write(encode(fields))
+
+
+def test_reads_the_plan_status_example(tmp_path):
+    write_status(tmp_path)
+    status = FileChannel(str(tmp_path)).read_status()
+    assert status.written_utc == at("2026-11-02 12:45:20")
+    assert (status.account_login, status.account_server, status.account_trade_mode, status.margin_mode,
+            status.currency) == ("1234544", "ICMarketsSC-Demo", "demo", "hedging", "USD")
+    assert status.balance == Decimal("10000.00")
+    assert status.terminal_trade_allowed is True and status.ea_trade_allowed is True
+    us500 = status.symbols["US500"]
+    assert (us500.bid, us500.ask, us500.spread) == (Decimal("7686.00"), Decimal("7686.50"), Decimal("0.50"))
+    assert (us500.contract_size, us500.tick_value, us500.tick_size) == (Decimal("1"), Decimal("0.01"), Decimal("0.01"))
+    assert (us500.volume_min, us500.volume_step, us500.volume_max) == (Decimal("0.1"), Decimal("0.1"), Decimal("250"))
+    assert us500.stops_level == 0 and us500.trade_open is True
+    assert us500.last_tick_server == "2026-11-02T14:45:19"
+    assert us500.sessions.startswith("MON 01:05-23:15;")
+    assert status.extra == {}
+    assert status.age_seconds(at("2026-11-02 12:45:50")) == 30
+
+
+def test_no_status_yet(tmp_path):
+    assert FileChannel(str(tmp_path)).read_status() is None
+
+
+def test_missing_data_is_none_for_the_rules_to_judge():
+    status = parse_status({"US500.bid": "7686.00"})
+    assert status.written_utc is None and status.balance is None and status.account_trade_mode is None
+    assert status.symbols["US500"].ask is None and status.symbols["US500"].spread is None
+
+
+def test_symbol_names_with_dots_and_unknown_keys():
+    status = parse_status({"US500.cash.bid": "1", "last_alive_utc": "2026-11-02T12:45:20Z", "US500.colour": "red"})
+    assert status.symbols["US500.cash"].bid == Decimal("1")
+    assert status.extra == {"last_alive_utc": "2026-11-02T12:45:20Z", "US500.colour": "red"}
+
+
+@pytest.mark.parametrize("fields", [
+    {"balance": "ten"},
+    {"balance": "NaN"},
+    {"US500.bid": "7686,00"},
+    {"US500.trade_open": "yes"},
+    {"terminal_trade_allowed": "true"},
+    {"written_utc": "2026-11-02 12:45:20"},
+    {"written_utc": "2026-11-02T12:45:20+00:00"},
+])
+def test_unreadable_values_are_malformed(fields):
+    with pytest.raises(ChannelFileError) as e:
+        parse_status(fields)
+    assert e.value.code == ERROR_MALFORMED
+
+
+def test_parse_utc_with_milliseconds():
+    assert parse_utc("2026-11-02T12:46:01.123Z") == at("2026-11-02 12:46:01") + timedelta(milliseconds=123)
+
+
+def test_writes_symbols_it_receives(tmp_path):
+    channel = FileChannel(str(tmp_path))
+    channel.write_symbols(["XAUUSD", "US500", "BTCUSD", "USTEC", "US500"], written_utc=at("2026-11-02 12:45:20"))
+    assert channel.read_message("symbols") == {"written_utc": "2026-11-02T12:45:20Z",
+                                               "symbols": "BTCUSD,US500,USTEC,XAUUSD"}
+
+
+def test_empty_symbol_list_is_allowed(tmp_path):
+    channel = FileChannel(str(tmp_path))
+    channel.write_symbols([], written_utc=at("2026-11-02 12:45:20"))
+    assert channel.read_message("symbols")["symbols"] == ""
+
+
+@pytest.mark.parametrize("bad", ["US 500", "A,B", "", "año"])
+def test_bad_symbol_names_are_refused(tmp_path, bad):
+    with pytest.raises(ValueError, match="symbol"):
+        FileChannel(str(tmp_path)).write_symbols([bad], written_utc=at("2026-11-02 12:45:20"))
+
+
+def account_in(tmp_path, login="1234544"):
+    return BrokerAccount(login=login, server="ICMarketsSC-Demo", kind="demo", mode="suggest",
+                         common_files_dir=str(tmp_path))
+
+
+def test_status_command_prints_the_status_with_its_age(tmp_path, capsys):
+    write_status(tmp_path / "BlastMaster" / "1234544")
+    assert main(["status"], account=account_in(tmp_path), now_utc=at("2026-11-02 12:45:50")) == 0
+    out = capsys.readouterr().out
+    assert "Account 1234544 on ICMarketsSC-Demo (demo, hedging, USD), balance 10000.00" in out
+    assert "Written 2026-11-02T12:45:20Z, 30 s ago" in out
+    assert "US500: bid 7686.00 ask 7686.50 spread 0.50 open True" in out
+
+
+def test_status_command_without_status(tmp_path, capsys):
+    assert main(["status"], account=account_in(tmp_path)) == 1
+    assert "No status yet" in capsys.readouterr().err
+
+
+def test_status_command_without_channel(capsys):
+    account = BrokerAccount(login=None, server="ICMarketsSC-Demo", kind="demo", mode="off", common_files_dir=None)
+    assert main(["status"], account=account) == 1
+    assert "not configured" in capsys.readouterr().err
+
+
+def test_status_command_with_a_corrupt_status(tmp_path, capsys):
+    folder = tmp_path / "BlastMaster" / "1234544"
+    write_status(folder)
+    data = (folder / "status.txt").read_bytes().replace(b"balance=10000.00", b"balance=99999.00")
+    (folder / "status.txt").write_bytes(data)
+    assert main(["status"], account=account_in(tmp_path)) == 1
+    assert "bad_checksum" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv", [[], ["state"], ["status", "extra"]])
+def test_status_command_usage(argv, capsys):
+    assert main(argv) == 2
