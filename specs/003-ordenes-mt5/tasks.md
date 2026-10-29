@@ -261,10 +261,22 @@
 
 ## E. Reglas al enviar
 
-- [ ] T20. "El precio ya tocó un nivel" con velas de 1 minuto y la cobertura del intervalo (`level_already_touched`,
+- [x] T20. "El precio ya tocó un nivel" con velas de 1 minuto y la cobertura del intervalo (`level_already_touched`,
       `touch_unknown`). (RF-6)
       Hecho cuando: tests de §3.2 del plan: toque en una compra y en una venta, vela que contiene el ancla, hueco
       durante mercado abierto y falta de cobertura; SUITE en verde.
+      **Hecho 2026-10-29:** `core/execution_rules.py:level_touch_reason(direction, validation, invalidation, anchor_utc,
+      now_utc, bars, is_open=None)`. Ventana: desde la vela que contiene el ancla hasta el minuto de ahora. Compra:
+      máximo ≥ validación o mínimo ≤ invalidación; venta, al revés. Un toque visto es `level_already_touched` aunque
+      falten velas. Sin toque, `touch_unknown` si hay más de 1 minuto seguido sin vela con el mercado abierto; el hueco
+      de 1 minuto se tolera (MetaTrader no crea la vela de un minuto sin ticks). La misma regla vale en los bordes, así
+      que con el mercado abierto equivale a la del plan (primera vela a ≤ 1 min del ancla, última a ≤ 2 min de ahora,
+      sin contar el minuto que se forma) y no bloquea un ancla en la pausa diaria. `is_open` llega de T22; sin ella todo
+      minuto cuenta como abierto (lado seguro). Las velas se reciben por forma (`time`, `high`, `low`), sin importar
+      `tools/` desde `core/`. 22 tests: toque en compra y en venta, la vela que contiene el ancla, velas fuera de la
+      ventana, hueco de 1 y de 2 minutos, hueco con el mercado cerrado, toque con huecos, cobertura en los dos bordes,
+      sin velas, ancla en la pausa, dirección inválida. SUITE: `1712 passed, 3 skipped, 511 warnings in 78.97s`;
+      `.data/` no existe antes ni después.
 - [ ] T21. Edad de los datos y desfase de relojes, con la lectura de la hora de Windows por `powershell.exe`
       reemplazable en los tests. (RF-19)
       Hecho cuando: tests de §3.3 del plan (61 s, −6 s, desfase de 6 s, todo en orden); SUITE en verde.
