@@ -164,11 +164,24 @@
 
 ## D. Canal y programa automático simulado
 
-- [ ] T13. `tools/execution_channel`: interfaz `Channel` e implementación por archivos; formato `key=value` con
+- [x] T13. `tools/execution_channel`: interfaz `Channel` e implementación por archivos; formato `key=value` con
       `version=1` y `checksum` SHA-256; escritura en archivo temporal y renombre; `unsupported_version`; negativa a
       escribir bajo `/mnt/c` dentro de los tests. (RF-62, NFR-4)
       Hecho cuando: tests en `tmp_path` de ida y vuelta, de suma de verificación alterada, de versión desconocida y de
       la negativa; SUITE en verde.
+      **Hecho 2026-10-29:** `Channel` (abstracta) habla de mensajes con dirección (`status`, `instructions/1000042`);
+      `FileChannel` los guarda como `<dirección>.txt` bajo su carpeta, y `FileChannel.for_account(BrokerAccount)` usa
+      la carpeta de la cuenta. `encode`/`decode`: ASCII, `version=1` primero, `checksum` último, sobre las líneas en
+      forma canónica (sin `\r`, cada una con `\n`), así que acepta `\r\n` de MetaTrader; acepta la suma en mayúsculas.
+      Al leer, primero la versión (`unsupported_version`) y después la suma (`bad_checksum`); lo demás es `malformed`
+      (clave repetida o reservada, línea vacía, sin suma, no ASCII). Valores: texto, entero o `Decimal` sin notación
+      exponencial; float y bool se rechazan. Escritura: temporal oculto `.<nombre>.<pid>.<azar>.tmp` en la misma
+      carpeta, `fsync` y `os.replace`; si falla, queda el archivo anterior y se borra el temporal. La negativa bajo
+      `/mnt/c` usa `PYTEST_CURRENT_TEST`, sigue enlaces simbólicos comparando cada tramo como texto antes de mirarlo
+      en el disco (nunca toca `/mnt/c`) y no hace nada fuera de los tests. 56 tests nuevos, entre ellos: todo corte
+      posible del archivo se rechaza, y con el chequeo del módulo apagado los 3 tests de la negativa fallan (la guarda
+      de `conftest.py` frena con otro error), así que prueban la negativa propia. SUITE: `1598 passed, 3 skipped, 511
+      warnings in 86.89s`; `.data/` no existe antes ni después.
 - [ ] T14. Escritura de órdenes en `instructions/<plan>.txt`, con `expires_utc` = el menor entre guardado + 15 min y
       escritura + 60 s. (RF-28)
       Hecho cuando: test que compara el archivo con el ejemplo de §2.4 del plan y los dos casos de vencimiento; SUITE
