@@ -13,14 +13,18 @@ from core.order_plan import (
     BUY,
     REASON_CHOPPY,
     REASON_LEVELS_CONTRADICT,
+    REASON_LOT_BELOW_MINIMUM,
     REASON_NO_LEVELS,
     SELL,
     DirectionCheck,
+    Sizing,
     Targets,
     check_direction_and_levels,
+    compute_size,
     compute_targets,
     direction_for,
     entry_price_for,
+    round_down_to_multiple,
 )
 
 
@@ -141,3 +145,76 @@ def test_first_target_exactly_at_validation_needs_no_partial():
 def test_targets_refuse_levels_that_t8_rejects():
     with pytest.raises(ValueError, match="levels"):
         compute_targets(BUY, Decimal("7680"), Decimal("7770"), Decimal("7680"))
+
+
+# --- T10: tamaño --------------------------------------------------------------------------------------------------
+
+GOLD = dict(contract_size=Decimal("100"), commission_per_lot=Decimal("7"), min_volume=Decimal("0.01"),
+            volume_step=Decimal("0.01"))
+INDEX = dict(contract_size=Decimal("1"), commission_per_lot=Decimal("0"), min_volume=Decimal("0.1"),
+             volume_step=Decimal("0.1"))
+
+
+def test_plan_example_gold_wide_stop_is_below_the_minimum():
+    """plan.md §3.1: unidad 50.12, riesgo por lote 50.12 × 100 + 7 = 5019; 100 / 5019 = 0.0199 → 0.00 →
+    lot_below_minimum (el mínimo de blast_master es 0.02)."""
+    sizing = compute_size(Decimal("4040.12"), Decimal("3990.00"), balance=Decimal("10000"), risk_pct=Decimal("1.0"),
+                          **GOLD)
+    assert sizing.risk_money == Decimal("100")
+    assert sizing.risk_per_lot == Decimal("5019")
+    assert sizing.volume_total == Decimal("0")
+    assert sizing.reason == REASON_LOT_BELOW_MINIMUM
+
+
+def test_plan_example_gold_tight_stop():
+    """plan.md §3.1: unidad 20.12, riesgo por lote 2019; 100 / 2019 = 0.0495 → 0.04, mitades de 0.02."""
+    sizing = compute_size(Decimal("4040.12"), Decimal("4020.00"), balance=Decimal("10000"), risk_pct=Decimal("1.0"),
+                          **GOLD)
+    assert sizing == Sizing(volume_total=Decimal("0.04"), volume_half=Decimal("0.02"), risk_per_lot=Decimal("2019"),
+                            risk_money=Decimal("100"), reason=None)
+
+
+def test_exact_multiple_is_kept_without_float_error():
+    """0.06 lotes con paso de 0.02 se quedan en 0.06: con coma flotante, 0.06 / 0.02 da 2.9999… y bajaría a 0.04."""
+    assert round_down_to_multiple(Decimal("0.06"), Decimal("0.02")) == Decimal("0.06")
+    assert round_down_to_multiple(0.06, 0.02) == Decimal("0.06")
+    sizing = compute_size(Decimal("4010"), Decimal("4000"), balance=Decimal("6000"), risk_pct=Decimal("1.0"),
+                          contract_size=Decimal("100"), commission_per_lot=Decimal("0"), min_volume=Decimal("0.01"),
+                          volume_step=Decimal("0.01"))
+    assert (sizing.volume_total, sizing.volume_half) == (Decimal("0.06"), Decimal("0.03"))
+
+
+def test_never_rounds_up():
+    assert round_down_to_multiple(Decimal("0.0399"), Decimal("0.02")) == Decimal("0.02")
+
+
+def test_index_sell():
+    """US500, venta en 7686.0 con stop 7726 (unidad 40), contrato 1, sin comisión: 100 / 40 = 2.5 → múltiplo de 0.2 →
+    2.4, mitades de 1.2."""
+    sizing = compute_size(Decimal("7686.0"), Decimal("7726"), balance=Decimal("10000"), risk_pct=Decimal("1.0"), **INDEX)
+    assert (sizing.volume_total, sizing.volume_half, sizing.reason) == (Decimal("2.4"), Decimal("1.2"), None)
+
+
+def test_index_small_balance_is_below_the_minimum():
+    sizing = compute_size(Decimal("7686.0"), Decimal("7726"), balance=Decimal("100"), risk_pct=Decimal("1.0"), **INDEX)
+    assert sizing.reason == REASON_LOT_BELOW_MINIMUM
+
+
+def test_stricter_risk_halves_the_size():
+    sizing = compute_size(Decimal("4040.12"), Decimal("4020.00"), balance=Decimal("20000"), risk_pct=Decimal("0.5"),
+                          **GOLD)
+    assert sizing.volume_total == Decimal("0.04")
+
+
+@pytest.mark.parametrize("overrides, match", [
+    (dict(risk_pct=Decimal("1.5")), "1%"),
+    (dict(risk_pct=Decimal("0")), "risk"),
+    (dict(commission_per_lot=None), "commission"),
+    (dict(commission_per_lot=Decimal("-1")), "commission"),
+    (dict(balance=Decimal("0")), "balance"),
+])
+def test_size_refuses_bad_inputs(overrides, match):
+    args = dict(balance=Decimal("10000"), risk_pct=Decimal("1.0"), **GOLD)
+    args.update(overrides)
+    with pytest.raises(ValueError, match=match):
+        compute_size(Decimal("4040.12"), Decimal("4020.00"), **args)

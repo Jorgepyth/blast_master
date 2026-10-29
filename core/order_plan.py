@@ -15,10 +15,17 @@ antes que estos chequeos.
 T9: la entrada es el precio de compra en una compra y el de venta en una venta (RF-8). La unidad de riesgo es la
 distancia entre la entrada y el stop; la mitad A va a una unidad de ganancia y la B al precio de validación. Si el
 primer objetivo llega o pasa el precio de validación, las dos mitades van al precio de validación (RF-9).
+
+T10: el tamaño arriesga `RISK_PCT` del balance contando la comisión de ida y vuelta (RF-10). El riesgo en dólares por
+lote sale de `tools.pnl_calculator.leg_usd`, la única copia de esa fórmula en el repo (un módulo sin consola, disco ni
+red). El tamaño se redondea **hacia abajo** a un múltiplo de 2 × el paso del broker, para que las dos mitades sean
+iguales y válidas, y nunca se sube: si no llega a 2 × el mínimo, el motivo es `lot_below_minimum` (RF-11, D6).
 """
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import ROUND_FLOOR, Decimal
 from typing import Optional, Union
+
+from tools.pnl_calculator import leg_usd
 
 Number = Union[Decimal, float, int, str]
 
@@ -28,6 +35,9 @@ SELL = "sell"
 REASON_CHOPPY = "choppy"
 REASON_NO_LEVELS = "no_levels"
 REASON_LEVELS_CONTRADICT = "levels_contradict_direction"
+REASON_LOT_BELOW_MINIMUM = "lot_below_minimum"
+
+RISK_PCT_MAX = Decimal("1.0")   # D4
 
 _DIRECTION_BY_BIAS = {"Bullish": BUY, "Bearish": SELL, "Choppy / Neutral": None}
 
@@ -103,3 +113,40 @@ def compute_targets(direction: str, entry: Number, validation_price: Number, inv
     partial = first_target < target if direction == BUY else first_target > target
     return Targets(entry=entry, stop=stop, unit=unit, tp_a=first_target if partial else target, tp_b=target,
                    partial=partial)
+
+
+# --- T10: tamaño (RF-10, RF-11) -----------------------------------------------------------------------------------
+
+def round_down_to_multiple(value: Number, step: Number) -> Decimal:
+    """El mayor múltiplo de `step` que no supera `value`, en `Decimal` (0.06 con paso 0.02 queda en 0.06)."""
+    value, step = to_decimal(value), to_decimal(step)
+    return (value / step).to_integral_value(rounding=ROUND_FLOOR) * step
+
+
+@dataclass(frozen=True)
+class Sizing:
+    volume_total: Decimal
+    volume_half: Decimal
+    risk_per_lot: Decimal     # dólares que pierde un lote en el stop, comisión incluida
+    risk_money: Decimal       # RISK_PCT × balance
+    reason: Optional[str]     # None, o lot_below_minimum
+
+
+def compute_size(entry: Number, stop: Number, *, balance: Number, risk_pct: Number, contract_size: Number,
+                 commission_per_lot: Optional[Number], min_volume: Number, volume_step: Number) -> Sizing:
+    """Lotes para arriesgar `risk_pct` % del balance (RF-10). `commission_per_lot` es la de ida y vuelta, en USD."""
+    balance, risk_pct = to_decimal(balance), to_decimal(risk_pct)
+    if not 0 < risk_pct <= RISK_PCT_MAX:
+        raise ValueError(f"risk {risk_pct}% must be above 0 and at most 1% (D4)")
+    if balance <= 0:
+        raise ValueError(f"balance {balance} must be greater than 0")
+    if commission_per_lot is None or to_decimal(commission_per_lot) < 0:
+        raise ValueError("commission per lot must be configured and not negative (COMMISSION_PER_LOT)")
+
+    risk_money = balance * risk_pct / 100
+    risk_per_lot = leg_usd(entry, stop, 1, contract_size) + to_decimal(commission_per_lot)
+    pair_step = 2 * to_decimal(volume_step)
+    volume_total = round_down_to_multiple(risk_money / risk_per_lot, pair_step)
+    reason = REASON_LOT_BELOW_MINIMUM if volume_total < 2 * to_decimal(min_volume) else None
+    return Sizing(volume_total=volume_total, volume_half=volume_total / 2, risk_per_lot=risk_per_lot,
+                  risk_money=risk_money, reason=reason)

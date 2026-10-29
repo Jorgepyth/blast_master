@@ -120,10 +120,17 @@
       tests nuevos: los dos ejemplos de oro de plan.md §3.1, una venta de US500, primer objetivo más allá en compra y
       en venta, primer objetivo justo en la validación. SUITE: `1519 passed, 3 skipped, 511 warnings in 112.32s`;
       `.data/` no existe antes ni después.
-- [ ] T10. Tamaño con `Decimal`: riesgo por lote con la comisión de ida y vuelta, redondeo hacia abajo a 2 × el paso,
+- [x] T10. Tamaño con `Decimal`: riesgo por lote con la comisión de ida y vuelta, redondeo hacia abajo a 2 × el paso,
       `lot_below_minimum`. (RF-10, RF-11)
       Hecho cuando: tests con los dos ejemplos de §3.1 (0.0199 → `lot_below_minimum`; 0.0495 → 0.04) y con
       `0.06 / 0.02` sin error de coma flotante; SUITE en verde.
+      **Hecho 2026-10-29:** tests primero (fallaron al importar). `compute_size` → `Sizing(volume_total,
+      volume_half, risk_per_lot, risk_money, reason)` y `round_down_to_multiple`. El riesgo por lote usa
+      `tools.pnl_calculator.leg_usd` (la única copia de la fórmula) más la comisión de ida y vuelta; primer import
+      de `core/` hacia `tools/`, a un módulo sin consola, disco ni red. Rechaza riesgo fuera de (0, 1%], balance 0 y
+      comisión sin configurar o negativa. 12 tests nuevos: los dos ejemplos de oro, 0.06 exacto, nunca redondea
+      hacia arriba, venta de US500 (2.4 lotes), balance chico en índice, riesgo más estricto. SUITE: `1531 passed,
+      3 skipped, 511 warnings in 91.97s`; `.data/` no existe antes ni después.
 - [ ] T11. Entrada de la orden límite en paralelo (mitad de camino entre el precio al guardar y la entrada
       estructural). (RF-50)
       Hecho cuando: test con el ejemplo de la spec (precio 7739.70, validación 7770, invalidación 7680 →
