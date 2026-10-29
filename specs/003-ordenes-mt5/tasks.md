@@ -101,10 +101,15 @@
 
 ## C. Cálculo del plan
 
-- [ ] T8. `core/order_plan`: dirección y niveles, con los motivos `choppy`, `no_levels` y
+- [x] T8. `core/order_plan`: dirección y niveles, con los motivos `choppy`, `no_levels` y
       `levels_contradict_direction`. (RF-4, RF-5)
       Hecho cuando: `tests/test_order_plan.py` cubre los tres motivos, la entrada igual al stop y una compra y una
       venta válidas; SUITE en verde.
+      **Hecho 2026-10-29:** tests primero (fallaron al importar). `direction_for` (Bullish → `buy`, Bearish →
+      `sell`, `Choppy / Neutral` → sin dirección; cualquier otro valor es un error, no Choppy) y
+      `check_direction_and_levels` (niveles estrictamente a cada lado de la entrada). Choppy y `no_levels` se deciden
+      sin precio; con niveles hace falta la entrada. Precios en `Decimal`. 22 tests con niveles de análisis reales de
+      US500. SUITE: `1508 passed, 3 skipped, 511 warnings in 100.68s`; `.data/` no existe antes ni después.
 - [ ] T9. Entrada al precio de compra o venta según la dirección, unidad de riesgo, primer objetivo y objetivo de la
       mitad B, con la regla de las dos mitades al precio de validación. (RF-8, RF-9)
       Hecho cuando: tests con los dos ejemplos de §3.1 del plan y con un primer objetivo más allá del precio de
