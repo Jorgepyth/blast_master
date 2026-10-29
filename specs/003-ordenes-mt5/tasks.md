@@ -89,10 +89,15 @@
       carpeta temporal): las 143 filas tácticas (21 + 86 + 30 + 6) quedan `manual`, sin número de plan; las tres
       tablas nuevas con sus 6 triggers; `PRAGMA integrity_check` = `ok`; los originales sin cambios de tamaño ni
       fecha. La migración real sigue siendo T73.
-- [ ] T7. Numeración de planes (índice de la cuenta × 1 000 000 + `id`) y número mágico (`MAGIC_BASE` + plan × 10 +
+- [x] T7. Numeración de planes (índice de la cuenta × 1 000 000 + `id`) y número mágico (`MAGIC_BASE` + plan × 10 +
       mitad), con su decodificación y el rango propio (`MAGIC_BASE` a `MAGIC_BASE + 10^10`). (RF-35)
       Hecho cuando: tests con el ejemplo del plan (`1000042` → `300310000421` y `300310000422`) y con los bordes del
       rango; SUITE en verde.
+      **Hecho 2026-10-29:** tests primero (fallaron al importar). En `config/execution.py`, junto a `MAGIC_BASE`:
+      `plan_number_for`, `account_key_of`, `magic_for`, `is_own_magic` y `decode_magic`; cuentas 000 a 999, ids 1 a
+      999 999, mitades A/B; error ante números ajenos o mal formados. `tests/test_execution_numbering.py`: 23 tests
+      (ejemplo del plan, bordes del rango, el plan más grande, ida y vuelta). SUITE: `1486 passed, 3 skipped, 511
+      warnings in 119.99s`; `.data/` no existe antes ni después.
 
 ## C. Cálculo del plan
 

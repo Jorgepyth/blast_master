@@ -41,6 +41,56 @@ class ChannelNotConfigured(ExecutionConfigError):
     """Falta `MT5_COMMON_FILES_DIR` o `DEMO_ACCOUNT_LOGIN`: el canal con el programa automático está desactivado."""
 
 
+# --- Número de plan y número mágico (T7, RF-35; plan.md §2.5) ------------------------------------------------------
+# plan_number = índice de la cuenta × 1 000 000 + id del plan en su DB (cuentas 000 a 999, hasta un millón de planes
+# cada una). Número mágico = MAGIC_BASE + plan × 10 + mitad (1 = A, 2 = B). Propio: MAGIC_BASE ≤ número < MAGIC_BASE +
+# 10^10. El programa automático usa la misma cuenta del lado de MQL5.
+PLANS_PER_ACCOUNT = 1_000_000
+MAX_ACCOUNT_INDEX = 999
+MAX_PLAN_NUMBER = MAX_ACCOUNT_INDEX * PLANS_PER_ACCOUNT + PLANS_PER_ACCOUNT - 1
+OWN_MAGIC_SPAN = 10 ** 10
+HALF_CODES = {"A": 1, "B": 2}
+
+
+def plan_number_for(account_key: str, local_id: int) -> int:
+    """`plan_number` de un plan: `"001"` y `id` 42 dan `1000042`."""
+    if not (account_key.isdigit() and 0 <= int(account_key) <= MAX_ACCOUNT_INDEX):
+        raise ExecutionConfigError(f"account key {account_key!r} must be a number from 000 to 999")
+    if not 1 <= local_id < PLANS_PER_ACCOUNT:
+        raise ExecutionConfigError(f"plan id {local_id} is out of range 1..{PLANS_PER_ACCOUNT - 1}")
+    return int(account_key) * PLANS_PER_ACCOUNT + local_id
+
+
+def account_key_of(plan_number: int) -> str:
+    """La cuenta del diario a la que pertenece un plan: `1000042` es de `"001"`."""
+    return f"{plan_number // PLANS_PER_ACCOUNT:03d}"
+
+
+def magic_for(plan_number: int, half: str) -> int:
+    """Número mágico de una mitad: plan `1000042` y mitad `A` dan `300310000421`."""
+    if half not in HALF_CODES:
+        raise ExecutionConfigError(f"half {half!r} must be A or B")
+    if not 1 <= plan_number <= MAX_PLAN_NUMBER:
+        raise ExecutionConfigError(f"plan number {plan_number} is out of range 1..{MAX_PLAN_NUMBER}")
+    return MAGIC_BASE + plan_number * 10 + HALF_CODES[half]
+
+
+def is_own_magic(magic: int) -> bool:
+    """Si una posición u orden es del programa automático de blast_master (RF-35)."""
+    return MAGIC_BASE <= magic < MAGIC_BASE + OWN_MAGIC_SPAN
+
+
+def decode_magic(magic: int) -> Tuple[int, str]:
+    """`(plan_number, mitad)` de un número mágico propio; error si es ajeno o está mal formado."""
+    if not is_own_magic(magic):
+        raise ExecutionConfigError(f"magic number {magic} is not ours")
+    plan_number, code = divmod(magic - MAGIC_BASE, 10)
+    halves = {v: k for k, v in HALF_CODES.items()}
+    if code not in halves or plan_number < 1:
+        raise ExecutionConfigError(f"magic number {magic} does not encode a plan and a half")
+    return plan_number, halves[code]
+
+
 @dataclass(frozen=True)
 class ExecutionConfig:
     mode: str
