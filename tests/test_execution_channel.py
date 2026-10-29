@@ -821,3 +821,11 @@ def test_kill_switch_refuses_mnt_c_in_tests():
         FileChannel(WINDOWS_COMMON).set_kill_switch(True, at_utc=at("2026-11-05 15:20:00"), by="cli")
     with pytest.raises(ChannelWriteRefused):
         FileChannel(WINDOWS_COMMON).set_kill_switch(False, at_utc=at("2026-11-05 15:20:00"), by="cli")
+
+
+def test_status_server_offset():
+    assert parse_status({"server_utc_offset_s": "7200"}).server_utc_offset_s == 7200
+    assert parse_status({"server_utc_offset_s": "-3600"}).server_utc_offset_s == -3600
+    assert parse_status({}).server_utc_offset_s is None
+    with pytest.raises(ChannelFileError):
+        parse_status({"server_utc_offset_s": "7200.5"})

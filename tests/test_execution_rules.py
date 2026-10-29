@@ -13,11 +13,15 @@ import pytest
 from core.execution_rules import (
     BUY,
     REASON_LEVEL_ALREADY_TOUCHED,
+    REASON_MARKET_CLOSED,
     REASON_STALE_DATA,
     REASON_TOUCH_UNKNOWN,
     SELL,
     data_age_check,
     level_touch_reason,
+    market_closed_reason,
+    parse_sessions,
+    session_clock,
 )
 
 UTC = timezone.utc
@@ -171,3 +175,79 @@ def test_missing_times_are_stale():
 def test_limits_come_from_the_config():
     now = WRITTEN + timedelta(seconds=30)
     assert data_age_check(WRITTEN, now, now, max_age_s=20, max_skew_s=5).reason == REASON_STALE_DATA
+
+
+# --- T22: horario de mercado ------------------------------------------------------------------------------------------
+
+# Sesiones de US500 en hora del servidor (plan.md §2.4); el servidor está en UTC+2 desde el 1 de noviembre
+US500_SESSIONS = "MON 01:05-23:15;TUE 01:05-23:15;WED 01:05-23:15;THU 01:05-23:15;FRI 01:05-22:00"
+WINTER = 7200
+SUMMER = 10800
+
+
+def closed(now, status_sessions=US500_SESSIONS, configured=None, offset=WINTER, trade_open=True):
+    return market_closed_reason(at(now), status_sessions=status_sessions, configured_sessions=configured,
+                                server_utc_offset_s=offset, trade_open=trade_open)
+
+
+@pytest.mark.parametrize("now, expected", [
+    ("2026-11-02 12:45:00", None),                    # lunes 14:45 del servidor
+    ("2026-11-07 15:00:00", REASON_MARKET_CLOSED),    # sábado
+    ("2026-11-08 21:00:00", REASON_MARKET_CLOSED),    # domingo 23:00 del servidor: todavía no abre
+    ("2026-11-08 23:10:00", None),                    # lunes 01:10 del servidor: ya abrió
+    ("2026-11-03 21:14:00", None),                    # martes 23:14 del servidor
+    ("2026-11-03 21:15:00", REASON_MARKET_CLOSED),    # pausa diaria: 23:15 del servidor
+    ("2026-11-03 23:00:00", REASON_MARKET_CLOSED),    # miércoles 01:00 del servidor: sigue la pausa
+    ("2026-11-03 23:05:00", None),                    # 01:05: abre
+    ("2026-11-06 20:00:00", REASON_MARKET_CLOSED),    # viernes 22:00 del servidor: cierre de la semana
+])
+def test_us500_market_hours(now, expected):
+    assert closed(now) == expected
+
+
+def test_summer_offset_moves_the_utc_hours():
+    """Con el servidor en UTC+3, las 20:30 UTC de un martes son las 23:30 del servidor: pausa diaria. En invierno
+    (UTC+2) son las 22:30: abierto."""
+    assert closed("2026-10-27 20:30:00", offset=SUMMER) == REASON_MARKET_CLOSED
+    assert closed("2026-11-03 20:30:00", offset=WINTER) is None
+
+
+def test_program_says_trading_is_off():
+    assert closed("2026-11-02 12:45:00", trade_open=False) == REASON_MARKET_CLOSED
+
+
+def test_configured_hours_are_the_fallback():
+    assert closed("2026-11-02 12:45:00", status_sessions=None, configured=US500_SESSIONS) is None
+    assert closed("2026-11-07 15:00:00", status_sessions=None, configured=US500_SESSIONS) == REASON_MARKET_CLOSED
+
+
+def test_status_sessions_win_over_the_configured_ones():
+    assert closed("2026-11-07 15:00:00", configured="SAT 00:00-24:00") == REASON_MARKET_CLOSED
+
+
+@pytest.mark.parametrize("change", [dict(status_sessions=None), dict(offset=None)])
+def test_unknown_hours_or_offset_count_as_closed(change):
+    assert closed("2026-11-02 12:45:00", **change) == REASON_MARKET_CLOSED
+
+
+def test_several_sessions_a_day_comma_separator_and_midnight():
+    is_open = session_clock("MON 00:00-02:00,MON 03:00-24:00", 0)
+    assert is_open(at("2026-11-02 01:59:00")) and not is_open(at("2026-11-02 02:30:00"))
+    assert is_open(at("2026-11-02 23:59:00")) and not is_open(at("2026-11-03 00:00:00"))
+
+
+@pytest.mark.parametrize("text", ["", "MON", "MON 01:05", "XYZ 01:05-02:00", "MON 02:00-01:00", "MON 1:5-2:00",
+                                  "MON 01:60-02:00", "MON 00:00-24:01"])
+def test_bad_sessions(text):
+    with pytest.raises(ValueError):
+        parse_sessions(text)
+
+
+def test_session_clock_feeds_the_touch_rule():
+    """Las velas faltan en la pausa diaria de US500 (21:15 a 23:05 UTC del martes en invierno): no es `touch_unknown`."""
+    anchor, now = at("2026-11-03 21:00:20"), at("2026-11-03 23:10:20")
+    candles = [b for b in bars(start="2026-11-03 21:00:00", end="2026-11-03 23:10:00")
+               if not at("2026-11-03 21:15:00") <= b.time < at("2026-11-03 23:05:00")]
+    is_open = session_clock(US500_SESSIONS, WINTER)
+    assert level_touch_reason(SELL, Decimal("7640"), Decimal("7726"), anchor, now, candles, is_open=is_open) is None
+    assert level_touch_reason(SELL, Decimal("7640"), Decimal("7726"), anchor, now, candles) == REASON_TOUCH_UNKNOWN

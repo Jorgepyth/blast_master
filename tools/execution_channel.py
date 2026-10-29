@@ -28,7 +28,9 @@ Guatemala sin zona y confundirlas correría la orden 6 horas. `expires_utc` es e
 
 T15: el estado (`status.txt`, RF-38) se lee como `AccountStatus`, con un `SymbolStatus` por activo (claves
 `<símbolo>.<dato>`, separadas por el último punto: un símbolo puede tener puntos). Un dato que falta queda en `None` y
-lo juzgan las reglas (T24); un número o una hora ilegible es `malformed`. `symbols.txt` lleva los activos que el
+lo juzgan las reglas (T24); un número o una hora ilegible es `malformed`. `server_utc_offset_s` (T22) es la hora del
+servidor del broker menos UTC, en segundos, medida en vivo por el programa; con ella se leen las sesiones, que vienen
+en hora del servidor como las informa MetaTrader. `symbols.txt` lleva los activos que el
 programa informa y puede operar, en una sola clave separada por comas. `python -m tools.execution_channel status`
 muestra el estado con su edad, sin abrir blast_master; sale con 1 si el canal no está configurado o no hay estado.
 
@@ -363,6 +365,7 @@ class AccountStatus:
     balance: Optional[Decimal]
     terminal_trade_allowed: Optional[bool]
     ea_trade_allowed: Optional[bool]
+    server_utc_offset_s: Optional[int] = None    # hora del servidor − UTC, en vivo (T22)
     symbols: Mapping[str, SymbolStatus] = field(default_factory=dict)
     extra: Mapping[str, str] = field(default_factory=dict)   # claves que esta versión no interpreta
 
@@ -377,7 +380,8 @@ def parse_status(fields: Mapping[str, str]) -> AccountStatus:
     """El estado del programa automático (plan.md §2.4)."""
     per_symbol: Dict[str, Dict[str, str]] = {}
     extra: Dict[str, str] = {}
-    known = set(_ACCOUNT_TEXT) | {"written_utc", "balance", "terminal_trade_allowed", "ea_trade_allowed"}
+    known = set(_ACCOUNT_TEXT) | {"written_utc", "balance", "terminal_trade_allowed", "ea_trade_allowed",
+                                  "server_utc_offset_s"}
     for key, value in fields.items():
         symbol, dot, name = key.rpartition(".")
         if dot and name in _SYMBOL_FIELDS and _SYMBOL.match(symbol):
@@ -397,6 +401,7 @@ def parse_status(fields: Mapping[str, str]) -> AccountStatus:
         balance=_number("balance", fields.get("balance")),
         terminal_trade_allowed=_flag("terminal_trade_allowed", fields.get("terminal_trade_allowed")),
         ea_trade_allowed=_flag("ea_trade_allowed", fields.get("ea_trade_allowed")),
+        server_utc_offset_s=_integer("server_utc_offset_s", fields.get("server_utc_offset_s")),
         symbols=symbols, extra=extra)
 
 

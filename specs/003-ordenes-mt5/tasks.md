@@ -290,8 +290,20 @@
       `windows_utc=None`. 21 tests (los cuatro casos de plan §3.3: 61 s, −6 s, desfase de 6 s, todo en orden, con sus
       bordes), ninguno llama a PowerShell. SUITE: `1733 passed, 3 skipped, 511 warnings in 78.72s`; `.data/` no existe
       antes ni después.
-- [ ] T22. Horario de mercado desde `MARKET_HOURS` o desde las sesiones del estado (`market_closed`). (RF-20, RF-57)
+- [x] T22. Horario de mercado desde `MARKET_HOURS` o desde las sesiones del estado (`market_closed`). (RF-20, RF-57)
       Hecho cuando: tests con un sábado, la pausa diaria y un día hábil; SUITE en verde.
+      **Hecho 2026-10-29:** `core/execution_rules.py`: `parse_sessions` (`MON 01:05-23:15;...`, separadas por `;` o `,`,
+      varias por día, `24:00` como fin), `session_clock(sesiones, desfase)` → `is_open(momento_utc)` (la función de T20)
+      y `market_closed_reason(now_utc, *, status_sessions, configured_sessions, server_utc_offset_s, trade_open)`.
+      Decisión técnica: las sesiones están en hora del servidor del broker, como las informa MetaTrader, y no se mueven
+      con el cambio de horario; la hora actual se pasa a hora del servidor con el desfase en vivo que manda el programa
+      automático, nueva clave del estado `server_utc_offset_s` (hora del servidor − UTC, en segundos;
+      `AccountStatus.server_utc_offset_s`, también en el programa falso), así no se adivina `BROKER_DST_RULE`. Manda la
+      sesión del estado y, si falta, `MARKET_HOURS`; `market_closed` también con `trade_open=0` o sin horario o sin
+      desfase (lado seguro). 26 tests: sábado, domingo antes de abrir, la pausa diaria de US500 (23:15 a 01:05 del
+      servidor) en sus bordes, cierre del viernes, invierno contra verano, reserva en la configuración, sesiones
+      inválidas, y la pausa que no cuenta como hueco en la regla del toque. SUITE: `1759 passed, 3 skipped, 511 warnings
+      in 80.87s`; `.data/` no existe antes ni después.
 - [ ] T23. Spread: el menor entre el 10% de la unidad y el tope fijo del activo (`spread_too_wide`). (RF-21)
       Hecho cuando: test con el ejemplo de la revisión 1 (stop de 3.00 y spread 0.55 → no se envía) y con un spread
       normal; SUITE en verde.

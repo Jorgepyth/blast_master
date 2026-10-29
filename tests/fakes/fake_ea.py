@@ -77,7 +77,7 @@ class FakeEA:
         fields = {"written_utc": utc_text(self.clock()), "account_login": self.login,
                   "account_server": "ICMarketsSC-Demo", "account_trade_mode": "demo", "margin_mode": "hedging",
                   "currency": "USD", "balance": "10000.00", "terminal_trade_allowed": "1", "ea_trade_allowed": "1",
-                  **US500_STATUS}
+                  "server_utc_offset_s": "7200", **US500_STATUS}
         fields.update({key.replace("__", "."): value for key, value in overrides.items()})
         fields = {key: value for key, value in fields.items() if value is not None}
         self.channel.write_message("status", fields)

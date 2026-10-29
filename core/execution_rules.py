@@ -20,11 +20,19 @@ T21: edad de los datos y relojes (RF-19, plan §3.3). Edad = ahora (WSL, UTC) �
 ahora (WSL) − hora UTC de Windows, leída aparte por `tools/execution_engine.read_windows_utc`. `stale_data` si la edad
 pasa `DATA_MAX_AGE_S`, si es negativa en más de `CLOCK_SKEW_MAX_S`, si el desfase pasa `CLOCK_SKEW_MAX_S` en valor
 absoluto, o si falta alguna de las dos horas (lado seguro).
+
+T22: horario de mercado (RF-20, RF-57). Las sesiones están en hora del servidor del broker, como las informa MetaTrader
+(`MON 01:05-23:15;TUE ...`, separadas por `;` o `,`; un día puede tener varias; `24:00` es el fin del día): así no se
+mueven con el cambio de horario, porque el servidor cambia junto con Nueva York. La hora actual se pasa a hora del
+servidor con el desfase en vivo que manda el programa automático (`server_utc_offset_s`), sin adivinar la regla de
+horario de verano. Manda la sesión del estado; si falta, la de `MARKET_HOURS`. `market_closed` si el estado dice que no
+se puede operar (`trade_open=0`), si la hora cae fuera de las sesiones, o si no hay horario o desfase (lado seguro).
+`session_clock` arma la función `is_open` de T20.
 """
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Callable, Optional, Protocol, Sequence
+from typing import Callable, Dict, List, Optional, Protocol, Sequence, Tuple
 
 BUY = "buy"
 SELL = "sell"
@@ -32,6 +40,7 @@ SELL = "sell"
 REASON_LEVEL_ALREADY_TOUCHED = "level_already_touched"
 REASON_TOUCH_UNKNOWN = "touch_unknown"
 REASON_STALE_DATA = "stale_data"
+REASON_MARKET_CLOSED = "market_closed"
 
 MINUTE = timedelta(minutes=1)
 MAX_HOLE_MINUTES = 1
@@ -102,3 +111,60 @@ def data_age_check(written_utc: Optional[datetime], now_utc: datetime, windows_u
     skew = None if windows_utc is None else (now_utc - windows_utc).total_seconds()
     stale = (age is None or skew is None or age > max_age_s or age < -max_skew_s or abs(skew) > max_skew_s)
     return DataAge(REASON_STALE_DATA if stale else None, age, skew)
+
+
+# --- T22: horario de mercado (RF-20, RF-57) ---------------------------------------------------------------------------
+
+WEEKDAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+Sessions = Dict[int, List[Tuple[int, int]]]     # día (0 = lunes) → [(minuto de inicio, minuto de fin)]
+
+
+def _minutes(text: str) -> int:
+    hours, sep, minutes = text.partition(":")
+    if not sep or not hours.isdigit() or not minutes.isdigit() or len(minutes) != 2:
+        raise ValueError(f"{text!r} is not HH:MM")
+    value = int(hours) * 60 + int(minutes)
+    if int(minutes) > 59 or value > 24 * 60:
+        raise ValueError(f"{text!r} is not a time of day")
+    return value
+
+
+def parse_sessions(text: str) -> Sessions:
+    """`MON 01:05-23:15;TUE 01:05-23:15` → sesiones por día, en hora del servidor."""
+    sessions: Sessions = {}
+    for part in text.replace(",", ";").split(";"):
+        part = part.strip()
+        if not part:
+            continue
+        day, _, span = part.partition(" ")
+        start, sep, end = span.strip().partition("-")
+        if day not in WEEKDAYS or not sep:
+            raise ValueError(f"session {part!r} must look like MON 01:05-23:15")
+        start_min, end_min = _minutes(start), _minutes(end)
+        if start_min >= end_min:
+            raise ValueError(f"session {part!r} ends before it starts")
+        sessions.setdefault(WEEKDAYS.index(day), []).append((start_min, end_min))
+    if not sessions:
+        raise ValueError("no sessions")
+    return sessions
+
+
+def session_clock(sessions_text: str, server_utc_offset_s: int) -> Callable[[datetime], bool]:
+    """La función "¿el mercado está abierto en este momento UTC?" para unas sesiones y un desfase."""
+    sessions = parse_sessions(sessions_text)
+    offset = timedelta(seconds=server_utc_offset_s)
+
+    def is_open(moment_utc: datetime) -> bool:
+        server = moment_utc + offset
+        minute = server.hour * 60 + server.minute
+        return any(start <= minute < end for start, end in sessions.get(server.weekday(), ()))
+    return is_open
+
+
+def market_closed_reason(now_utc: datetime, *, status_sessions: Optional[str], configured_sessions: Optional[str],
+                         server_utc_offset_s: Optional[int], trade_open: Optional[bool]) -> Optional[str]:
+    """`market_closed` o `None` (RF-20)."""
+    sessions = status_sessions or configured_sessions
+    if trade_open is False or sessions is None or server_utc_offset_s is None:
+        return REASON_MARKET_CLOSED
+    return None if session_clock(sessions, server_utc_offset_s)(now_utc) else REASON_MARKET_CLOSED
