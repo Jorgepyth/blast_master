@@ -304,9 +304,16 @@
       servidor) en sus bordes, cierre del viernes, invierno contra verano, reserva en la configuración, sesiones
       inválidas, y la pausa que no cuenta como hueco en la regla del toque. SUITE: `1759 passed, 3 skipped, 511 warnings
       in 80.87s`; `.data/` no existe antes ni después.
-- [ ] T23. Spread: el menor entre el 10% de la unidad y el tope fijo del activo (`spread_too_wide`). (RF-21)
+- [x] T23. Spread: el menor entre el 10% de la unidad y el tope fijo del activo (`spread_too_wide`). (RF-21)
       Hecho cuando: test con el ejemplo de la revisión 1 (stop de 3.00 y spread 0.55 → no se envía) y con un spread
       normal; SUITE en verde.
+      **Hecho 2026-10-29:** `core/execution_rules.py:spread_check(spread, unit, *, max_pct_of_risk, max_price)` →
+      `SpreadCheck(reason, limit)`: se envía solo si el spread ≤ el menor entre `SPREAD_MAX_PCT_OF_RISK` % de la unidad
+      y `SPREAD_MAX_PRICE` del activo; si no, `spread_too_wide`. Sin tope fijo para el activo (se mide en la Etapa 0,
+      D39) o sin spread, `spread_too_wide` (lado seguro), así que ningún activo envía antes de cargar su tope del
+      pre-registro (T71). 7 tests: el ejemplo de la revisión 1 (stop de 3.00, spread 0.55 contra 0.30 → no se envía), el
+      borde exacto, US500 normal (manda el tope fijo), un spread de noticia, otro porcentaje y los faltantes. SUITE:
+      `1765 passed, 3 skipped, 511 warnings in 78.69s`; `.data/` no existe antes ni después.
 - [ ] T24. Cuenta demo (modo, número y servidor; dato faltante) y datos del contrato (`not_demo_account`,
       `contract_mismatch`). (RF-12, RF-22)
       Hecho cuando: tests con cada dato distinto, uno faltante y la moneda distinta de USD; SUITE en verde.

@@ -28,6 +28,10 @@ servidor con el desfase en vivo que manda el programa automático (`server_utc_o
 horario de verano. Manda la sesión del estado; si falta, la de `MARKET_HOURS`. `market_closed` si el estado dice que no
 se puede operar (`trade_open=0`), si la hora cae fuera de las sesiones, o si no hay horario o desfase (lado seguro).
 `session_clock` arma la función `is_open` de T20.
+
+T23: spread (RF-21, D39). Se envía solo si el spread (compra − venta, en precio) es menor o igual que el menor entre
+`SPREAD_MAX_PCT_OF_RISK` % de la unidad de riesgo y el tope fijo del activo (`SPREAD_MAX_PRICE`, el percentil 99 del
+pre-registro). Sin tope fijo para el activo (se mide en la Etapa 0) o sin spread, `spread_too_wide` (lado seguro).
 """
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -41,6 +45,7 @@ REASON_LEVEL_ALREADY_TOUCHED = "level_already_touched"
 REASON_TOUCH_UNKNOWN = "touch_unknown"
 REASON_STALE_DATA = "stale_data"
 REASON_MARKET_CLOSED = "market_closed"
+REASON_SPREAD_TOO_WIDE = "spread_too_wide"
 
 MINUTE = timedelta(minutes=1)
 MAX_HOLE_MINUTES = 1
@@ -168,3 +173,21 @@ def market_closed_reason(now_utc: datetime, *, status_sessions: Optional[str], c
     if trade_open is False or sessions is None or server_utc_offset_s is None:
         return REASON_MARKET_CLOSED
     return None if session_clock(sessions, server_utc_offset_s)(now_utc) else REASON_MARKET_CLOSED
+
+
+# --- T23: spread (RF-21) ----------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class SpreadCheck:
+    reason: Optional[str]          # None o spread_too_wide
+    limit: Optional[Decimal]       # el menor de los dos topes, o None si falta el fijo
+
+
+def spread_check(spread: Optional[Decimal], unit: Decimal, *, max_pct_of_risk: Decimal,
+                 max_price: Optional[Decimal]) -> SpreadCheck:
+    """`spread_too_wide` si el spread pasa el menor entre el % de la unidad y el tope fijo del activo (RF-21)."""
+    if max_price is None:
+        return SpreadCheck(REASON_SPREAD_TOO_WIDE, None)
+    limit = min(unit * max_pct_of_risk / 100, max_price)
+    ok = spread is not None and spread <= limit
+    return SpreadCheck(None if ok else REASON_SPREAD_TOO_WIDE, limit)

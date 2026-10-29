@@ -14,6 +14,7 @@ from core.execution_rules import (
     BUY,
     REASON_LEVEL_ALREADY_TOUCHED,
     REASON_MARKET_CLOSED,
+    REASON_SPREAD_TOO_WIDE,
     REASON_STALE_DATA,
     REASON_TOUCH_UNKNOWN,
     SELL,
@@ -22,6 +23,7 @@ from core.execution_rules import (
     market_closed_reason,
     parse_sessions,
     session_clock,
+    spread_check,
 )
 
 UTC = timezone.utc
@@ -251,3 +253,28 @@ def test_session_clock_feeds_the_touch_rule():
     is_open = session_clock(US500_SESSIONS, WINTER)
     assert level_touch_reason(SELL, Decimal("7640"), Decimal("7726"), anchor, now, candles, is_open=is_open) is None
     assert level_touch_reason(SELL, Decimal("7640"), Decimal("7726"), anchor, now, candles) == REASON_TOUCH_UNKNOWN
+
+
+# --- T23: spread ------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("spread, unit, cap, reason, limit", [
+    ("0.55", "3.00", "1.0", REASON_SPREAD_TOO_WIDE, "0.300"),   # revisión 1: stop a 3.00, el 10% es 0.30
+    ("0.30", "3.00", "1.0", None, "0.300"),                     # justo en el límite
+    ("0.5", "40", "1.0", None, "1.0"),                          # US500 normal: manda el tope fijo
+    ("1.2", "40", "1.0", REASON_SPREAD_TOO_WIDE, "1.0"),        # spread de una noticia, por encima del tope fijo
+])
+def test_spread(spread, unit, cap, reason, limit):
+    result = spread_check(Decimal(spread), Decimal(unit), max_pct_of_risk=Decimal("10"), max_price=Decimal(cap))
+    assert (result.reason, result.limit) == (reason, Decimal(limit))
+
+
+def test_spread_follows_the_configured_percentage():
+    assert spread_check(Decimal("0.55"), Decimal("3.00"), max_pct_of_risk=Decimal("20"),
+                        max_price=Decimal("1.0")).reason is None
+
+
+def test_spread_without_a_fixed_cap_or_without_prices():
+    result = spread_check(Decimal("0.1"), Decimal("40"), max_pct_of_risk=Decimal("10"), max_price=None)
+    assert (result.reason, result.limit) == (REASON_SPREAD_TOO_WIDE, None)
+    assert spread_check(None, Decimal("40"), max_pct_of_risk=Decimal("10"),
+                        max_price=Decimal("1.0")).reason == REASON_SPREAD_TOO_WIDE
