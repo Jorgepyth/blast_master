@@ -219,9 +219,19 @@
       descarta en silencio. Acepta `\r\n` y líneas vacías. 16 tests nuevos (línea cortada que después se completa,
       evento repetido entre dos días, conflicto de `uid`). SUITE: `1651 passed, 3 skipped, 511 warnings in 77.38s`;
       `.data/` no existe antes ni después.
-- [ ] T17. Pedidos y respuestas: velas de 1 minuto entre dos horas y transacciones desde una hora, con tiempo
+- [x] T17. Pedidos y respuestas: velas de 1 minuto entre dos horas y transacciones desde una hora, con tiempo
       máximo. (RF-6, RF-38)
       Hecho cuando: tests de ida y vuelta y de respuesta que no llega; SUITE en verde.
+      **Hecho 2026-10-29:** `Channel.request(kind, params, *, timeout_s, clock, sleep, poll_s)` escribe `requests/<id>`
+      (id con fecha UTC y azar), espera `responses/<id>` hasta el tiempo máximo, y al leerla borra los dos; si se vence,
+      borra el pedido y es `ResponseTimeout`; `status=error` es `RequestFailed`; una respuesta a otro pedido es
+      `malformed`. `request_candles(symbol, from_utc, to_utc)` → `MinuteCandle` (hora UTC con zona, `Decimal`; tipo
+      propio, no la `Candle` del banco, que es hora de Guatemala sin zona):
+      `candle.<n>=hora,apertura,máximo,mínimo,cierre`, en orden, sin horas repetidas y con apertura y cierre dentro del
+      rango. `request_deals(since_utc)` → `Deal` (`deal.<n>.<dato>`: ticket, hora, tipo y opcionales entrada, símbolo,
+      volumen, precio, resultado, comisión, swap, fee, número mágico, posición, motivo, comentario). `delete_message`
+      también se niega bajo `/mnt/c` en los tests. 16 tests nuevos con reloj falso y un programa falso en la función de
+      espera. SUITE: `1667 passed, 3 skipped, 511 warnings in 77.56s`; `.data/` no existe antes ni después.
 - [ ] T18. Archivo bandera del apagado de emergencia y registro de control `.data/execution/control_log.jsonl` (solo
       agregar, con candado). (RF-53, RF-54)
       Hecho cuando: tests de encender, apagar y registrar en `tmp_path`; SUITE en verde.

@@ -23,7 +23,11 @@ from tools.execution_channel import (
     Channel,
     ChannelFileError,
     ChannelWriteRefused,
+    Deal,
     FileChannel,
+    MinuteCandle,
+    RequestFailed,
+    ResponseTimeout,
     Instruction,
     decode,
     encode,
@@ -633,3 +637,158 @@ def test_crlf_blank_lines_and_other_files(tmp_path):
 def test_no_events_folder(tmp_path):
     read = FileChannel(str(tmp_path)).read_events()
     assert (read.events, read.problems, read.pending) == ([], [], 0)
+
+
+# --- T17: pedidos y respuestas ----------------------------------------------------------------------------------------
+
+class FakeClock:
+    """Reloj que avanza solo cuando el canal espera."""
+
+    def __init__(self, start):
+        self.now = start
+
+    def __call__(self):
+        return self.now
+
+
+def responder(channel, clock, answer, after_waits=1):
+    """Una función de espera que, a la `after_waits`-ésima espera, hace de programa automático: lee el pedido y escribe
+    la respuesta que arma `answer(request)`."""
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        clock.now += timedelta(seconds=seconds)
+        if len(waits) == after_waits:
+            folder = os.path.join(channel.root, "requests")
+            (name,) = [n for n in os.listdir(folder) if n.endswith(".txt")]
+            request = channel.read_message(f"requests/{name[:-4]}")
+            fields = answer(request)
+            if fields is not None:
+                channel.write_message(f"responses/{request['request_id']}", fields)
+    sleep.waits = waits
+    return sleep
+
+
+CANDLES = [("2026-11-02T12:34:00Z", "7690.10", "7691.00", "7689.50", "7690.80"),
+           ("2026-11-02T12:35:00Z", "7690.80", "7692.25", "7690.00", "7692.00")]
+
+
+def candles_answer(request):
+    fields = {"request_id": request["request_id"], "kind": request["kind"], "status": "ok", "count": len(CANDLES)}
+    fields.update({f"candle.{n}": ",".join(c) for n, c in enumerate(CANDLES, start=1)})
+    return fields
+
+
+def test_candles_round_trip(tmp_path):
+    channel = FileChannel(str(tmp_path))
+    clock = FakeClock(at("2026-11-02 12:45:20"))
+    seen = {}
+
+    def answer_and_keep(request):
+        seen.update(request)
+        return candles_answer(request)
+
+    sleep = responder(channel, clock, answer_and_keep, after_waits=2)
+    candles = channel.request_candles("US500", at("2026-11-02 12:34:25"), at("2026-11-02 12:45:20"), timeout_s=10,
+                                      clock=clock, sleep=sleep, poll_s=0.5)
+    assert candles == [
+        MinuteCandle(at("2026-11-02 12:34:00"), Decimal("7690.10"), Decimal("7691.00"), Decimal("7689.50"),
+                     Decimal("7690.80")),
+        MinuteCandle(at("2026-11-02 12:35:00"), Decimal("7690.80"), Decimal("7692.25"), Decimal("7690.00"),
+                     Decimal("7692.00"))]
+    assert {k: seen[k] for k in ("kind", "symbol", "from_utc", "to_utc")} == {
+        "kind": "candles_1m", "symbol": "US500", "from_utc": "2026-11-02T12:34:25Z", "to_utc": "2026-11-02T12:45:20Z"}
+    assert sleep.waits == [0.5, 0.5]
+    assert os.listdir(tmp_path / "requests") == [] and os.listdir(tmp_path / "responses") == []   # se limpia
+
+
+def test_deals_round_trip(tmp_path):
+    channel = FileChannel(str(tmp_path))
+    clock = FakeClock(at("2026-11-02 12:45:20"))
+
+    def answer(request):
+        assert request["since_utc"] == "2026-11-02T06:00:00Z"
+        return {"request_id": request["request_id"], "kind": "deals", "status": "ok", "count": 2,
+                "deal.1.ticket": "9876543", "deal.1.time": "2026-11-02T12:46:01Z", "deal.1.type": "sell",
+                "deal.1.entry": "in", "deal.1.symbol": "US500", "deal.1.volume": "0.1", "deal.1.price": "7685.80",
+                "deal.1.profit": "0.00", "deal.1.commission": "0.00", "deal.1.swap": "0.00",
+                "deal.1.magic": "300310000421", "deal.1.position_id": "555", "deal.1.reason": "expert",
+                "deal.2.ticket": "9876600", "deal.2.time": "2026-11-02T13:00:00Z", "deal.2.type": "balance",
+                "deal.2.profit": "500.00"}
+
+    deals = channel.request_deals(at("2026-11-02 06:00:00"), timeout_s=10, clock=clock,
+                                  sleep=responder(channel, clock, answer))
+    assert deals[0] == Deal(ticket=9876543, time=at("2026-11-02 12:46:01"), type="sell", entry="in", symbol="US500",
+                            volume=Decimal("0.1"), price=Decimal("7685.80"), profit=Decimal("0.00"),
+                            commission=Decimal("0.00"), swap=Decimal("0.00"), magic=300310000421, position_id=555,
+                            reason="expert")
+    assert deals[1] == Deal(ticket=9876600, time=at("2026-11-02 13:00:00"), type="balance", profit=Decimal("500.00"))
+
+
+def test_response_that_never_arrives(tmp_path):
+    channel = FileChannel(str(tmp_path))
+    clock = FakeClock(at("2026-11-02 12:45:20"))
+    sleep = responder(channel, clock, lambda request: None)
+    with pytest.raises(ResponseTimeout, match="candles_1m"):
+        channel.request_candles("US500", at("2026-11-02 12:34:25"), at("2026-11-02 12:45:20"), timeout_s=3,
+                                clock=clock, sleep=sleep, poll_s=0.5)
+    assert sleep.waits == [0.5] * 6                         # 3 s de espera
+    assert os.listdir(tmp_path / "requests") == []          # el pedido se borra: el programa no lo atiende tarde
+
+
+def test_program_reports_an_error(tmp_path):
+    channel = FileChannel(str(tmp_path))
+    clock = FakeClock(at("2026-11-02 12:45:20"))
+    answer = lambda r: {"request_id": r["request_id"], "kind": r["kind"], "status": "error",
+                        "error": "symbol US500 not in Market Watch"}
+    with pytest.raises(RequestFailed, match="Market Watch"):
+        channel.request_candles("US500", at("2026-11-02 12:34:25"), at("2026-11-02 12:45:20"), timeout_s=3,
+                                clock=clock, sleep=responder(channel, clock, answer))
+
+
+def test_response_to_another_request_is_refused(tmp_path):
+    channel = FileChannel(str(tmp_path))
+    clock = FakeClock(at("2026-11-02 12:45:20"))
+    answer = lambda r: dict(candles_answer(r), kind="deals")
+    with pytest.raises(ChannelFileError, match="does not answer"):
+        channel.request_candles("US500", at("2026-11-02 12:34:25"), at("2026-11-02 12:45:20"), timeout_s=3,
+                                clock=clock, sleep=responder(channel, clock, answer))
+
+
+@pytest.mark.parametrize("change", [
+    {"count": "3"},                                                        # falta una vela
+    {"count": "x"},
+    {"candle.3": "2026-11-02T12:36:00Z,1,1,1,1"},                          # sobra una vela
+    {"candle.2": "2026-11-02T12:34:00Z,7690.80,7692.25,7690.00,7692.00"},  # hora repetida
+    {"candle.2": "2026-11-02T12:35:00Z,7690.80,7692.25,7690.00"},          # faltan precios
+    {"candle.2": "2026-11-02T12:35:00Z,7690.80,7689.00,7690.00,7692.00"},  # máximo debajo del cierre
+    {"candle.2": "2026-11-02 12:35:00,7690.80,7692.25,7690.00,7692.00"},   # hora sin formato UTC
+])
+def test_bad_candle_responses_are_malformed(tmp_path, change):
+    channel = FileChannel(str(tmp_path))
+    clock = FakeClock(at("2026-11-02 12:45:20"))
+    with pytest.raises(ChannelFileError) as e:
+        channel.request_candles("US500", at("2026-11-02 12:34:25"), at("2026-11-02 12:45:20"), timeout_s=3,
+                                clock=clock, sleep=responder(channel, clock, lambda r: dict(candles_answer(r), **change)))
+    assert e.value.code == ERROR_MALFORMED
+
+
+@pytest.mark.parametrize("extra", [
+    {"deal.2.ticket": "1"},                     # un número fuera de count
+    {"deal.1.colour": "red"},                   # dato desconocido
+    {"deal.1.magic": "3.5"},
+])
+def test_bad_deal_responses_are_malformed(tmp_path, extra):
+    channel = FileChannel(str(tmp_path))
+    clock = FakeClock(at("2026-11-02 12:45:20"))
+    answer = lambda r: {"request_id": r["request_id"], "kind": "deals", "status": "ok", "count": 1,
+                        "deal.1.ticket": "1", "deal.1.time": "2026-11-02T12:46:01Z", "deal.1.type": "sell", **extra}
+    with pytest.raises(ChannelFileError):
+        channel.request_deals(at("2026-11-02 06:00:00"), timeout_s=3, clock=clock,
+                              sleep=responder(channel, clock, answer))
+
+
+def test_delete_message_refuses_mnt_c_in_tests():
+    with pytest.raises(ChannelWriteRefused):
+        FileChannel(WINDOWS_COMMON).delete_message("requests/x")

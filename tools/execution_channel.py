@@ -36,17 +36,26 @@ T16: los eventos (`events/<yyyymmdd>.log`, RF-37), una línea por evento con `cl
 (`at=...|uid=...|plan=...|half=A|kind=filled|...`). Se leen los archivos en orden de nombre; la última línea sin salto
 todavía se está escribiendo y se ignora (`pending`). Un `uid` ya visto no se repite. Una línea completa que no se puede
 leer, o un `uid` repetido con otro contenido, no se descarta en silencio: va a `problems` para que el motor avise.
+
+T17: pedidos y respuestas (RF-6, RF-38, RF-44). blast_master escribe `requests/<id>.txt` y espera
+`responses/<id>.txt`, que el programa escribe con el mismo formato (NFR-4): `request_id`, `kind`, `status` (`ok` o
+`error`, con `error`), `count` y los elementos. Velas de 1 minuto: `candle.<n>=<hora UTC>,<apertura>,<máximo>,<mínimo>,
+<cierre>`, en orden y sin repetir hora (`MinuteCandle`, con `Decimal` y hora UTC con zona; no es la `Candle` del banco,
+que usa hora de Guatemala sin zona). Transacciones: `deal.<n>.<dato>` (`Deal`). Al leer la respuesta se borran el
+pedido y la respuesta; si se vence el tiempo máximo se borra el pedido y es `ResponseTimeout`. El reloj y la espera se
+reciben como funciones, para los tests y para el programa falso de T19.
 """
 import hashlib
 import os
 import re
 import secrets
 import sys
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
-from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Union
+from typing import Callable, Dict, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Union
 
 from config.execution import BrokerAccount, ChannelNotConfigured, ExecutionConfig
 
@@ -59,6 +68,10 @@ INSTRUCTIONS = "instructions"
 STATUS = "status"
 SYMBOLS = "symbols"
 EVENTS = "events"
+REQUESTS = "requests"
+RESPONSES = "responses"
+REQUEST_CANDLES = "candles_1m"
+REQUEST_DEALS = "deals"
 HALVES = ("A", "B")
 SIDES = ("buy", "sell")
 
@@ -91,6 +104,14 @@ class ChannelFileError(ValueError):
 
 class ChannelWriteRefused(RuntimeError):
     """Escribir bajo `/mnt/c` desde los tests (RF-62)."""
+
+
+class ResponseTimeout(TimeoutError):
+    """El programa automático no respondió un pedido en el tiempo máximo."""
+
+
+class RequestFailed(RuntimeError):
+    """El programa automático respondió el pedido con `status=error`."""
 
 
 # --- formato ----------------------------------------------------------------------------------------------------------
@@ -461,6 +482,104 @@ def parse_event_logs(logs: Sequence[tuple]) -> EventsRead:
     return EventsRead(events=list(events.values()), problems=problems, pending=pending)
 
 
+# --- T17: pedidos y respuestas (RF-6, RF-38, RF-44) ------------------------------------------------------------------
+
+class MinuteCandle(NamedTuple):
+    time: datetime                # apertura de la vela, UTC con zona
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+
+
+_DEAL_TEXT = ("type", "entry", "symbol", "reason", "comment")
+_DEAL_NUMBERS = ("volume", "price", "profit", "commission", "swap", "fee")
+_DEAL_INTEGERS = ("ticket", "magic", "position_id")
+
+
+@dataclass(frozen=True)
+class Deal:
+    """Una transacción del historial de la cuenta (MetaTrader: `DEAL_*`)."""
+    ticket: int
+    time: datetime                # UTC con zona
+    type: str                     # buy, sell, balance, ...
+    entry: Optional[str] = None   # in, out, inout, out_by
+    symbol: Optional[str] = None
+    volume: Optional[Decimal] = None
+    price: Optional[Decimal] = None
+    profit: Optional[Decimal] = None
+    commission: Optional[Decimal] = None
+    swap: Optional[Decimal] = None
+    fee: Optional[Decimal] = None
+    magic: Optional[int] = None
+    position_id: Optional[int] = None
+    reason: Optional[str] = None
+    comment: Optional[str] = None
+
+
+def new_request_id(now_utc: datetime) -> str:
+    return f"{now_utc.astimezone(timezone.utc):%Y%m%dT%H%M%S}-{secrets.token_hex(4)}"
+
+
+def _count(fields: Mapping[str, str]) -> int:
+    count = fields.get("count", "")
+    if not count.isdigit():
+        raise ChannelFileError(ERROR_MALFORMED, f"count={count!r} is not a number")
+    return int(count)
+
+
+def _integer(key: str, text: Optional[str]) -> Optional[int]:
+    if text is None:
+        return None
+    if not re.fullmatch(r"-?\d+", text):
+        raise ChannelFileError(ERROR_MALFORMED, f"{key}={text!r} is not an integer")
+    return int(text)
+
+
+def parse_candles(fields: Mapping[str, str]) -> List[MinuteCandle]:
+    count = _count(fields)
+    numbers = {str(n) for n in range(1, count + 1)}
+    if any(key.startswith("candle.") and key[len("candle."):] not in numbers for key in fields):
+        raise ChannelFileError(ERROR_MALFORMED, "candle keys do not match count")
+    candles = []
+    for n in range(1, count + 1):
+        key = f"candle.{n}"
+        parts = fields.get(key, "").split(",")
+        if len(parts) != 5:
+            raise ChannelFileError(ERROR_MALFORMED, f"{key} must be time,open,high,low,close")
+        candle = MinuteCandle(parse_utc(parts[0]), *(_number(key, part) for part in parts[1:]))
+        if candles and candle.time <= candles[-1].time:
+            raise ChannelFileError(ERROR_MALFORMED, f"{key} is not after the previous candle")
+        if not candle.low <= min(candle.open, candle.close) <= max(candle.open, candle.close) <= candle.high:
+            raise ChannelFileError(ERROR_MALFORMED, f"{key} has open or close outside low-high")
+        candles.append(candle)
+    return candles
+
+
+def parse_deals(fields: Mapping[str, str]) -> List[Deal]:
+    count = _count(fields)
+    numbers = {str(n) for n in range(1, count + 1)}
+    known = set(_DEAL_TEXT) | set(_DEAL_NUMBERS) | set(_DEAL_INTEGERS) | {"time"}
+    per_deal: Dict[str, Dict[str, str]] = {}
+    for key, value in fields.items():
+        if key.startswith("deal."):
+            _, n, name = (key.split(".", 2) + ["", ""])[:3]
+            if n not in numbers or name not in known:
+                raise ChannelFileError(ERROR_MALFORMED, f"{key} is not deal.<1..count>.<field>")
+            per_deal.setdefault(n, {})[name] = value
+    deals = []
+    for n in range(1, count + 1):
+        values = per_deal.get(str(n), {})
+        if "ticket" not in values or "time" not in values or "type" not in values:
+            raise ChannelFileError(ERROR_MALFORMED, f"deal.{n} needs ticket, time and type")
+        deals.append(Deal(
+            time=parse_utc(values["time"]),
+            **{name: values.get(name) for name in _DEAL_TEXT},
+            **{name: _number(f"deal.{n}.{name}", values.get(name)) for name in _DEAL_NUMBERS},
+            **{name: _integer(f"deal.{n}.{name}", values.get(name)) for name in _DEAL_INTEGERS}))
+    return deals
+
+
 # --- interfaz y canal por archivos --------------------------------------------------------------------------------
 
 class Channel(ABC):
@@ -490,6 +609,46 @@ class Channel(ABC):
     @abstractmethod
     def read_events(self) -> EventsRead:
         """Todos los eventos completos del programa automático, sin repetir `uid`."""
+
+    @abstractmethod
+    def delete_message(self, address: str) -> None:
+        """Borra el mensaje de esa dirección; no hace nada si no existe."""
+
+    def request(self, kind: str, params: Mapping[str, Value], *, timeout_s: float,
+                clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+                sleep: Callable[[float], None] = time.sleep, poll_s: float = 0.5) -> Dict[str, str]:
+        """Escribe un pedido y espera su respuesta hasta `timeout_s`. Devuelve las claves de la respuesta."""
+        request_id = new_request_id(clock())
+        request, response = f"{REQUESTS}/{request_id}", f"{RESPONSES}/{request_id}"
+        self.write_message(request, {"request_id": request_id, "kind": kind, **params,
+                                     "written_utc": utc_text(clock())})
+        deadline = clock() + timedelta(seconds=timeout_s)
+        while True:
+            fields = self.read_message(response)
+            if fields is not None:
+                break
+            if clock() >= deadline:
+                self.delete_message(request)
+                raise ResponseTimeout(f"no response to {kind} request {request_id} in {timeout_s} s")
+            sleep(poll_s)
+        self.delete_message(request)
+        self.delete_message(response)
+        if fields.get("request_id") != request_id or fields.get("kind") != kind:
+            raise ChannelFileError(ERROR_MALFORMED, f"response {request_id} does not answer this {kind} request")
+        if fields.get("status") != "ok":
+            raise RequestFailed(f"{kind} request {request_id}: {fields.get('error') or fields.get('status')}")
+        return fields
+
+    def request_candles(self, symbol: str, from_utc: datetime, to_utc: datetime, *, timeout_s: float,
+                        **wait) -> List[MinuteCandle]:
+        """Las velas de 1 minuto de `symbol` que abren entre `from_utc` y `to_utc` (RF-6)."""
+        return parse_candles(self.request(REQUEST_CANDLES, {"symbol": symbol, "from_utc": utc_text(from_utc),
+                                                            "to_utc": utc_text(to_utc)}, timeout_s=timeout_s, **wait))
+
+    def request_deals(self, since_utc: datetime, *, timeout_s: float, **wait) -> List[Deal]:
+        """Las transacciones de la cuenta desde `since_utc` (RF-44, topes de §3.4)."""
+        return parse_deals(self.request(REQUEST_DEALS, {"since_utc": utc_text(since_utc)}, timeout_s=timeout_s,
+                                        **wait))
 
     def read_status(self) -> Optional[AccountStatus]:
         """El último estado del programa automático, o `None` si todavía no escribió ninguno."""
@@ -547,6 +706,14 @@ class FileChannel(Channel):
         except FileNotFoundError:
             return None
         return decode(data)
+
+    def delete_message(self, address: str) -> None:
+        path = self.path_of(address)
+        check_write_allowed(path)
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
 
     def read_events(self) -> EventsRead:
         folder = os.path.join(self.root, EVENTS)
