@@ -55,6 +55,8 @@ REASON_MARKET_CLOSED = "market_closed"
 REASON_SPREAD_TOO_WIDE = "spread_too_wide"
 REASON_NOT_DEMO_ACCOUNT = "not_demo_account"
 REASON_CONTRACT_MISMATCH = "contract_mismatch"
+REASON_SYMBOL_NOT_VERIFIED = "symbol_not_verified"     # T25, en tools/execution_engine.py (lee el banco)
+REASON_CLOCK_NOT_VERIFIED = "clock_not_verified"
 DEMO_TRADE_MODE = "demo"
 ACCOUNT_CURRENCY = "USD"
 

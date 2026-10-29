@@ -9,12 +9,24 @@ T21: la hora UTC de Windows (RF-19, plan §3.3) se lee aparte con `powershell.ex
 cada envío. Se toma la hora de WSL antes y después de la llamada y se usa el punto medio, para que el arranque de
 PowerShell (medio segundo o más) no cuente como desfase. El comando se recibe como función: los tests nunca llaman a
 PowerShell. Si la llamada falla, no hay hora de Windows y la regla da `stale_data`.
+
+T25: un activo se puede operar si tiene símbolo de MetaTrader (`MT5_SYMBOL_MAP`), contrato `VERIFICADO` en
+`config/contract_specs.py` (`tools.pnl_calculator.resolve_spec`) y reloj verificado en el banco de velas
+(`tools.auto_resolution.bank_clock_reason`, el `status.json` de su carpeta); si no, `symbol_not_verified` o
+`clock_not_verified` (RF-7, D5). La lista de los que pasan es la que va a `symbols.txt` (T15).
 """
 import logging
+import os
 import re
 import subprocess
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Callable, NamedTuple, Optional, Sequence
+from typing import Callable, Iterable, List, Mapping, NamedTuple, Optional, Sequence
+
+from config import auto_resolution as ar_cfg
+from core.execution_rules import REASON_CLOCK_NOT_VERIFIED, REASON_SYMBOL_NOT_VERIFIED
+from tools.auto_resolution import bank_clock_reason
+from tools.pnl_calculator import UnknownSymbolError, UnverifiedSymbolError, resolve_spec
 
 logger = logging.getLogger(__name__)
 
@@ -54,3 +66,39 @@ def read_windows_utc(*, run: Callable[[Sequence[str], float], str] = _run_comman
         windows_utc = None
     after = clock()
     return WindowsClock(windows_utc, before + (after - before) / 2)
+
+
+# --- T25: activo verificado (RF-7) ------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class SymbolCheck:
+    asset: str
+    mt5_symbol: Optional[str]
+    reason: Optional[str]          # None, symbol_not_verified o clock_not_verified
+    detail: str = ""
+
+
+def symbol_check(asset: str, *, bank_root: Optional[str] = None,
+                 symbol_map: Optional[Mapping[str, str]] = None) -> SymbolCheck:
+    """Si el activo de la DB (`XAUUSDT.P`, `US100`, ...) se puede operar."""
+    symbol = (ar_cfg.MT5_SYMBOL_MAP if symbol_map is None else symbol_map).get(asset)
+    if symbol is None:
+        return SymbolCheck(asset, None, REASON_SYMBOL_NOT_VERIFIED, "no MetaTrader symbol in MT5_SYMBOL_MAP")
+    try:
+        resolve_spec(asset)
+    except (UnknownSymbolError, UnverifiedSymbolError) as e:
+        return SymbolCheck(asset, symbol, REASON_SYMBOL_NOT_VERIFIED, str(e))
+    clock = bank_clock_reason(os.path.join(ar_cfg.CANDLE_BANK_DIR if bank_root is None else bank_root, symbol))
+    if clock is not None:
+        return SymbolCheck(asset, symbol, REASON_CLOCK_NOT_VERIFIED, clock)
+    return SymbolCheck(asset, symbol, None)
+
+
+def verified_mt5_symbols(assets: Optional[Iterable[str]] = None, *, bank_root: Optional[str] = None,
+                         symbol_map: Optional[Mapping[str, str]] = None) -> List[str]:
+    """Los símbolos de MetaTrader de los activos que se pueden operar, para `symbols.txt`. Por defecto, todos los de
+    `MT5_SYMBOL_MAP`."""
+    symbol_map = ar_cfg.MT5_SYMBOL_MAP if symbol_map is None else symbol_map
+    checks = (symbol_check(asset, bank_root=bank_root, symbol_map=symbol_map)
+              for asset in (symbol_map if assets is None else assets))
+    return sorted({check.mt5_symbol for check in checks if check.reason is None})

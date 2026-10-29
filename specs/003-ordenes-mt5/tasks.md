@@ -326,9 +326,19 @@
       no es USD, o si falta un dato. Cada regla devuelve qué difiere, para el aviso. 18 tests: cada dato distinto,
       faltantes, moneda EUR y vacía, oro y US500 que coinciden, y un símbolo no verificado. SUITE: `1783 passed, 3
       skipped, 511 warnings in 78.64s`; `.data/` no existe antes ni después.
-- [ ] T25. Activo verificado: contrato `VERIFICADO` y reloj verificado en el banco (`symbol_not_verified`,
+- [x] T25. Activo verificado: contrato `VERIFICADO` y reloj verificado en el banco (`symbol_not_verified`,
       `clock_not_verified`), y la lista de activos verificados que se escribe en `symbols.txt` con T15. (RF-7)
       Hecho cuando: tests con `status.json` de prueba en `tmp_path`, incluido uno que arma la lista; SUITE en verde.
+      **Hecho 2026-10-29:** `tools/execution_engine.py:symbol_check(asset, *, bank_root, symbol_map)` →
+      `SymbolCheck(asset, mt5_symbol, reason, detail)`: `symbol_not_verified` si el activo no tiene símbolo en
+      `MT5_SYMBOL_MAP` o su contrato no está `VERIFICADO` (reusa `tools.pnl_calculator.resolve_spec`);
+      `clock_not_verified` si el `status.json` de su carpeta del banco no dice `verified` (reusa
+      `tools.auto_resolution.bank_clock_reason`; sin archivo es `clock_unverified`). `verified_mt5_symbols(assets, *,
+      bank_root, symbol_map)` arma la lista ordenada para `symbols.txt`. Va en `tools/` porque lee el banco; los dos
+      motivos quedan en `core/execution_rules.py` con los demás. 9 tests con `status.json` de prueba: oro y US500
+      verificados, BTC con reloj desalineado, USTEC sin `status.json`, activo sin símbolo, contrato no verificado,
+      activo fuera de la tabla, la lista escrita en `symbols.txt` y la lista que cambia con el banco. SUITE: `1792
+      passed, 3 skipped, 511 warnings in 78.90s`; `.data/` no existe antes ni después.
 - [ ] T26. Exposición: análisis distintos con posición abierta u orden enviada sin resolver (`max_exposure`). Es una
       función pura sobre los estados que recibe; la lectura de las DBs de `REAL_ACCOUNTS` llega en T34. (RF-23)
       Hecho cuando: tests con 2 y 3 análisis expuestos, de dos cuentas, en datos de prueba; SUITE en verde.
