@@ -15,7 +15,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from config.execution import ExecutionConfigError, broker_account_from_config, load_execution_config
-from tests.fakes.fake_ea import FakeEA, candles_from
+from tests.fakes.fake_ea import IGNORE, REJECT, FakeEA, Script, candles_from
 from tools import execution_worker
 from tools.database import UnifiedDepartment, init_db
 from tools.execution_channel import FileChannel
@@ -441,7 +441,7 @@ def test_worker_ends_when_it_sends(world):
     ctx, ea = world(mode="auto")
     save_analysis(ctx.session)
     assert execution_worker.main(["--account", "001", "--trade-id", TRADE], context_factory=lambda k, t: ctx) == 0
-    assert [e["kind"] for e in world.events()] == ["sent"]
+    assert [e["kind"] for e in world.events()] == ["sent", "placed", "filled", "filled"]     # T40: sigue la orden
 
 
 def test_worker_ends_when_the_window_closes(world):
@@ -530,3 +530,25 @@ def test_live_caps_with_the_program(world):
     ctx, ea = world(mode="auto")
     caps = live_caps(ctx)
     assert (caps.reason, caps.day_pct, caps.week_pct, caps.weekly_lifted) == (None, 0, 0, False)
+
+
+# --- T40: seguimiento de la orden en el proceso de fondo --------------------------------------------------------------
+
+def test_worker_retries_after_the_broker_rejects_both_halves(world):
+    ctx, ea = world(mode="auto")
+    save_analysis(ctx.session)
+    ea.scripts[1000001] = Script(outcome=REJECT, reject_reason="TRADE_RETCODE_NO_MONEY")
+    assert execution_worker.main(["--account", "001", "--trade-id", TRADE], context_factory=lambda k, t: ctx) == 0
+    kinds = [(e["plan_number"], e["kind"], e["half"]) for e in world.events()]
+    assert kinds[:3] == [(1000001, "sent", None), (1000001, "rejected", "A"), (1000001, "rejected", "B")]
+    assert (1000002, "sent", None) in kinds and (1000002, "filled", "B") in kinds
+    assert [(p["kind"], p["reason"]) for p in world.plans()] == [("retry", None), ("retry", None)]
+
+
+def test_worker_stops_following_when_the_program_does_not_answer(world):
+    ctx, ea = world(mode="auto")
+    save_analysis(ctx.session)
+    ea.scripts[1000001] = Script(outcome=IGNORE)
+    assert execution_worker.main(["--account", "001", "--trade-id", TRADE], context_factory=lambda k, t: ctx) == 0
+    assert [e["kind"] for e in world.events()] == ["sent"]
+    assert world.clock.now - datetime(2026, 11, 2, 12, 45, 24, tzinfo=UTC) < timedelta(minutes=2)

@@ -545,9 +545,21 @@
       confirme, bandera encendida entre el cálculo y la escritura, apagar deja enviar, levantamiento con el ejemplo de
       plan.md §2.3, motivo vacío, sin canal, topes en vivo, y el estado `not sent: kill_switch`. SUITE: `1965 passed, 3
       skipped, 511 warnings in 102.77s`; `.data/` no existe antes ni después.
-- [ ] T40. Ingesta de eventos del programa automático a `order_event` de la cuenta que corresponde, sin repetir.
+- [x] T40. Ingesta de eventos del programa automático a `order_event` de la cuenta que corresponde, sin repetir.
       (RF-37, RF-43)
       Hecho cuando: tests con eventos de dos cuentas y una ingesta repetida; SUITE en verde.
+      **Hecho 2026-10-30:** Nuevo `tools/execution_reconcile.py` (el módulo del plan para RF-43 a RF-46):
+      `ingest_events(channel, accounts, *, data_dir, sessions)` → `IngestResult(inserted, repeated, pending_lines,
+      problems)` lleva cada evento completo del programa a `order_event` de su cuenta (la cuenta sale del número de plan
+      con `account_key_of`, el análisis del plan guardado ahí), con el resto de las claves de la línea como payload; un
+      `event_uid` ya ingerido no se repite; un evento sin plan, de una cuenta fuera de la lista o de un plan
+      desconocido, y las líneas ilegibles del canal, van a `problems`. En `tools/execution_worker.py`,
+      `follow_sent_plan`: después de enviar, cada `ACCOUNT_STATUS_INTERVAL_S` ingiere eventos; termina cuando el
+      programa coloca, llena o rechaza (`not_placed`), o cuando la orden ya vencida no tuvo respuesta; si el broker
+      rechazó las dos mitades, `retry_rejected` (RF-33). 7 tests: eventos de dos cuentas en su propia DB, ingesta
+      repetida, eventos sin lugar, línea ilegible, el proceso que reintenta tras el rechazo doble y llena el segundo
+      plan, y el que deja de seguir una orden sin respuesta. SUITE: `1971 passed, 3 skipped, 511 warnings in 105.07s`;
+      `.data/` no existe antes ni después.
 
 ## H. CLI
 

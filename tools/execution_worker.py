@@ -9,17 +9,34 @@ wizard lanza este proceso y sigue: el operador no espera. Se lanza como el expor
 análisis (`execution/worker_<id>.lock`: nunca corren dos a la vez; el segundo sale sin hacer nada) y corre
 `send_with_retries` hasta enviar o hasta que se cierre la ventana. Sale con 0 si envió, 1 si no, 2 si el análisis no
 existe y 3 si el modo no es `auto`.
+
+T40: después de enviar, `follow_sent_plan` sigue la orden dentro de la ventana: cada `ACCOUNT_STATUS_INTERVAL_S` ingiere
+los eventos del programa (`tools/execution_reconcile.ingest_events`); termina cuando el programa la coloca, la rechaza
+(`not_placed`) o se vence la orden, y si el broker rechazó las dos mitades vuelve a enviar (`retry_rejected`, RF-33).
 """
 import argparse
 import fcntl
 import os
 import subprocess
 import sys
+from datetime import timedelta
 from subprocess import Popen
 from typing import Callable, List, Optional, Sequence
 
 from config import auto_resolution as ar_cfg
-from tools.execution_engine import EngineContext, build_context, load_saved_analysis, send_with_retries
+
+from tools.database import OrderEvent
+from tools.execution_engine import (
+    EngineContext,
+    PlanOutcome,
+    SavedAnalysis,
+    build_context,
+    confirmation_deadline,
+    load_saved_analysis,
+    retry_rejected,
+    send_with_retries,
+)
+from tools.execution_reconcile import ingest_events
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 WORKER_LOG_NAME = "worker.log"
@@ -50,6 +67,33 @@ def start_worker(account_key: str, trade_id: str, *, data_dir: Optional[str] = N
             return None
 
 
+_DONE_KINDS = {"placed", "filled", "not_placed"}
+
+
+def follow_sent_plan(analysis: SavedAnalysis, ctx: EngineContext, outcome: PlanOutcome) -> PlanOutcome:
+    """Sigue una orden enviada hasta que el programa responde; reintenta si el broker rechazó las dos mitades."""
+    accounts = dict(ctx.real_accounts)
+    accounts.setdefault(ctx.account_key, ctx.db_filename)
+    interval = ctx.cfg.account_status_interval_s
+    deadline = confirmation_deadline(analysis, ctx.cfg)
+    late = timedelta(seconds=ctx.cfg.instruction_max_age_s + interval)
+    sent_at = ctx.clock()
+    while True:
+        ingest_events(ctx.channel, accounts, data_dir=ctx.data_dir, sessions={ctx.account_key: ctx.session})
+        kinds = {e.kind for e in ctx.session.query(OrderEvent).filter(OrderEvent.plan_number == outcome.plan_number)}
+        if kinds & _DONE_KINDS:
+            return outcome
+        retried = retry_rejected(analysis, ctx)
+        if retried is not None:
+            if retried.reason is not None:
+                return retried
+            outcome, sent_at = retried, ctx.clock()
+            continue
+        if ctx.clock() - sent_at > late or ctx.clock() >= deadline + late:
+            return outcome
+        ctx.sleep(interval)
+
+
 def main(argv: Optional[Sequence[str]] = None, *,
          context_factory: Optional[Callable[[str, str], EngineContext]] = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m tools.execution_worker")
@@ -76,6 +120,8 @@ def main(argv: Optional[Sequence[str]] = None, *,
             print(f"another worker is already sending {args.trade_id}")
             return 0
         outcome = send_with_retries(analysis, ctx)
+        if outcome.reason is None:
+            outcome = follow_sent_plan(analysis, ctx, outcome)
     print(f"{args.trade_id}: plan {outcome.plan_number} {'sent' if outcome.reason is None else outcome.reason}")
     return 0 if outcome.reason is None else 1
 
