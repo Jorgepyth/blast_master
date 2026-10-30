@@ -583,9 +583,17 @@
       que falla, y el wizard que se saltea la pregunta); `test_tactical_tier_gate.py`, `test_emotional_gate.py`,
       `test_stop_deviation_journal.py`, `test_icd_consolidation.py` y `test_flow_new_analysis.py` sin cambios. SUITE:
       `1980 passed, 3 skipped, 511 warnings in 104.84s`; `.data/` no existe antes ni después.
-- [ ] T42. Pantalla de confirmación: panel con el plan y el tiempo que queda, nivel de ansiedad y justificación si es
+- [x] T42. Pantalla de confirmación: panel con el plan y el tiempo que queda, nivel de ansiedad y justificación si es
       4 o más. (RF-15, RF-18)
       Hecho cuando: tests con `inquirer` simulado para ansiedad 3 y 4; SUITE en verde.
+      **Hecho 2026-10-30:** `cli/main.py:confirm_order_screen(analysis, ctx, outcome)` (escrita en T41): el tiempo que
+      queda (`Time left to confirm: N min SS s`), confirmar o rechazar; al confirmar, el nivel de ansiedad de 1 a 5
+      (`ANXIETY_CHOICES`) y, desde `ANXIETY_GATE_THRESHOLD` (4), una justificación obligatoria con `get_mandatory_text`,
+      como el gate emocional, sin bloquear el envío; `engine.confirm_plan` recalcula y envía; ante un motivo
+      reintentable con ventana abierta deja confirmar otra vez; un motivo final o el fin de la ventana terminan la
+      pantalla; rechazar llama a `engine.decline_plan`. 6 tests con `inquirer` simulado: ansiedad 3 sin justificación,
+      ansiedad 4 con justificación (y se envía igual), rechazo, `stale_data` y segunda confirmación, motivo final,
+      opciones 1 a 5. SUITE: `1986 passed, 3 skipped, 511 warnings in 120.27s`; `.data/` no existe antes ni después.
 - [ ] T43. Verificación de estado al abrir, antes del menú, con tiempo máximo de 10 s. (RF-40, RF-41, RF-42)
       Hecho cuando: tests del comando `start` con planes en distintos estados, con el programa fuera de línea y con el
       tiempo máximo vencido (el menú igual aparece); SUITE en verde.

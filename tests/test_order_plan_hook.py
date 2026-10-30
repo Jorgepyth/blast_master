@@ -6,6 +6,7 @@ El motor se reemplaza: estos tests miran qué hace el CLI en cada modo, no las r
 `tests/test_execution_engine_plan.py`).
 """
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
@@ -126,3 +127,76 @@ def test_wizard_skips_the_tactical_audit_question_when_the_plan_replaces_it(
     mock_hook.assert_called_once()
     mock_pending_audits.assert_not_called()
     assert mock_select.return_value.execute.call_count == len(answers)
+
+
+# --- T42: pantalla de confirmación ------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def screen(monkeypatch):
+    now = datetime(2026, 11, 2, 12, 50, 0, tzinfo=timezone.utc)
+    ctx = MagicMock()
+    ctx.clock = lambda: now
+    monkeypatch.setattr(engine, "confirmation_deadline", lambda analysis, cfg: now + timedelta(minutes=10, seconds=21))
+    confirm = MagicMock(return_value=outcome("confirm"))
+    decline = MagicMock()
+    monkeypatch.setattr(engine, "confirm_plan", confirm)
+    monkeypatch.setattr(engine, "decline_plan", decline)
+    return ctx, confirm, decline
+
+
+def answers(mock_select, *values):
+    mock_select.return_value.execute.side_effect = list(values)
+
+
+@patch("cli.main.get_mandatory_text")
+@patch("InquirerPy.inquirer.select")
+def test_confirm_with_anxiety_3_needs_no_justification(mock_select, mock_text, screen, capsys):
+    ctx, confirm, _ = screen
+    answers(mock_select, "confirm", 3)
+    assert cli.confirm_order_screen("analysis", ctx, outcome("confirm")) == "sent"
+    confirm.assert_called_once_with("analysis", ctx, anxiety_level=3, justification=None)
+    mock_text.assert_not_called()
+    out = " ".join(capsys.readouterr().out.split())
+    assert "Time left to confirm: 10 min 21 s" in out and "Order sent to MetaTrader (plan 1000001)" in out
+
+
+@patch("cli.main.get_mandatory_text", return_value="Revenge feeling after the stop, but the levels are clean")
+@patch("InquirerPy.inquirer.select")
+def test_confirm_with_anxiety_4_asks_the_justification_and_still_sends(mock_select, mock_text, screen):
+    ctx, confirm, _ = screen
+    answers(mock_select, "confirm", 4)
+    assert cli.confirm_order_screen("analysis", ctx, outcome("confirm")) == "sent"
+    mock_text.assert_called_once()
+    confirm.assert_called_once_with("analysis", ctx, anxiety_level=4,
+                                    justification="Revenge feeling after the stop, but the levels are clean")
+
+
+@patch("InquirerPy.inquirer.select")
+def test_decline(mock_select, screen):
+    ctx, confirm, decline = screen
+    answers(mock_select, "decline")
+    assert cli.confirm_order_screen("analysis", ctx, outcome("confirm")) == "declined"
+    decline.assert_called_once_with("analysis", ctx)
+    confirm.assert_not_called()
+
+
+@patch("InquirerPy.inquirer.select")
+def test_stale_data_lets_the_operator_confirm_again(mock_select, screen):
+    ctx, confirm, _ = screen
+    confirm.side_effect = [outcome("confirm", "stale_data"), outcome("confirm")]
+    answers(mock_select, "confirm", 2, "confirm", 2)
+    assert cli.confirm_order_screen("analysis", ctx, outcome("confirm")) == "sent"
+    assert confirm.call_count == 2
+
+
+@patch("InquirerPy.inquirer.select")
+def test_a_final_reason_ends_the_screen(mock_select, screen):
+    ctx, confirm, _ = screen
+    confirm.return_value = outcome("confirm", "level_already_touched")
+    answers(mock_select, "confirm", 1)
+    assert cli.confirm_order_screen("analysis", ctx, outcome("confirm")) == "level_already_touched"
+
+
+def test_the_anxiety_choices_are_one_to_five():
+    assert [c.value for c in cli.ANXIETY_CHOICES] == [1, 2, 3, 4, 5]
