@@ -214,6 +214,7 @@ def get_welcome_options(state: CLIState):
         ("4", "Force Notion Sync", "primary", "system"),
         ("5", "Configuration", "primary", "system"),
         ("6", "Generate Reports", "primary", "system"),
+        ("o", "Orders (demo account)", "primary", "system"),   # spec 003 (T46)
     ]
     if state.active_session:
         options.append(("t", f"Flight Sessions ({state.active_session['name']})", "warning", "session"))

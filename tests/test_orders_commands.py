@@ -1,14 +1,15 @@
 """
-tests/test_orders_commands.py — el grupo de comandos `orders` (spec 003, T45; RF-25, RF-40, RF-53, RF-59; plan.md
-§4.1), con `CliRunner`, el programa falso y el registro de control en `tmp_path`.
+tests/test_orders_commands.py — el grupo de comandos `orders` y la opción "[O] Orders" del menú (spec 003, T45, T46;
+RF-25, RF-40, RF-53, RF-59; plan.md §4.1), con `CliRunner`, el programa falso y el registro de control en `tmp_path`.
 """
 from datetime import datetime, timezone
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from click.testing import CliRunner
 
 import cli.main as cli
+from cli.ui_manager import get_welcome_options
 from core.execution_status import STAGE2_TESTS
 from tests.test_execution_engine_plan import ANALYSIS, world  # noqa: F401 (fixture)
 from tools.execution_engine import plan_on_save
@@ -112,3 +113,44 @@ def test_stage_shows_criteria(run):
     result = run("stage")
     assert result.exit_code == 0
     assert "Stage 0" in result.output and "pending stage 0 prerequisites" in flat(result)
+
+
+# --- T46: la opción "[O] Orders" del menú principal -------------------------------------------------------------------
+
+
+def test_orders_is_in_the_main_menu():
+    state = MagicMock(active_session=None)
+    assert ("o", "Orders (demo account)", "primary", "system") in get_welcome_options(state)
+
+
+def test_orders_menu_status_and_back(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "orders_status_text", lambda: "001 US500 4998a838 plan 1000001: order filled")
+    with patch("InquirerPy.inquirer.select") as select, patch("builtins.input", return_value="") as enter:
+        select.return_value.execute.side_effect = ["status", "back"]
+        cli.flow_orders_menu()
+    assert "plan 1000001: order filled" in capsys.readouterr().out
+    enter.assert_called_once()
+
+
+def test_orders_menu_kill_switch(monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(cli, "orders_kill_switch", lambda on, by: calls.append((on, by)) or (True, "Kill switch on."))
+    with patch("InquirerPy.inquirer.select") as select, patch("builtins.input", return_value=""):
+        select.return_value.execute.side_effect = ["kill_on", "back"]
+        cli.flow_orders_menu()
+    assert calls == [(True, "menu")]
+
+
+def test_main_menu_o_opens_orders_and_comes_back(monkeypatch):
+    monkeypatch.setattr(cli, "get_active_engine", MagicMock())
+    monkeypatch.setattr(cli.state, "refresh_metrics", MagicMock())
+    monkeypatch.setattr(cli, "auto_export_in_background", MagicMock())
+    monkeypatch.setattr(cli, "show_order_status_on_open", MagicMock())
+    monkeypatch.setattr(cli, "build_persistent_layout", MagicMock())
+    monkeypatch.setattr(cli, "build_welcome_body", MagicMock())
+    monkeypatch.setattr(cli, "Live", MagicMock())
+    monkeypatch.setattr(cli, "get_keypress", MagicMock(side_effect=["o", "x"]))
+    orders_menu = MagicMock()
+    monkeypatch.setattr(cli, "flow_orders_menu", orders_menu)
+    cli.start.callback()
+    orders_menu.assert_called_once()

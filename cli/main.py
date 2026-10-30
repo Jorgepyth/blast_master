@@ -1198,6 +1198,8 @@ def start():
                             flow_review_analysis()
                         elif selected_choice == "7":
                             flow_add_tactical_execution()
+                        elif selected_choice == "o":
+                            flow_orders_menu()
                         elif selected_choice == "4":
                             console.print("[cyan]Starting background Notion Sync daemon...[/cyan]")
                             active_db_file = ACTIVE_SESSION["db_name"] if ACTIVE_SESSION else "flight_account_001_xauusd.db"
@@ -1482,76 +1484,128 @@ def _orders_context():
     return engine.build_context(key, db_name)
 
 
-@orders.command("status")
-def orders_status():
-    """The state of every open plan and operation, as when blast_master opens (RF-40)."""
+def orders_status_text():
     import tools.execution_engine as engine
     from config.execution import CONFIG
     report = engine.run_opening_check(_orders_context, timeout_s=CONFIG.status_check_timeout_s)
     shown = order_status_lines(report, CONFIG.status_check_timeout_s)
-    console.print("\n".join(shown) if shown else "No open plans or operations.")
+    return "\n".join(shown) if shown else "No open plans or operations."
 
 
-@orders.command("kill-switch")
-@click.argument("state", type=click.Choice(["on", "off"]))
-def orders_kill_switch(state):
-    """Turn the kill switch on or off (RF-53, RF-54)."""
+def orders_kill_switch(on, by):
     import tools.execution_engine as engine
     from config.execution import ChannelNotConfigured
     try:
-        cancelled = engine.set_kill_switch(_orders_context(), state == "on", by="cli")
+        cancelled = engine.set_kill_switch(_orders_context(), on, by=by)
     except ChannelNotConfigured as exc:
-        console.print(f"[danger]{exc}[/danger]")
-        sys.exit(1)
-    console.print(f"Kill switch {state}." + (f" Cancelled plans: {', '.join(map(str, cancelled))}." if cancelled
-                                             else ""))
+        return False, f"[danger]{exc}[/danger]"
+    return True, f"Kill switch {'on' if on else 'off'}." + (
+        f" Cancelled plans: {', '.join(map(str, cancelled))}." if cancelled else "")
 
 
-@orders.command("lift-weekly-pause")
-@click.option("--reason", required=True, help="Why the weekly pause is lifted (recorded).")
 def orders_lift_weekly_pause(reason):
-    """Lift the weekly loss pause until next Monday 00:00, with a reason (RF-25, D29)."""
     import tools.execution_engine as engine
     from config.execution import ChannelNotConfigured
-    if not reason.strip():
-        console.print("[danger]A reason is required.[/danger]")
-        sys.exit(1)
+    if not (reason or "").strip():
+        return False, "[danger]A reason is required.[/danger]"
     ctx = _orders_context()
     try:
         caps = engine.live_caps(ctx)
     except (ChannelNotConfigured, OSError, ValueError) as exc:
-        console.print(f"[danger]The caps cannot be checked: {exc}[/danger]")
-        sys.exit(1)
+        return False, f"[danger]The caps cannot be checked: {exc}[/danger]"
     if caps.reason != "weekly_loss_cap":
-        console.print("[danger]There is no active weekly pause.[/danger]")
-        sys.exit(1)
+        return False, "[danger]There is no active weekly pause.[/danger]"
     valid_until = engine.lift_weekly_pause(ctx, reason)
-    console.print(f"Weekly pause lifted until {valid_until:%Y-%m-%d %H:%M} (Guatemala).")
+    return True, f"Weekly pause lifted until {valid_until:%Y-%m-%d %H:%M} (Guatemala)."
+
+
+def orders_record_test(name, notes):
+    from core.execution_status import STAGE2_TESTS
+    from tools.execution_store import CONTROL_STAGE2_TEST, append_control
+    if name not in STAGE2_TESTS:
+        return False, f"[danger]{name!r} is not a stage 2 test. Valid names: {', '.join(STAGE2_TESTS)}[/danger]"
+    append_control(CONTROL_STAGE2_TEST, at=_now_gt(), name=name, notes=notes)
+    return True, f"Stage 2 test {name} recorded."
+
+
+def orders_stage_text():
+    import tools.execution_engine as engine
+    stage = engine.current_stage()
+    lines = [f"Stage {stage.stage}" + ("  (auto mode allowed)" if stage.auto_allowed else "")]
+    for criterion in stage.criteria:
+        mark = "[green]done[/green]" if criterion.done else "[yellow]pending[/yellow]"
+        lines.append(f"  {mark}  {criterion.name}  ({criterion.detail})")
+    return "\n".join(lines)
+
+
+def _finish(ok_message):
+    ok, message = ok_message
+    console.print(message)
+    if not ok:
+        sys.exit(1)
+
+
+@orders.command("status")
+def orders_status():
+    """The state of every open plan and operation, as when blast_master opens (RF-40)."""
+    console.print(orders_status_text())
+
+
+@orders.command("kill-switch")
+@click.argument("state", type=click.Choice(["on", "off"]))
+def orders_kill_switch_command(state):
+    """Turn the kill switch on or off (RF-53, RF-54)."""
+    _finish(orders_kill_switch(state == "on", "cli"))
+
+
+@orders.command("lift-weekly-pause")
+@click.option("--reason", required=True, help="Why the weekly pause is lifted (recorded).")
+def orders_lift_weekly_pause_command(reason):
+    """Lift the weekly loss pause until next Monday 00:00, with a reason (RF-25, D29)."""
+    _finish(orders_lift_weekly_pause(reason))
 
 
 @orders.command("record-test")
 @click.argument("name")
 @click.option("--notes", required=True, help="What happened in the test.")
-def orders_record_test(name, notes):
+def orders_record_test_command(name, notes):
     """Record one of the deliberate stage 2 tests of RF-59."""
-    from core.execution_status import STAGE2_TESTS
-    from tools.execution_store import CONTROL_STAGE2_TEST, append_control
-    if name not in STAGE2_TESTS:
-        console.print(f"[danger]{name!r} is not a stage 2 test. Valid names: {', '.join(STAGE2_TESTS)}[/danger]")
-        sys.exit(1)
-    append_control(CONTROL_STAGE2_TEST, at=_now_gt(), name=name, notes=notes)
-    console.print(f"Stage 2 test {name} recorded.")
+    _finish(orders_record_test(name, notes))
 
 
 @orders.command("stage")
 def orders_stage():
     """The current stage and its criteria, done or pending (RF-59)."""
-    import tools.execution_engine as engine
-    stage = engine.current_stage()
-    console.print(f"Stage {stage.stage}" + ("  (auto mode allowed)" if stage.auto_allowed else ""))
-    for criterion in stage.criteria:
-        mark = "[green]done[/green]" if criterion.done else "[yellow]pending[/yellow]"
-        console.print(f"  {mark}  {criterion.name}  ({criterion.detail})")
+    console.print(orders_stage_text())
+
+
+def flow_orders_menu():
+    """Spec 003 (T46): la opción "[O] Orders" del menú principal, con las mismas acciones que `orders`."""
+    from core.execution_status import STAGE2_TESTS
+    while True:
+        action = inquirer.select(
+            message="Orders >",
+            choices=[Choice("status", name="[1] Status"), Choice("kill_on", name="[2] Kill switch ON"),
+                     Choice("kill_off", name="[3] Kill switch OFF"),
+                     Choice("lift", name="[4] Lift the weekly pause"),
+                     Choice("test", name="[5] Record a stage 2 test"), Choice("stage", name="[6] Stage"),
+                     Choice("back", name="[7] Back to Main Menu")],
+            pointer=">", qmark="", style=INQUIRER_STYLE).execute()
+        if action == "back":
+            return
+        if action == "status":
+            console.print(orders_status_text())
+        elif action in ("kill_on", "kill_off"):
+            console.print(orders_kill_switch(action == "kill_on", "menu")[1])
+        elif action == "lift":
+            console.print(orders_lift_weekly_pause(get_mandatory_text("Why lift the weekly pause? (recorded)"))[1])
+        elif action == "test":
+            name = inquirer.select(message="Which stage 2 test?", choices=list(STAGE2_TESTS), pointer=">", qmark="",
+                                   style=INQUIRER_STYLE).execute()
+            console.print(orders_record_test(name, get_mandatory_text("What happened? (recorded)"))[1])
+        elif action == "stage":
+            console.print(orders_stage_text())
+        input("Press Enter to continue...")
 
 
 @cli.command("resolution-report")

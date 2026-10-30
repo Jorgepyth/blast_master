@@ -632,8 +632,17 @@
       las líneas que comparten la apertura (T43) y `orders status`; `_orders_context()` da el contexto de la cuenta
       activa. 11 tests con `CliRunner`, el programa falso y el registro de control en `tmp_path` (nunca el `.data/`
       real). SUITE: `2016 passed, 3 skipped, 511 warnings in 115.20s`; `.data/` no existe antes ni después.
-- [ ] T46. Opción "[O] Orders" en el menú principal, con las mismas acciones. (RF-53, RF-59)
+- [x] T46. Opción "[O] Orders" en el menú principal, con las mismas acciones. (RF-53, RF-59)
       Hecho cuando: test de navegación del menú hasta el estado y vuelta; SUITE en verde.
+      **Hecho 2026-10-30:** `cli/ui_manager.py`: opción `("o", "Orders (demo account)")` en el menú principal;
+      `cli/main.py`: `start` la despacha a `flow_orders_menu()`, que ofrece Status, Kill switch ON/OFF, Lift the weekly
+      pause (motivo obligatorio), Record a stage 2 test (elige de `STAGE2_TESTS`, notas obligatorias), Stage y Back.
+      Para que el comando y el menú hagan lo mismo, la lógica de `orders` se separó en `orders_status_text`,
+      `orders_kill_switch(on, by)`, `orders_lift_weekly_pause(reason)`, `orders_record_test(name, notes)` y
+      `orders_stage_text`, que devuelven el mensaje (y si salió bien); los comandos salen con 1 si no. 4 tests: la
+      opción en el menú, el submenú hasta el estado y vuelta, el apagado desde el menú (anotado como `menu`), y la
+      navegación desde el menú principal con `o` y después `x`. SUITE: `2020 passed, 3 skipped, 511 warnings in 99.69s`;
+      `.data/` no existe antes ni después.
 - [ ] T47. Bloqueo de la purga de un análisis con un plan enviado. (RF-49)
       Hecho cuando: tests de purga bloqueada y de purga permitida (plan no enviado, que queda como historial); SUITE en
       verde.
