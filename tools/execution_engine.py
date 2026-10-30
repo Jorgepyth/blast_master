@@ -33,6 +33,13 @@ nuevo (`on_confirm`); el stop y el precio de validación no cambian porque salen
 desde `ANXIETY_JUSTIFICATION_FROM` (4, el mismo umbral que `cli/main.ANXIETY_GATE_THRESHOLD`) la justificación es
 obligatoria, sin bloquear el envío; los dos quedan en un evento `confirmed` del plan, para la fila del Tactical Audit
 (T49). `decline_plan` registra `declined_by_operator`. Los eventos de blast_master llevan `event_uid` `bm-<uuid4>`.
+
+T37: el envío (RF-19, RF-21, RF-28, RF-33). `send_plan` escribe la orden (`Channel.write_instruction`, T14) y registra
+`sent` con su vencimiento. `confirm_plan` envía al confirmar; `plan_on_save` en `auto` envía al guardar si no hay
+motivo. `send_with_retries` (para `auto`) recalcula en un plan `retry` ante `stale_data` o `spread_too_wide`, esperando
+`ACCOUNT_STATUS_INTERVAL_S` entre intentos (lo que tarda un estado fresco), hasta que se envía o se cierra la ventana.
+`retry_rejected` vuelve a intentar cuando el broker rechazó las dos mitades del último envío, dentro de la ventana; la
+regla de duplicados (T28) decide si se puede.
 """
 import json
 import logging
@@ -56,7 +63,15 @@ from core import order_plan
 from core.execution_rules import REASON_CLOCK_NOT_VERIFIED, REASON_SYMBOL_NOT_VERIFIED
 from core.outcome_metrics import analysis_anchor
 from tools.auto_resolution import bank_clock_reason
-from tools.execution_channel import AccountStatus, Channel, ChannelFileError, RequestFailed, ResponseTimeout
+from tools.execution_channel import (
+    AccountStatus,
+    Channel,
+    ChannelFileError,
+    Instruction,
+    RequestFailed,
+    ResponseTimeout,
+    utc_text,
+)
 from tools.database import OrderEvent, OrderPlan
 from tools.execution_store import (
     CONTROL_WEEKLY_PAUSE_LIFTED,
@@ -394,7 +409,10 @@ def plan_on_save(analysis: SavedAnalysis, ctx: EngineContext) -> Optional[PlanOu
     outcome = compute_plan(analysis, ctx, mode=mode)
     if mode == "suggest":
         outcome.fail(REASON_SUGGEST_MODE)
-    return save_plan(outcome, analysis, ctx, kind="on_save")
+    save_plan(outcome, analysis, ctx, kind="on_save")
+    if mode == "auto" and outcome.reason is None:
+        send_plan(outcome, analysis, ctx)
+    return outcome
 
 
 # --- T36: modo confirm (RF-15, RF-16, RF-18) --------------------------------------------------------------------------
@@ -463,4 +481,64 @@ def confirm_plan(analysis: SavedAnalysis, ctx: EngineContext, *, anxiety_level: 
     if outcome.reason is None:
         record_event(ctx, outcome.plan_number, analysis.trade_id, EVENT_CONFIRMED,
                      payload={"anxiety_level": anxiety_level, "justification": justification})
+        send_plan(outcome, analysis, ctx)
     return outcome
+
+
+# --- T37: envío y reintentos (RF-19, RF-21, RF-33) --------------------------------------------------------------------
+
+EVENT_SENT = "sent"
+RETRY_ON = frozenset({rules.REASON_STALE_DATA, rules.REASON_SPREAD_TOO_WIDE})
+
+
+def send_plan(outcome: PlanOutcome, analysis: SavedAnalysis, ctx: EngineContext) -> datetime:
+    """Escribe la orden de un plan sin motivo y registra `sent`. Devuelve el vencimiento de la orden."""
+    if outcome.reason is not None or outcome.plan_number is None:
+        raise ValueError(f"plan {outcome.plan_number} cannot be sent: {outcome.reason}")
+    if ctx.channel is None or ctx.account.login is None:
+        raise ChannelNotConfigured("the channel with MetaTrader is not configured")
+    now = ctx.clock()
+    instruction = Instruction(
+        plan_number=outcome.plan_number, trade_id=analysis.trade_id, account_login=ctx.account.login,
+        symbol=outcome.symbol, side=outcome.direction, volume_half=outcome.volume_half, stop=outcome.stop,
+        tp_a=outcome.tp_a, tp_b=outcome.tp_b, level_validation=analysis.validation_price,
+        level_invalidation=analysis.invalidation_price, anchor_utc=outcome.anchor_utc,
+        saved_utc=gt_to_utc(analysis.created_at), risk_pct=ctx.cfg.risk_pct, balance_used=outcome.balance,
+        caps_checked_utc=datetime.strptime(outcome.caps["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc))
+    expires = ctx.channel.write_instruction(instruction, written_utc=now, cfg=ctx.cfg)
+    record_event(ctx, outcome.plan_number, analysis.trade_id, EVENT_SENT, payload={"expires_utc": utc_text(expires)})
+    return expires
+
+
+def send_with_retries(analysis: SavedAnalysis, ctx: EngineContext, *, kind: str = "retry") -> PlanOutcome:
+    """Modo `auto`: calcula y envía; ante `stale_data` o `spread_too_wide` espera un estado fresco y vuelve a
+    intentar, hasta enviar o hasta que se cierre la ventana (RF-19, RF-21)."""
+    deadline = confirmation_deadline(analysis, ctx.cfg)
+    interval = ctx.cfg.account_status_interval_s
+    while True:
+        outcome = save_plan(compute_plan(analysis, ctx, mode="auto"), analysis, ctx, kind=kind)
+        if outcome.reason is None:
+            send_plan(outcome, analysis, ctx)
+            return outcome
+        if outcome.reason not in RETRY_ON or ctx.clock() + timedelta(seconds=interval) >= deadline:
+            return outcome
+        ctx.sleep(interval)
+        kind = "retry"
+
+
+def rejected_by_broker(ctx: EngineContext, plan_number: int) -> bool:
+    """Si el broker rechazó las dos mitades de un plan enviado (eventos ya ingeridos, T40)."""
+    halves = {e.half for e in ctx.session.query(OrderEvent).filter(OrderEvent.plan_number == plan_number,
+                                                                  OrderEvent.kind == "rejected")}
+    return halves == {"A", "B"}
+
+
+def retry_rejected(analysis: SavedAnalysis, ctx: EngineContext) -> Optional[PlanOutcome]:
+    """Un reintento después de que el broker rechazó las dos mitades, dentro de la ventana (RF-33). `None` si no
+    corresponde."""
+    plan = latest_plan(ctx, analysis.trade_id)
+    if plan is None or not rejected_by_broker(ctx, plan.plan_number):
+        return None
+    if ctx.clock() >= confirmation_deadline(analysis, ctx.cfg):
+        return None
+    return send_with_retries(analysis, ctx, kind="retry")

@@ -27,7 +27,10 @@ from tools.execution_engine import (
     decline_plan,
     expire_confirmation,
     plan_on_save,
+    retry_rejected,
+    send_with_retries,
 )
+from tools.execution_store import insert_event
 
 UTC = timezone.utc
 TRADE = "4998a838-0d6a-4f7e-9b0e-6c1e2a7f3b11"
@@ -214,10 +217,11 @@ def test_confirmation_on_time_recalculates_with_the_new_price(world):
     assert out.volume_total == Decimal("2.0")                          # 100 / 46 = 2.17 → múltiplo de 0.2
     plans = world.plans()
     assert [(p["kind"], p["reason"]) for p in plans] == [("on_save", None), ("on_confirm", None)]
-    (event,) = world.events()
+    event, sent = world.events()                                        # confirmada y enviada (T37)
     assert (event["plan_number"], event["kind"], event["source"]) == (out.plan_number, "confirmed", "blast_master")
     assert json.loads(event["payload"]) == {"anxiety_level": 2, "justification": None}
     assert event["event_uid"].startswith("bm-")
+    assert (sent["plan_number"], sent["kind"]) == (out.plan_number, "sent")
 
 
 def test_confirmation_after_16_minutes_expires(world):
@@ -247,7 +251,8 @@ def test_high_anxiety_needs_a_justification_but_does_not_block(world):
         confirm_plan(ANALYSIS, ctx, anxiety_level=4, justification="   ")
     out = confirm_plan(ANALYSIS, ctx, anxiety_level=5, justification="FOMO after a loss, but the plan is the plan")
     assert out.reason is None
-    assert json.loads(world.events()[-1]["payload"])["anxiety_level"] == 5
+    confirmed = [e for e in world.events() if e["kind"] == "confirmed"]
+    assert json.loads(confirmed[-1]["payload"])["anxiety_level"] == 5
 
 
 @pytest.mark.parametrize("level", [0, 6, True, "3"])
@@ -262,3 +267,124 @@ def test_anxiety_level_is_one_to_five(world, level):
 def test_same_threshold_as_the_emotional_gate():
     from cli.main import ANXIETY_GATE_THRESHOLD
     assert ANXIETY_JUSTIFICATION_FROM == ANXIETY_GATE_THRESHOLD
+
+
+# --- T37: envío y reintentos ------------------------------------------------------------------------------------------
+
+def test_auto_sends_on_save_and_the_program_fills(world):
+    ctx, ea = world(mode="auto")
+    out = plan_on_save(ANALYSIS, ctx)
+    assert out.reason is None
+    assert [e["kind"] for e in world.events()] == ["sent"]
+    # los dos pedidos al programa falso adelantan el reloj 0.5 s cada uno: la orden se escribe a las 12:45:25
+    assert json.loads(world.events()[0]["payload"]) == {"expires_utc": "2026-11-02T12:46:25Z"}
+    order = ctx.channel.read_message("instructions/1000001")
+    assert {k: order[k] for k in ("plan_number", "side", "volume_half", "stop", "tp_a", "tp_b", "level_validation",
+                                  "level_invalidation", "anchor_utc", "saved_utc", "caps_state")} == {
+        "plan_number": "1000001", "side": "sell", "volume_half": "1.2", "stop": "7726", "tp_a": "7646.00",
+        "tp_b": "7640", "level_validation": "7640", "level_invalidation": "7726", "anchor_utc": "2026-11-02T12:34:25Z",
+        "saved_utc": "2026-11-02T12:45:21Z", "caps_state": "ok@2026-11-02T12:45:24Z"}
+    assert ea.process_instructions() == [1000001]
+    assert [e.kind for e in ctx.channel.read_events().events] == ["placed", "filled", "filled"]
+
+
+def test_suggest_never_writes_an_order(world, tmp_path):
+    ctx, _ = world()
+    plan_on_save(ANALYSIS, ctx)
+    assert world.events() == [] and ctx.channel.read_message("instructions/1000001") is None
+
+
+def test_confirm_sends_on_confirmation(world):
+    ctx, ea = world(mode="confirm")
+    plan_on_save(ANALYSIS, ctx)
+    assert ctx.channel.read_message("instructions/1000001") is None      # todavía no
+    later(world, ea, 50)
+    out = confirm_plan(ANALYSIS, ctx, anxiety_level=1)
+    assert ctx.channel.read_message(f"instructions/{out.plan_number}")["side"] == "sell"
+
+
+def test_stale_data_then_fresh_data_is_retried_and_sent(world):
+    """El programa respondía un estado viejo; a los 10 s escribe uno fresco y el reintento envía."""
+    ctx, ea = world(mode="auto")
+    world.clock.now = datetime(2026, 11, 2, 12, 46, 30, tzinfo=UTC)     # estado de 12:45:20: 70 s
+    assert plan_on_save(ANALYSIS, ctx).reason == "stale_data"
+    answer_requests = ctx.sleep
+
+    def sleep(seconds):
+        if ea._status["written_utc"] < "2026-11-02T12:46":
+            world.clock.advance(seconds)
+            ea.write_status()
+            ea.candles["US500"] = candles_from(minute_rows(end="12:46"))
+        else:
+            answer_requests(seconds)
+    ctx.sleep = sleep
+    out = send_with_retries(ANALYSIS, ctx)
+    assert out.reason is None
+    # el reintento calcula primero (todavía viejo), espera 10 s y el siguiente envía
+    assert [(p["kind"], p["reason"]) for p in world.plans()] == [
+        ("on_save", "stale_data"), ("retry", "stale_data"), ("retry", None)]
+    assert [e["kind"] for e in world.events()] == ["sent"]
+
+
+def test_spread_too_wide_then_normal(world):
+    ctx, ea = world(mode="auto")
+    ea.write_status(US500__ask="7688.00")                               # spread 2.00, tope 1.0
+    assert plan_on_save(ANALYSIS, ctx).reason == "spread_too_wide"
+    answer_requests = ctx.sleep
+    calls = []
+
+    def sleep(seconds):
+        calls.append(seconds)
+        if len(calls) == 1:
+            world.clock.advance(seconds)
+            ea.write_status()
+            ea.candles["US500"] = candles_from(minute_rows(end="12:45"))
+        else:
+            answer_requests(seconds)
+    ctx.sleep = sleep
+    assert send_with_retries(ANALYSIS, ctx).reason is None and calls[0] == 10
+
+
+def test_retries_stop_when_the_window_closes(world):
+    ctx, ea = world(mode="auto")
+    world.clock.now = datetime(2026, 11, 2, 12, 59, 0, tzinfo=UTC)      # quedan 81 s; el estado sigue viejo
+    sleeps = []
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        world.clock.advance(seconds)
+    ctx.sleep = sleep
+    out = send_with_retries(ANALYSIS, ctx, kind="on_save")
+    assert out.reason == "stale_data" and world.events() == []
+    assert len(sleeps) == 8 and world.clock.now < datetime(2026, 11, 2, 13, 0, 21, tzinfo=UTC)   # 12:59:00 a 13:00:20
+
+
+def test_no_retry_for_final_reasons(world):
+    ctx, ea = world(mode="auto")
+    ea.candles["US500"] = candles_from(minute_rows(special={"12:40": ("7700", "7639")}))
+    assert send_with_retries(ANALYSIS, ctx, kind="on_save").reason == "level_already_touched"
+    assert len(world.plans()) == 1 and world.events() == []            # un solo cálculo, sin reintento
+
+
+def ingest(ctx, plan_number, kind, half, uid):
+    insert_event(ctx.session, event_uid=uid, plan_number=plan_number, trade_id=TRADE, source="ea", kind=kind,
+                 at_utc=ctx.clock(), half=half)
+
+
+def test_broker_rejected_both_halves_is_retried_once(world):
+    ctx, ea = world(mode="auto")
+    first = plan_on_save(ANALYSIS, ctx)
+    ingest(ctx, first.plan_number, "rejected", "A", "ea-1")
+    ingest(ctx, first.plan_number, "rejected", "B", "ea-2")
+    retried = retry_rejected(ANALYSIS, ctx)
+    assert retried.reason is None and retried.plan_number == first.plan_number + 1
+    assert [e["kind"] for e in world.events()].count("sent") == 2
+    assert retry_rejected(ANALYSIS, ctx) is None                       # el reintento no fue rechazado
+
+
+def test_one_half_rejected_is_not_retried(world):
+    ctx, ea = world(mode="auto")
+    first = plan_on_save(ANALYSIS, ctx)
+    ingest(ctx, first.plan_number, "rejected", "A", "ea-1")
+    ingest(ctx, first.plan_number, "filled", "B", "ea-2")
+    assert retry_rejected(ANALYSIS, ctx) is None

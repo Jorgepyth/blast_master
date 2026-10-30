@@ -502,9 +502,21 @@
       confirmación a las 12:52 con precio nuevo (entrada 7680.00, unidad 46, las dos mitades a 7640, 2.0 lotes), a los
       16 min, rechazada, ansiedad alta con y sin justificación, niveles inválidos y el umbral. SUITE: `1940 passed, 3
       skipped, 511 warnings in 108.43s`; `.data/` no existe antes ni después.
-- [ ] T37. Envío: escribir la orden, registrar `sent`, y reintentar dentro de la ventana ante `stale_data`,
+- [x] T37. Envío: escribir la orden, registrar `sent`, y reintentar dentro de la ventana ante `stale_data`,
       `spread_too_wide` y `broker_rejected`. (RF-19, RF-21, RF-33)
       Hecho cuando: tests con el programa falso que responde datos viejos y después frescos; SUITE en verde.
+      **Hecho 2026-10-30:** `tools/execution_engine.py`: `send_plan` arma la `Instruction` (símbolo de MetaTrader, lado,
+      volumen por mitad, stop, objetivos, niveles, ancla, guardado, riesgo, balance y hora de los topes), la escribe con
+      `write_instruction` y registra `sent` con `expires_utc`; `plan_on_save` en `auto` envía al guardar si no hay
+      motivo y `confirm_plan` envía al confirmar. `send_with_retries` (modo `auto`) recalcula en planes `retry` ante
+      `stale_data` o `spread_too_wide`, esperando `ACCOUNT_STATUS_INTERVAL_S`, hasta enviar o hasta que no quede
+      ventana; los demás motivos no se reintentan. `retry_rejected`: si el broker rechazó las dos mitades del último
+      plan (eventos ingeridos) y queda ventana, reintenta; la regla de duplicados decide. 9 tests nuevos con el programa
+      falso: `auto` envía y el programa llena, `suggest` nunca escribe una orden, `confirm` envía al confirmar, datos
+      viejos y después frescos, spread ancho y después normal, fin de la ventana (8 esperas de 12:59:00 a 13:00:20),
+      motivo final sin reintento, rechazo doble reintentado una vez, rechazo de una mitad no reintentado. Un test que
+      esperaba con una función que no avanzaba el reloj quedó colgado y se corrigió (era el test, no el motor). SUITE:
+      `1949 passed, 3 skipped, 511 warnings in 108.12s`; `.data/` no existe antes ni después.
 - [ ] T38. `tools/execution_worker`: proceso de fondo del modo `auto`, lanzado como el export automático. (RF-19,
       RF-21, RF-33)
       Hecho cuando: test que lanza el proceso con `Popen` reemplazado y comprueba que termina al enviar o al vencer;
