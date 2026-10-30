@@ -6002,9 +6002,14 @@ def flow_repair_analysis_audits():
             # pick which one this repair pass targets (or start a brand-new one)
             # before extracting defaults below.
             selected_ta = None
-            if len(record.tactical_audits) > 1:
+            # Spec 003 (T48, RF-47): las filas del programa automático (`demo_auto`) no se reparan acá; su juicio
+            # se edita con su propio flujo (T50).
+            repairable = [t for t in record.tactical_audits if (t.origin or "manual") != "demo_auto"]
+            if len(repairable) < len(record.tactical_audits):
+                console.print("[dim]Automatic executions (demo_auto) are not offered for repair.[/dim]")
+            if len(repairable) > 1:
                 ta_choices = []
-                for t_idx, cand in enumerate(record.tactical_audits):
+                for t_idx, cand in enumerate(repairable):
                     entry_str = to_local_display(cand.entry_time) if cand.entry_time else "sin entry"
                     fill_str = "Filled" if cand.order_filled else "No Fill"
                     ta_choices.append(Choice(cand.id, name=f"[{t_idx+1}] {to_local_display(cand.created_at)} | entry {entry_str} | {fill_str}"))
@@ -6016,9 +6021,9 @@ def flow_repair_analysis_audits():
                     qmark=""
                 ).execute()
                 if chosen_ta_id != "__new__":
-                    selected_ta = next((t for t in record.tactical_audits if t.id == chosen_ta_id), None)
-            elif len(record.tactical_audits) == 1:
-                selected_ta = record.tactical_audits[0]
+                    selected_ta = next((t for t in repairable if t.id == chosen_ta_id), None)
+            elif len(repairable) == 1:
+                selected_ta = repairable[0]
 
             # Initialize defaults extracting attributes directly from related ORM model instances
             ea = getattr(record, "efficiency_audit", None)

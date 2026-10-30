@@ -493,3 +493,44 @@ def test_purge_is_blocked_only_with_a_sent_order(mock_select, mock_engine_defaul
         assert [p.trade_id for p in plans] == ["trade-purge"]          # el plan queda como historial
     out = " ".join(capsys.readouterr().out.split())
     assert ("cannot be purged" in out) == sent
+
+
+# --- spec 003, T48: la reparación no ofrece filas demo_auto (RF-47) ---------------------------------------------------
+
+@patch("tools.database.engine_default")
+@patch("InquirerPy.inquirer.select")
+def test_repair_never_offers_demo_auto_rows(mock_select, mock_engine_default, in_memory_db, capsys):
+    """Una fila manual y una `demo_auto`: la reparación no pregunta cuál (solo hay una reparable), edita la manual y
+    deja la automática igual."""
+    tools.database.engine_default = in_memory_db
+    with Session(in_memory_db) as session:
+        session.add(UnifiedDepartment(
+            id="trade-auto", asset="XAU/USD", market_bias="Bullish", calc_edge=0.30, edge_description="x",
+            p4_hierarchy="Psych Level", p1_timeframe="15M", p1_type="1st_iteration", nodes_l1=2, nodes_l2=4,
+            tactical_classification="Continuation_Pressure", long_prob=0.70, short_prob=0.20, no_trade_prob=0.10,
+            created_at=datetime.datetime(2026, 11, 2, 6, 45), updated_at=datetime.datetime(2026, 11, 2, 6, 45)))
+        for layer_name in ["P0", "P2", "P3", "P4", "P1"]:
+            session.add(AnalysisLayer(trade_id="trade-auto",
+                                      department="EFFICIENCY" if layer_name in ["P0", "P2", "P3"] else "TACTICAL",
+                                      layer_name=layer_name, direction="Long", strength="Strong", thesis="thesis"))
+        session.add(TacticalAudit(id="ta-manual", trade_id="trade-auto", order_filled=True, entry_price=100.0,
+                                  closing_price=110.0, size=1.0, stop_loss=95.0, take_profit=120.0,
+                                  trade_decision="Long", lesson_learned="manual",
+                                  created_at=datetime.datetime(2026, 11, 2, 7, 0)))
+        session.add(TacticalAudit(id="ta-auto", trade_id="trade-auto", origin="demo_auto", order_plan_number=1000001,
+                                  order_filled=True, entry_price=200.0, closing_price=210.0, size=1.0, stop_loss=195.0,
+                                  take_profit=220.0, trade_decision="Long", lesson_learned="",
+                                  created_at=datetime.datetime(2026, 11, 2, 8, 0)))
+        session.commit()
+
+    mock_select.return_value.execute.side_effect = ["tactical", "edit", "entry_price", "save", "back"]
+    with patch("cli.main.get_mandatory_text", side_effect=["1", "b"]), \
+         patch("cli.main.get_mandatory_float", return_value=105.0), \
+         patch("builtins.input", return_value=""):
+        flow_repair_analysis_audits()
+
+    with Session(in_memory_db) as session:
+        assert session.get(TacticalAudit, "ta-manual").entry_price == 105.0
+        auto = session.get(TacticalAudit, "ta-auto")
+        assert (auto.entry_price, auto.origin) == (200.0, "demo_auto")
+    assert "Automatic executions (demo_auto) are not offered for repair." in capsys.readouterr().out

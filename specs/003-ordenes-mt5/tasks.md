@@ -653,9 +653,15 @@
       `tests/test_repair_analysis_audits.py` (purga bloqueada con un plan enviado; purga permitida con un plan
       `suggest_mode`, que queda en `order_plan`); los 6 tests de antes del archivo siguen igual. SUITE: `2022 passed, 3
       skipped, 511 warnings in 101.14s`; `.data/` no existe antes ni después.
-- [ ] T48. La reparación del Tactical Audit no ofrece filas `demo_auto`. (RF-47)
+- [x] T48. La reparación del Tactical Audit no ofrece filas `demo_auto`. (RF-47)
       Hecho cuando: test en el estilo de `tests/test_repair_analysis_audits.py` con una fila manual y una
       `demo_auto`; SUITE en verde.
+      **Hecho 2026-10-30:** `cli/main.py`, `flow_repair_analysis_audits`: la elección de la fila táctica a reparar usa
+      solo las filas de origen manual (`origin` distinto de `demo_auto`); si hay filas automáticas lo avisa en una
+      línea. Con una sola fila manual no pregunta cuál. Su juicio se edita con su propio flujo (T50). 1 test en el
+      estilo de `tests/test_repair_analysis_audits.py`: una fila manual y una `demo_auto`; se edita la manual y la
+      automática queda igual; los 8 tests de antes del archivo siguen igual. SUITE: `2023 passed, 3 skipped, 511
+      warnings in 108.08s`; `.data/` no existe antes ni después.
 
 ## I. Conciliación, reportes y Notion
 
