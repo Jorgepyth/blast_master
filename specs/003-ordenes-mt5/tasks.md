@@ -594,9 +594,23 @@
       pantalla; rechazar llama a `engine.decline_plan`. 6 tests con `inquirer` simulado: ansiedad 3 sin justificación,
       ansiedad 4 con justificación (y se envía igual), rechazo, `stale_data` y segunda confirmación, motivo final,
       opciones 1 a 5. SUITE: `1986 passed, 3 skipped, 511 warnings in 120.27s`; `.data/` no existe antes ni después.
-- [ ] T43. Verificación de estado al abrir, antes del menú, con tiempo máximo de 10 s. (RF-40, RF-41, RF-42)
+- [x] T43. Verificación de estado al abrir, antes del menú, con tiempo máximo de 10 s. (RF-40, RF-41, RF-42)
       Hecho cuando: tests del comando `start` con planes en distintos estados, con el programa fuera de línea y con el
       tiempo máximo vencido (el menú igual aparece); SUITE en verde.
+      **Hecho 2026-10-30:** `tools/execution_engine.py`: `opening_check(ctx, report)` llena un `OpeningReport` paso a
+      paso (estado del programa y `offline`, bandera, ingesta de eventos de T40, los planes de todas las cuentas con la
+      máquina de estados: cierra con `confirmation_expired` los que pasaron la ventana —una vez— y arma una línea
+      `cuenta símbolo análisis plan N: estado` por cada análisis que no esté cerrado y conciliado, con los `not sent` y
+      los cerrados solo de las últimas `UNRECONCILED_AFTER_H` horas; las alertas de T31 sobre las posiciones; los topes
+      en vivo si el programa está en línea; `needs_reason` para T44) y `run_opening_check(make_context, *, timeout_s)`
+      lo corre en un hilo con tiempo máximo y devuelve lo que haya armado (una falla queda en `problems`).
+      `cli/main.py:show_order_status_on_open()` se llama en `start` antes del menú: muestra las líneas, los frenos, las
+      alertas con lo que hace el programa, `program offline` y el aviso de tiempo vencido; si hay algo que ver espera un
+      Enter (el menú ocupa la pantalla entera); con `off` y sin canal no hace nada; nunca impide llegar al menú. 13
+      tests: orden llenada e ingerida, confirmación vencida cerrada una sola vez con el programa fuera de línea,
+      intervención manual, alerta sobre una posición sin stop, frenos, nada que mostrar, tiempo vencido, falla, lo que
+      ve el operador, y `start` que muestra el estado antes del menú incluso si la verificación falla. SUITE: `1999
+      passed, 3 skipped, 511 warnings in 106.93s`; `.data/` no existe antes ni después.
 - [ ] T44. Pedido del motivo de una intervención manual al abrir. (RF-43)
       Hecho cuando: tests con motivo cargado (desaparece la alerta) y omitido (la alerta sigue); SUITE en verde.
 - [ ] T45. Grupo de comandos `orders`: `status`, `kill-switch`, `lift-weekly-pause`, `record-test`, `stage`. (RF-25,

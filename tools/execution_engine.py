@@ -55,6 +55,13 @@ T41: `current_stage` arma la etapa (T32) con lo registrado: las pruebas de la Et
 (`stage2_test`). El fin de la Etapa 0, los planes revisados a mano de la Etapa 1 y las órdenes conciliadas todavía no
 tienen dónde registrarse (las órdenes llegan con T49), así que cuentan 0: `auto` trabaja como `confirm` (RF-60), el lado
 seguro.
+
+T43: la verificación al abrir (RF-40 a RF-42). `run_opening_check` corre `opening_check` en un hilo con tiempo máximo
+(`STATUS_CHECK_TIMEOUT_S`); el informe se llena paso a paso, así que si se vence se muestra lo que haya y el menú sale
+igual. Pasos: estado del programa (`program offline`) y bandera; ingesta de eventos (T40); los planes de todas las
+cuentas, cerrando con `confirmation_expired` los que pasaron la ventana (RF-42) y armando una línea por análisis que no
+esté cerrado y conciliado (los `not sent` solo de las últimas `UNRECONCILED_AFTER_H` horas); las alertas sobre las
+posiciones (T31); y los topes en vivo, si el programa está en línea.
 """
 import json
 import logging
@@ -687,3 +694,102 @@ def current_stage(data_dir: Optional[str] = None):
     tests = [e.get("name") for e in read_control_log(data_dir) if e["kind"] == CONTROL_STAGE2_TEST]
     return stage_status(stage0_done=False, reviewed_plans_in_a_row=0, reconciled_orders_without_diff=0,
                         tests_done=tests)
+
+
+# --- T43: verificación al abrir (RF-40 a RF-42) -----------------------------------------------------------------------
+
+@dataclass
+class OpeningReport:
+    lines: List[str] = field(default_factory=list)
+    alerts: List[Any] = field(default_factory=list)
+    brakes: List[str] = field(default_factory=list)
+    needs_reason: List[Dict[str, Any]] = field(default_factory=list)    # (cuenta, análisis, plan) para T44
+    problems: List[str] = field(default_factory=list)
+    offline: bool = False
+    complete: bool = False
+
+
+def _plan_facts(row: Mapping[str, Any], events: Sequence[Any]) -> Any:
+    from core.execution_status import FIRST_TARGET, PlanFacts
+    spec = CONTRACT_SPECS.get(row["symbol"] or "", {})
+    number = lambda value: Decimal(str(value)) if value is not None else Decimal("0")  # noqa: E731
+    return PlanFacts(plan_number=row["plan_number"], trade_id=row["trade_id"], balance_used=number(row["balance_used"]),
+                     risk_pct=number(row["risk_pct"]), contract_size=number(spec.get("contract_size")),
+                     commission_per_lot=number(row["commission_per_lot"]),
+                     first_target_hit=any(e.kind == FIRST_TARGET and e.plan_number == row["plan_number"]
+                                          for e in events))
+
+
+def opening_check(ctx: EngineContext, report: OpeningReport) -> OpeningReport:
+    """Llena `report` con el estado de los planes y las operaciones (RF-40 a RF-42)."""
+    from core.execution_status import brake_lines, program_offline, rule_alerts
+    from tools.execution_reconcile import ingest_events
+    now = ctx.clock()
+    status = None
+    if ctx.channel is not None:
+        try:
+            status = ctx.channel.read_status()
+        except ChannelFileError as e:
+            report.problems.append(f"status: {e}")
+    report.offline = ctx.channel is not None and program_offline(getattr(status, "written_utc", None), now, ctx.cfg)
+    kill = ctx.channel is not None and ctx.channel.kill_switch_on()
+    report.brakes = brake_lines(kill_switch_on=kill, caps_reason=None)
+    accounts = dict(ctx.real_accounts)
+    accounts.setdefault(ctx.account_key, ctx.db_filename)
+    if ctx.channel is not None:
+        report.problems += ingest_events(ctx.channel, accounts, data_dir=ctx.data_dir,
+                                         sessions={ctx.account_key: ctx.session}).problems
+    rows = read_accounts(accounts, data_dir=ctx.data_dir)
+    sessions = None
+    facts = {}
+    recent = now - timedelta(hours=ctx.cfg.unreconciled_after_h)
+    for key, account_rows in sorted(rows.items()):
+        by_trade: Dict[str, List[Dict[str, Any]]] = {}
+        for row in account_rows.plans:
+            by_trade.setdefault(row["trade_id"], []).append(row)
+        for trade_id, plan_rows in sorted(by_trade.items()):
+            plans = [plan_record(r) for r in plan_rows]
+            events = [e for e in account_rows.events if e.trade_id == trade_id]
+            state = analysis_state(plans, events, now_utc=now, cfg=ctx.cfg)
+            if state.label == "not sent: confirmation_expired" and not any(
+                    e.kind == EVENT_CONFIRMATION_EXPIRED for e in events):
+                sessions = sessions or _account_sessions(ctx)
+                insert_event(sessions[key], event_uid=f"bm-{uuid.uuid4()}", plan_number=state.plan_number,
+                             trade_id=trade_id, source="blast_master", kind=EVENT_CONFIRMATION_EXPIRED, at_utc=now)
+            for row in plan_rows:
+                facts[row["plan_number"]] = _plan_facts(row, events)
+            if state.label.startswith("not sent") and max(p.saved_utc for p in plans) < recent:
+                continue
+            if state.closed and state.label != "unreconciled" and state.closed_at_utc < recent:
+                continue
+            symbol = next((r["symbol"] for r in reversed(plan_rows) if r["symbol"]), "?")
+            report.lines.append(f"{key} {symbol} {trade_id[:8]} plan {state.plan_number}: {state.label}")
+            if state.needs_reason:
+                report.needs_reason.append({"account": key, "trade_id": trade_id, "plan_number": state.plan_number})
+    if status is not None:
+        report.alerts = rule_alerts(status.positions, facts, offline=report.offline)
+    if status is not None and not report.offline:
+        try:
+            caps = live_caps(ctx)
+            report.brakes = brake_lines(kill_switch_on=kill, caps_reason=caps.reason)
+        except (ResponseTimeout, RequestFailed, ChannelFileError, ChannelNotConfigured) as e:
+            report.problems.append(f"caps not checked: {e}")
+    report.complete = True
+    return report
+
+
+def run_opening_check(make_context: Callable[[], EngineContext], *, timeout_s: float) -> OpeningReport:
+    """`opening_check` con tiempo máximo: devuelve lo que haya llegado a armar (RF-42)."""
+    import threading
+    report = OpeningReport()
+
+    def work() -> None:
+        try:
+            opening_check(make_context(), report)
+        except Exception as e:  # noqa: BLE001 -- la verificación nunca impide llegar al menú
+            report.problems.append(f"status check failed: {e}")
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    thread.join(timeout_s)
+    return report

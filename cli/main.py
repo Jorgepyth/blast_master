@@ -1149,6 +1149,8 @@ def start():
     state.active_idx = 0
     # T54 (RF-20d): al abrir el CLI, el export de los símbolos de las cuentas reales, de fondo.
     auto_export_in_background(lambda auto_export: auto_export.account_symbols())
+    # Spec 003 (T43, RF-40): el estado de las órdenes, antes del menú y con tiempo máximo.
+    show_order_status_on_open()
     
     layout = build_persistent_layout(state)
     layout["body"].update(build_welcome_body(state))
@@ -3080,6 +3082,39 @@ def order_plan_after_save(trade_id):
         console.print(f"[warning]Not sent yet ({outcome.reason}): retrying in the background for up to "
                       f"{cfg.confirm_window_min} min.[/warning]")
     return True
+
+
+def show_order_status_on_open():
+    """Spec 003 (T43, RF-40 a RF-42): antes del menú, una línea por plan u operación abierta, los frenos, las alertas y
+    si el programa está fuera de línea. Tiene tiempo máximo (`STATUS_CHECK_TIMEOUT_S`): si se vence muestra lo que
+    tiene. Si hay algo que ver, espera un Enter antes del menú (que ocupa la pantalla entera). Nunca levanta."""
+    try:
+        import tools.execution_engine as engine
+        from config.execution import BROKER_ACCOUNT, CONFIG
+        if CONFIG.mode == "off" and not BROKER_ACCOUNT.channel_enabled:
+            return None
+        key, db_name = active_account()
+        report = engine.run_opening_check(lambda: engine.build_context(key, db_name),
+                                          timeout_s=CONFIG.status_check_timeout_s)
+    except Exception as exc:  # noqa: BLE001 -- la verificación nunca impide llegar al menú
+        console.print(f"[warning]Order status not checked: {exc}[/warning]")
+        return None
+    shown = []
+    if report.offline:
+        shown.append("[bold red]program offline[/bold red]: nothing can be checked or fixed until MetaTrader is "
+                     "back")
+    shown += [f"[bold yellow]{line}[/bold yellow]" for line in report.brakes]
+    shown += report.lines
+    shown += [f"[bold red]alert {a.kind}[/bold red] plan {a.plan_number}: {a.detail} — {a.action}"
+              for a in report.alerts]
+    shown += [f"[dim]{p}[/dim]" for p in report.problems]
+    if not report.complete:
+        shown.append(f"[warning]status check timed out after {CONFIG.status_check_timeout_s} s: showing what it "
+                     f"had[/warning]")
+    if shown:
+        console.print(Panel("\n".join(shown), title="Orders (spec 003)", border_style="cyan"))
+        input("Press Enter to open the menu...")
+    return report
 
 
 ANXIETY_CHOICES = [Choice(n, name=f"{n} - {label}") for n, label in

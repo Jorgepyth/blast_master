@@ -1,0 +1,165 @@
+"""
+tests/test_order_status_on_open.py — la verificación de las órdenes al abrir blast_master (spec 003, T43, T44; RF-40 a
+RF-43), con el programa falso y las DBs en `tmp_path` (fixture `world` de `tests/test_execution_engine_plan.py`).
+"""
+import time
+from datetime import datetime, timezone
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+import cli.main as cli
+from tests.test_execution_engine_plan import ANALYSIS, TRADE, world  # noqa: F401 (fixture)
+from tools.execution_engine import OpeningReport, opening_check, plan_on_save, run_opening_check, set_kill_switch
+
+UTC = timezone.utc
+
+
+def check(ctx):
+    return opening_check(ctx, OpeningReport())
+
+
+def test_filled_order_is_ingested_and_listed(world):  # noqa: F811
+    ctx, ea = world(mode="auto")
+    plan_on_save(ANALYSIS, ctx)
+    ea.process_instructions()
+    report = check(ctx)
+    assert report.complete and not report.offline
+    assert report.lines == ["001 US500 4998a838 plan 1000001: order filled"]
+    assert [e["kind"] for e in world.events()] == ["sent", "placed", "filled", "filled"]
+
+
+def test_waiting_confirmation_past_the_window_is_closed(world):  # noqa: F811
+    ctx, ea = world(mode="confirm")
+    plan_on_save(ANALYSIS, ctx)
+    world.clock.now = datetime(2026, 11, 2, 13, 5, tzinfo=UTC)          # 20 min después; el estado ya es viejo
+    report = check(ctx)
+    assert report.offline
+    assert report.lines == ["001 US500 4998a838 plan 1000001: not sent: confirmation_expired"]
+    assert [e["kind"] for e in world.events()] == ["confirmation_expired"]
+    check(ctx)                                                           # no se repite
+    assert len(world.events()) == 1
+
+
+def test_manual_intervention_asks_for_a_reason(world):  # noqa: F811
+    ctx, ea = world(mode="auto")
+    plan_on_save(ANALYSIS, ctx)
+    ea.process_instructions()
+    ea.emit("manual_intervention", plan=1000001, half="B", action="modify")
+    report = check(ctx)
+    assert report.lines == ["001 US500 4998a838 plan 1000001: manual intervention: reason needed"]
+    assert report.needs_reason == [{"account": "001", "trade_id": TRADE, "plan_number": 1000001}]
+
+
+def test_alerts_on_the_open_positions(world):  # noqa: F811
+    ctx, ea = world(mode="auto")
+    plan_on_save(ANALYSIS, ctx)
+    ea.process_instructions()
+    position = {"position__1__ticket": "1", "position__1__magic": "300310000011", "position__1__symbol": "US500",
+                "position__1__side": "sell", "position__1__volume": "1.2", "position__1__price_open": "7686.00",
+                "position__1__sl": "0", "position__1__tp": "7646.00"}
+    ea.write_status(**position)
+    report = check(ctx)
+    assert [(a.kind, a.plan_number) for a in report.alerts] == [("missing_sl_tp", 1000001)]
+
+
+def test_brakes_are_listed(world):  # noqa: F811
+    ctx, ea = world(mode="auto")
+    set_kill_switch(ctx, True, by="cli")
+    assert check(ctx).brakes == ["kill switch on"]
+
+
+def test_nothing_to_show_without_plans(world):  # noqa: F811
+    ctx, _ = world(mode="auto")
+    report = check(ctx)
+    assert (report.lines, report.alerts, report.brakes, report.complete) == ([], [], [], True)
+
+
+def test_the_time_limit_returns_what_it_has(world):  # noqa: F811
+    ctx, _ = world(mode="auto")
+
+    def slow_context():
+        time.sleep(0.3)
+        return ctx
+    report = run_opening_check(slow_context, timeout_s=0.05)
+    assert not report.complete
+    time.sleep(0.6)                                                      # deja terminar el hilo dentro del test
+
+
+def test_a_failing_check_is_reported_not_raised():
+    report = run_opening_check(MagicMock(side_effect=OSError("/mnt/c is not mounted")), timeout_s=2)
+    assert not report.complete and report.problems == ["status check failed: /mnt/c is not mounted"]
+
+
+# --- lo que ve el operador --------------------------------------------------------------------------------------------
+
+def report_with(**kw):
+    report = OpeningReport(complete=True)
+    for key, value in kw.items():
+        setattr(report, key, value)
+    return report
+
+
+@pytest.fixture
+def cli_check(monkeypatch):
+    from dataclasses import replace
+    import config.execution as execution_config
+    monkeypatch.setattr(execution_config, "CONFIG", replace(execution_config.CONFIG, mode="confirm"))
+    monkeypatch.setattr(cli, "active_account", lambda: ("001", "flight_account_000_us500.db"))
+
+    def use(report):
+        monkeypatch.setattr("tools.execution_engine.run_opening_check", lambda make, timeout_s: report)
+    return use
+
+
+def test_the_operator_sees_the_lines_and_presses_enter(cli_check, capsys):
+    cli_check(report_with(lines=["001 US500 4998a838 plan 1000001: order filled"], offline=True,
+                          brakes=["daily loss cap reached"], complete=False))
+    with patch("builtins.input", return_value="") as enter:
+        cli.show_order_status_on_open()
+    out = " ".join(capsys.readouterr().out.split())
+    assert "program offline" in out and "daily loss cap reached" in out and "order filled" in out
+    assert "status check timed out after 10 s" in out
+    enter.assert_called_once()
+
+
+def test_nothing_to_show_goes_straight_to_the_menu(cli_check):
+    cli_check(report_with())
+    with patch("builtins.input") as enter:
+        cli.show_order_status_on_open()
+    enter.assert_not_called()
+
+
+def test_mode_off_without_channel_skips_the_check(monkeypatch):
+    from dataclasses import replace
+    import config.execution as execution_config
+    monkeypatch.setattr(execution_config, "CONFIG", replace(execution_config.CONFIG, mode="off"))
+    monkeypatch.setattr("tools.execution_engine.run_opening_check", MagicMock(side_effect=AssertionError("no")))
+    assert cli.show_order_status_on_open() is None
+
+
+class _MenuReached(Exception):
+    pass
+
+
+@pytest.mark.parametrize("check_fails", [False, True])
+def test_start_shows_the_status_before_the_menu(monkeypatch, check_fails):
+    order = []
+    monkeypatch.setattr(cli, "get_active_engine", MagicMock())
+    monkeypatch.setattr(cli.state, "refresh_metrics", MagicMock())
+    monkeypatch.setattr(cli, "auto_export_in_background", MagicMock())
+    monkeypatch.setattr("tools.execution_engine.run_opening_check",
+                        MagicMock(side_effect=OSError("boom")) if check_fails else
+                        (lambda make, timeout_s: order.append("check") or report_with()))
+    monkeypatch.setattr(cli, "active_account", lambda: ("001", "flight_account_000_us500.db"))
+    from dataclasses import replace
+    import config.execution as execution_config
+    monkeypatch.setattr(execution_config, "CONFIG", replace(execution_config.CONFIG, mode="confirm"))
+
+    def layout(_state):
+        order.append("menu")
+        raise _MenuReached
+    monkeypatch.setattr(cli, "build_persistent_layout", layout)
+    with pytest.raises(_MenuReached):
+        cli.start.callback()
+    assert order == (["menu"] if check_fails else ["check", "menu"])
