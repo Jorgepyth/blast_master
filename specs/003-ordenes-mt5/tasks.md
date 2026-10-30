@@ -517,10 +517,20 @@
       motivo final sin reintento, rechazo doble reintentado una vez, rechazo de una mitad no reintentado. Un test que
       esperaba con una función que no avanzaba el reloj quedó colgado y se corrigió (era el test, no el motor). SUITE:
       `1949 passed, 3 skipped, 511 warnings in 108.12s`; `.data/` no existe antes ni después.
-- [ ] T38. `tools/execution_worker`: proceso de fondo del modo `auto`, lanzado como el export automático. (RF-19,
+- [x] T38. `tools/execution_worker`: proceso de fondo del modo `auto`, lanzado como el export automático. (RF-19,
       RF-21, RF-33)
       Hecho cuando: test que lanza el proceso con `Popen` reemplazado y comprueba que termina al enviar o al vencer;
       SUITE en verde.
+      **Hecho 2026-10-30:** `tools/execution_worker.py`: `start_worker(account_key, trade_id, *, data_dir, popen)` lanza
+      `python -m tools.execution_worker --account K --trade-id ID` como el export automático (`start_new_session`,
+      salida a `<ACCOUNTS_DATA_DIR>/execution/worker.log`, `PYTHONPATH` en el repo) y vuelve enseguida; si no se puede
+      lanzar, lo anota en el log. `main(argv, *, context_factory)`: lee el análisis, toma un candado por análisis
+      (`worker_<id>.lock`, el segundo proceso sale sin hacer nada) y corre `send_with_retries`; sale con 0 si envió, 1
+      si se cerró la ventana, 2 sin análisis, 3 si el modo no es `auto`. En el motor: `load_saved_analysis(session,
+      trade_id)` y `build_context(account_key, db_filename, ...)` con la configuración del `.env`. El reintento tras un
+      rechazo del broker se suma en T40, con la ingesta de eventos. 6 tests con `Popen` reemplazado y el programa falso:
+      lanzamiento, falla de lanzamiento, termina al enviar, termina al cerrarse la ventana, fuera de `auto` y sin
+      análisis. SUITE: `1955 passed, 3 skipped, 511 warnings in 100.88s`; `.data/` no existe antes ni después.
 - [ ] T39. Apagado de emergencia en el motor (cancela planes que esperan, bloquea envíos) y levantamiento de la pausa
       semanal con motivo. (RF-25, RF-53, RF-54)
       Hecho cuando: tests de envío bloqueado con la bandera y de levantamiento registrado; SUITE en verde.

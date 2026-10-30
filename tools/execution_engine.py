@@ -40,6 +40,9 @@ motivo. `send_with_retries` (para `auto`) recalcula en un plan `retry` ante `sta
 `ACCOUNT_STATUS_INTERVAL_S` entre intentos (lo que tarda un estado fresco), hasta que se envía o se cierra la ventana.
 `retry_rejected` vuelve a intentar cuando el broker rechazó las dos mitades del último envío, dentro de la ventana; la
 regla de duplicados (T28) decide si se puede.
+
+T38: `load_saved_analysis` lee el análisis de `unified_department` y `build_context` arma el contexto con la
+configuración del `.env`, para el proceso de fondo (`tools/execution_worker.py`) y el gancho del wizard (T41).
 """
 import json
 import logging
@@ -58,6 +61,7 @@ from sqlalchemy.orm import Session
 from config import auto_resolution as ar_cfg
 from config.contract_specs import CONTRACT_SPECS, SYMBOL_ALIASES
 from config.execution import BrokerAccount, ChannelNotConfigured, ExecutionConfig, ExecutionConfigError
+from tools.execution_channel import FileChannel
 from core import execution_rules as rules
 from core import order_plan
 from core.execution_rules import REASON_CLOCK_NOT_VERIFIED, REASON_SYMBOL_NOT_VERIFIED
@@ -72,7 +76,7 @@ from tools.execution_channel import (
     ResponseTimeout,
     utc_text,
 )
-from tools.database import OrderEvent, OrderPlan
+from tools.database import OrderEvent, OrderPlan, UnifiedDepartment, init_db
 from tools.execution_store import (
     CONTROL_WEEKLY_PAUSE_LIFTED,
     closed_trades,
@@ -542,3 +546,34 @@ def retry_rejected(analysis: SavedAnalysis, ctx: EngineContext) -> Optional[Plan
     if ctx.clock() >= confirmation_deadline(analysis, ctx.cfg):
         return None
     return send_with_retries(analysis, ctx, kind="retry")
+
+
+# --- T38: contexto para el proceso de fondo y el wizard ---------------------------------------------------------------
+
+def _decimal_or_none(value: Any) -> Optional[Decimal]:
+    return None if value is None else Decimal(str(value))
+
+
+def load_saved_analysis(session: Session, trade_id: str) -> Optional[SavedAnalysis]:
+    row = session.get(UnifiedDepartment, trade_id)
+    if row is None:
+        return None
+    return SavedAnalysis(trade_id=row.id, asset=row.asset, market_bias=row.market_bias,
+                         validation_price=_decimal_or_none(row.edge_validation_price),
+                         invalidation_price=_decimal_or_none(row.structural_invalidation), created_at=row.created_at,
+                         analysis_start_time=row.analysis_start_time, is_backdated=bool(row.is_backdated))
+
+
+def build_context(account_key: str, db_filename: str, *, cfg: Optional[ExecutionConfig] = None,
+                  account: Optional[BrokerAccount] = None, data_dir: Optional[str] = None,
+                  bank_root: Optional[str] = None) -> EngineContext:
+    """El contexto real: configuración del `.env`, la cuenta del broker, su canal y la DB de la cuenta del diario."""
+    from config.execution import BROKER_ACCOUNT, CONFIG
+    cfg = CONFIG if cfg is None else cfg
+    account = BROKER_ACCOUNT if account is None else account
+    data_dir = ar_cfg.ACCOUNTS_DATA_DIR if data_dir is None else data_dir
+    engine = init_db(f"sqlite:///{os.path.join(data_dir, db_filename)}")
+    return EngineContext(cfg=cfg, account=account,
+                         channel=FileChannel.for_account(account) if account.channel_enabled else None,
+                         session=Session(engine), account_key=account_key, db_filename=db_filename, data_dir=data_dir,
+                         bank_root=ar_cfg.CANDLE_BANK_DIR if bank_root is None else bank_root)

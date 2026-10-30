@@ -1,6 +1,6 @@
 """
-tests/test_execution_engine_plan.py — el plan al guardar con el programa falso (spec 003, T35 a T37; RF-1 a RF-3,
-RF-14).
+tests/test_execution_engine_plan.py — el plan al guardar, la confirmación, el envío y el proceso de fondo con el
+programa falso (spec 003, T35 a T38; RF-1 a RF-3, RF-14 a RF-21, RF-33).
 
 Ejemplo: la venta de US500 de plan.md §2.4 (Bearish, validación 7640, invalidación 7726), ancla 06:34:25 y guardado
 06:45:21 de Guatemala (12:34:25 y 12:45:21 UTC, un lunes con el mercado abierto). El programa falso informa precio de
@@ -16,7 +16,8 @@ from sqlalchemy.orm import Session
 
 from config.execution import ExecutionConfigError, broker_account_from_config, load_execution_config
 from tests.fakes.fake_ea import FakeEA, candles_from
-from tools.database import init_db
+from tools import execution_worker
+from tools.database import UnifiedDepartment, init_db
 from tools.execution_channel import FileChannel
 from tools.execution_engine import (
     ANXIETY_JUSTIFICATION_FROM,
@@ -26,6 +27,7 @@ from tools.execution_engine import (
     confirm_plan,
     decline_plan,
     expire_confirmation,
+    load_saved_analysis,
     plan_on_save,
     retry_rejected,
     send_with_retries,
@@ -388,3 +390,69 @@ def test_one_half_rejected_is_not_retried(world):
     ingest(ctx, first.plan_number, "rejected", "A", "ea-1")
     ingest(ctx, first.plan_number, "filled", "B", "ea-2")
     assert retry_rejected(ANALYSIS, ctx) is None
+
+
+# --- T38: proceso de fondo del modo auto ------------------------------------------------------------------------------
+
+
+def save_analysis(session, analysis=ANALYSIS):
+    session.add(UnifiedDepartment(
+        id=analysis.trade_id, asset=analysis.asset, market_bias=analysis.market_bias, calc_edge=-0.3,
+        p4_hierarchy="x", p1_timeframe="x", p1_type="x", nodes_l1=0, nodes_l2=0, tactical_classification="x",
+        long_prob=0.2, short_prob=0.6, no_trade_prob=0.2, edge_validation_price=float(analysis.validation_price),
+        structural_invalidation=float(analysis.invalidation_price), created_at=analysis.created_at,
+        analysis_start_time=analysis.analysis_start_time, is_backdated=analysis.is_backdated))
+    session.commit()
+
+
+def test_load_saved_analysis(world):
+    ctx, _ = world(mode="auto")
+    save_analysis(ctx.session)
+    assert load_saved_analysis(ctx.session, TRADE) == ANALYSIS
+    assert load_saved_analysis(ctx.session, "nope") is None
+
+
+def test_start_worker_launches_detached(tmp_path):
+    calls = []
+
+    def popen(argv, **kw):
+        calls.append((argv, kw))
+        return "process"
+
+    assert execution_worker.start_worker("001", TRADE, data_dir=str(tmp_path), popen=popen) == "process"
+    (argv, kw), = calls
+    assert argv[1:] == ["-m", "tools.execution_worker", "--account", "001", "--trade-id", TRADE]
+    assert kw["start_new_session"] and kw["env"]["ACCOUNTS_DATA_DIR"] == str(tmp_path)
+    assert (tmp_path / "execution" / "worker.log").exists()
+
+
+def test_start_worker_failure_is_logged(tmp_path):
+    def popen(argv, **kw):
+        raise OSError("no python")
+
+    assert execution_worker.start_worker("001", TRADE, data_dir=str(tmp_path), popen=popen) is None
+    assert "no python" in (tmp_path / "execution" / "worker.log").read_text()
+
+
+def test_worker_ends_when_it_sends(world):
+    ctx, ea = world(mode="auto")
+    save_analysis(ctx.session)
+    assert execution_worker.main(["--account", "001", "--trade-id", TRADE], context_factory=lambda k, t: ctx) == 0
+    assert [e["kind"] for e in world.events()] == ["sent"]
+
+
+def test_worker_ends_when_the_window_closes(world):
+    ctx, ea = world(mode="auto")
+    save_analysis(ctx.session)
+    world.clock.now = datetime(2026, 11, 2, 12, 59, 0, tzinfo=UTC)      # el estado sigue viejo hasta el final
+    ctx.sleep = world.clock.advance
+    assert execution_worker.main(["--account", "001", "--trade-id", TRADE], context_factory=lambda k, t: ctx) == 1
+    assert world.events() == [] and world.plans()[-1]["reason"] == "stale_data"
+
+
+def test_worker_does_nothing_outside_auto_or_without_the_analysis(world):
+    ctx, _ = world(mode="confirm")
+    assert execution_worker.main(["--account", "001", "--trade-id", TRADE], context_factory=lambda k, t: ctx) == 3
+    ctx, _ = world(mode="auto")
+    assert execution_worker.main(["--account", "001", "--trade-id", TRADE], context_factory=lambda k, t: ctx) == 2
+    assert world.plans() == []
