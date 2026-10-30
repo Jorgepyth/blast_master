@@ -1471,6 +1471,89 @@ def report(output_dir, html_only, llm_only):
 RESOLUTION_REPORT_EXIT_MISSING = 1
 
 
+@cli.group()
+def orders():
+    """Spec 003: orders on the demo account (status, kill switch, weekly pause, stage 2 tests, stage)."""
+
+
+def _orders_context():
+    import tools.execution_engine as engine
+    key, db_name = active_account()
+    return engine.build_context(key, db_name)
+
+
+@orders.command("status")
+def orders_status():
+    """The state of every open plan and operation, as when blast_master opens (RF-40)."""
+    import tools.execution_engine as engine
+    from config.execution import CONFIG
+    report = engine.run_opening_check(_orders_context, timeout_s=CONFIG.status_check_timeout_s)
+    shown = order_status_lines(report, CONFIG.status_check_timeout_s)
+    console.print("\n".join(shown) if shown else "No open plans or operations.")
+
+
+@orders.command("kill-switch")
+@click.argument("state", type=click.Choice(["on", "off"]))
+def orders_kill_switch(state):
+    """Turn the kill switch on or off (RF-53, RF-54)."""
+    import tools.execution_engine as engine
+    from config.execution import ChannelNotConfigured
+    try:
+        cancelled = engine.set_kill_switch(_orders_context(), state == "on", by="cli")
+    except ChannelNotConfigured as exc:
+        console.print(f"[danger]{exc}[/danger]")
+        sys.exit(1)
+    console.print(f"Kill switch {state}." + (f" Cancelled plans: {', '.join(map(str, cancelled))}." if cancelled
+                                             else ""))
+
+
+@orders.command("lift-weekly-pause")
+@click.option("--reason", required=True, help="Why the weekly pause is lifted (recorded).")
+def orders_lift_weekly_pause(reason):
+    """Lift the weekly loss pause until next Monday 00:00, with a reason (RF-25, D29)."""
+    import tools.execution_engine as engine
+    from config.execution import ChannelNotConfigured
+    if not reason.strip():
+        console.print("[danger]A reason is required.[/danger]")
+        sys.exit(1)
+    ctx = _orders_context()
+    try:
+        caps = engine.live_caps(ctx)
+    except (ChannelNotConfigured, OSError, ValueError) as exc:
+        console.print(f"[danger]The caps cannot be checked: {exc}[/danger]")
+        sys.exit(1)
+    if caps.reason != "weekly_loss_cap":
+        console.print("[danger]There is no active weekly pause.[/danger]")
+        sys.exit(1)
+    valid_until = engine.lift_weekly_pause(ctx, reason)
+    console.print(f"Weekly pause lifted until {valid_until:%Y-%m-%d %H:%M} (Guatemala).")
+
+
+@orders.command("record-test")
+@click.argument("name")
+@click.option("--notes", required=True, help="What happened in the test.")
+def orders_record_test(name, notes):
+    """Record one of the deliberate stage 2 tests of RF-59."""
+    from core.execution_status import STAGE2_TESTS
+    from tools.execution_store import CONTROL_STAGE2_TEST, append_control
+    if name not in STAGE2_TESTS:
+        console.print(f"[danger]{name!r} is not a stage 2 test. Valid names: {', '.join(STAGE2_TESTS)}[/danger]")
+        sys.exit(1)
+    append_control(CONTROL_STAGE2_TEST, at=_now_gt(), name=name, notes=notes)
+    console.print(f"Stage 2 test {name} recorded.")
+
+
+@orders.command("stage")
+def orders_stage():
+    """The current stage and its criteria, done or pending (RF-59)."""
+    import tools.execution_engine as engine
+    stage = engine.current_stage()
+    console.print(f"Stage {stage.stage}" + ("  (auto mode allowed)" if stage.auto_allowed else ""))
+    for criterion in stage.criteria:
+        mark = "[green]done[/green]" if criterion.done else "[yellow]pending[/yellow]"
+        console.print(f"  {mark}  {criterion.name}  ({criterion.detail})")
+
+
 @cli.command("resolution-report")
 @click.option("--output-dir", default=None,
               help="Folder for the Markdown report (default: reports/ inside ACCOUNTS_DATA_DIR).")
@@ -3084,6 +3167,22 @@ def order_plan_after_save(trade_id):
     return True
 
 
+def order_status_lines(report, timeout_s):
+    """Spec 003 (T43, T45): las líneas de RF-40 de un `OpeningReport`, con su markup."""
+    shown = []
+    if report.offline:
+        shown.append("[bold red]program offline[/bold red]: nothing can be checked or fixed until MetaTrader is "
+                     "back")
+    shown += [f"[bold yellow]{line}[/bold yellow]" for line in report.brakes]
+    shown += report.lines
+    shown += [f"[bold red]alert {a.kind}[/bold red] plan {a.plan_number}: {a.detail} — {a.action}"
+              for a in report.alerts]
+    shown += [f"[dim]{p}[/dim]" for p in report.problems]
+    if not report.complete:
+        shown.append(f"[warning]status check timed out after {timeout_s} s: showing what it had[/warning]")
+    return shown
+
+
 def show_order_status_on_open():
     """Spec 003 (T43, RF-40 a RF-42): antes del menú, una línea por plan u operación abierta, los frenos, las alertas y
     si el programa está fuera de línea. Tiene tiempo máximo (`STATUS_CHECK_TIMEOUT_S`): si se vence muestra lo que
@@ -3099,18 +3198,7 @@ def show_order_status_on_open():
     except Exception as exc:  # noqa: BLE001 -- la verificación nunca impide llegar al menú
         console.print(f"[warning]Order status not checked: {exc}[/warning]")
         return None
-    shown = []
-    if report.offline:
-        shown.append("[bold red]program offline[/bold red]: nothing can be checked or fixed until MetaTrader is "
-                     "back")
-    shown += [f"[bold yellow]{line}[/bold yellow]" for line in report.brakes]
-    shown += report.lines
-    shown += [f"[bold red]alert {a.kind}[/bold red] plan {a.plan_number}: {a.detail} — {a.action}"
-              for a in report.alerts]
-    shown += [f"[dim]{p}[/dim]" for p in report.problems]
-    if not report.complete:
-        shown.append(f"[warning]status check timed out after {CONFIG.status_check_timeout_s} s: showing what it "
-                     f"had[/warning]")
+    shown = order_status_lines(report, CONFIG.status_check_timeout_s)
     if shown:
         console.print(Panel("\n".join(shown), title="Orders (spec 003)", border_style="cyan"))
         ask_manual_intervention_reasons(report)

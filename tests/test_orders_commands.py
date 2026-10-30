@@ -1,0 +1,114 @@
+"""
+tests/test_orders_commands.py — el grupo de comandos `orders` (spec 003, T45; RF-25, RF-40, RF-53, RF-59; plan.md
+§4.1), con `CliRunner`, el programa falso y el registro de control en `tmp_path`.
+"""
+from datetime import datetime, timezone
+from unittest.mock import MagicMock
+
+import pytest
+from click.testing import CliRunner
+
+import cli.main as cli
+from core.execution_status import STAGE2_TESTS
+from tests.test_execution_engine_plan import ANALYSIS, world  # noqa: F401 (fixture)
+from tools.execution_engine import plan_on_save
+from tools.execution_store import CONTROL_STAGE2_TEST, append_control, read_control_log
+
+UTC = timezone.utc
+
+
+@pytest.fixture
+def run(monkeypatch, tmp_path):
+    """Corre `orders ...` sin abrir la cuenta real; el registro de control va a `tmp_path`."""
+    monkeypatch.setattr(cli, "get_active_engine", MagicMock())
+    monkeypatch.setattr("tools.execution_store.ACCOUNTS_DATA_DIR", str(tmp_path / "control"))
+
+    def invoke(*args, ctx=None):
+        if ctx is not None:
+            monkeypatch.setattr(cli, "_orders_context", lambda: ctx)
+        return CliRunner().invoke(cli.cli, ["orders", *args], catch_exceptions=False)
+    invoke.control_dir = str(tmp_path / "control")
+    return invoke
+
+
+def flat(result):
+    return " ".join(result.output.split())
+
+
+def test_status_lists_open_operations(run, world):  # noqa: F811
+    ctx, ea = world(mode="auto")
+    plan_on_save(ANALYSIS, ctx)
+    ea.process_instructions()
+    result = run("status", ctx=ctx)
+    assert result.exit_code == 0 and "001 US500 4998a838 plan 1000001: order filled" in flat(result)
+
+
+def test_status_with_nothing_open(run, world):  # noqa: F811
+    ctx, _ = world(mode="auto")
+    result = run("status", ctx=ctx)
+    assert result.exit_code == 0 and "No open plans or operations." in result.output
+
+
+def test_kill_switch_on_and_off(run, world):  # noqa: F811
+    ctx, _ = world(mode="confirm")
+    plan_on_save(ANALYSIS, ctx)
+    result = run("kill-switch", "on", ctx=ctx)
+    assert result.exit_code == 0 and "Kill switch on. Cancelled plans: 1000001." in flat(result)
+    assert ctx.channel.kill_switch_on()
+    assert run("kill-switch", "off", ctx=ctx).exit_code == 0 and not ctx.channel.kill_switch_on()
+    assert [e["state"] for e in read_control_log(ctx.data_dir)] == ["on", "off"]
+
+
+def test_kill_switch_without_the_channel_fails(run, world):  # noqa: F811
+    ctx, _ = world(channel=False)
+    result = run("kill-switch", "on", ctx=ctx)
+    assert result.exit_code == 1 and "MT5_COMMON_FILES_DIR" in flat(result)
+
+
+def test_kill_switch_needs_on_or_off(run):
+    assert run("kill-switch", "maybe").exit_code == 2
+
+
+def test_lift_without_an_active_pause_fails(run, world):  # noqa: F811
+    ctx, _ = world(mode="auto")
+    result = run("lift-weekly-pause", "--reason", "news", ctx=ctx)
+    assert result.exit_code == 1 and "There is no active weekly pause." in result.output
+    assert read_control_log(ctx.data_dir) == []
+
+
+def test_lift_without_a_reason_fails(run, world):  # noqa: F811
+    ctx, _ = world(mode="auto")
+    assert run("lift-weekly-pause", "--reason", "  ", ctx=ctx).exit_code == 1
+    assert run("lift-weekly-pause", ctx=ctx).exit_code == 2                       # falta la opción
+
+
+def test_lift_an_active_pause(run, world, monkeypatch):  # noqa: F811
+    ctx, _ = world(mode="auto")
+    monkeypatch.setattr("tools.execution_engine.live_caps", lambda c: MagicMock(reason="weekly_loss_cap"))
+    world.clock.now = datetime(2026, 11, 5, 15, 12, tzinfo=UTC)                  # jueves 09:12 en Guatemala
+    result = run("lift-weekly-pause", "--reason", "Reviewed the 4 losses", ctx=ctx)
+    assert result.exit_code == 0 and "Weekly pause lifted until 2026-11-09 00:00 (Guatemala)." in flat(result)
+    assert read_control_log(ctx.data_dir)[0]["reason"] == "Reviewed the 4 losses"
+
+
+def test_record_a_stage_2_test(run):
+    result = run("record-test", "kill_switch", "--notes", "Flag on with an order written: not placed")
+    assert result.exit_code == 0
+    (entry,) = read_control_log(run.control_dir)
+    assert (entry["kind"], entry["name"], entry["notes"]) == ("stage2_test", "kill_switch",
+                                                              "Flag on with an order written: not placed")
+
+
+def test_record_an_unknown_test_fails(run):
+    result = run("record-test", "something_else", "--notes", "x")
+    assert result.exit_code == 1 and "is not a stage 2 test" in flat(result)
+    assert read_control_log(run.control_dir) == []
+
+
+def test_stage_shows_criteria(run):
+    for name in STAGE2_TESTS[:3]:
+        append_control(CONTROL_STAGE2_TEST, at=datetime(2026, 11, 6, 10), data_dir=run.control_dir, name=name,
+                       notes="ok")
+    result = run("stage")
+    assert result.exit_code == 0
+    assert "Stage 0" in result.output and "pending stage 0 prerequisites" in flat(result)

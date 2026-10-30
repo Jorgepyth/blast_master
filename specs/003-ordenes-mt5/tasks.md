@@ -621,9 +621,17 @@
       sigue. 6 tests: con motivo la alerta desaparece y la operación vuelve a `order filled`; con motivo vacío o en
       blanco sigue; el CLI pregunta al abrir y anota solo si hay respuesta. SUITE: `2005 passed, 3 skipped, 511 warnings
       in 111.24s`; `.data/` no existe antes ni después.
-- [ ] T45. Grupo de comandos `orders`: `status`, `kill-switch`, `lift-weekly-pause`, `record-test`, `stage`. (RF-25,
+- [x] T45. Grupo de comandos `orders`: `status`, `kill-switch`, `lift-weekly-pause`, `record-test`, `stage`. (RF-25,
       RF-53, RF-59)
       Hecho cuando: tests con `CliRunner` y los códigos de salida de §4.1 del plan; SUITE en verde.
+      **Hecho 2026-10-30:** `cli/main.py`: grupo `orders` con `status` (las líneas de RF-40 con `run_opening_check`;
+      salida 0), `kill-switch on|off` (`set_kill_switch`; 1 sin `MT5_COMMON_FILES_DIR`), `lift-weekly-pause --reason
+      TEXT` (1 sin motivo o sin una pausa semanal activa según `live_caps`; si la hay, la levanta hasta el lunes),
+      `record-test NAME --notes TEXT` (1 si el nombre no está en `STAGE2_TESTS`; si no, lo anota en el registro de
+      control) y `stage` (etapa y criterios hechos o pendientes; salida 0). `order_status_lines(report, timeout_s)` arma
+      las líneas que comparten la apertura (T43) y `orders status`; `_orders_context()` da el contexto de la cuenta
+      activa. 11 tests con `CliRunner`, el programa falso y el registro de control en `tmp_path` (nunca el `.data/`
+      real). SUITE: `2016 passed, 3 skipped, 511 warnings in 115.20s`; `.data/` no existe antes ni después.
 - [ ] T46. Opción "[O] Orders" en el menú principal, con las mismas acciones. (RF-53, RF-59)
       Hecho cuando: test de navegación del menú hasta el estado y vuelta; SUITE en verde.
 - [ ] T47. Bloqueo de la purga de un análisis con un plan enviado. (RF-49)
