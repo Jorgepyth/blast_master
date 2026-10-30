@@ -18,7 +18,16 @@ from config.execution import ExecutionConfigError, broker_account_from_config, l
 from tests.fakes.fake_ea import FakeEA, candles_from
 from tools.database import init_db
 from tools.execution_channel import FileChannel
-from tools.execution_engine import EngineContext, SavedAnalysis, WindowsClock, plan_on_save
+from tools.execution_engine import (
+    ANXIETY_JUSTIFICATION_FROM,
+    EngineContext,
+    SavedAnalysis,
+    WindowsClock,
+    confirm_plan,
+    decline_plan,
+    expire_confirmation,
+    plan_on_save,
+)
 
 UTC = timezone.utc
 TRADE = "4998a838-0d6a-4f7e-9b0e-6c1e2a7f3b11"
@@ -85,7 +94,15 @@ def world(tmp_path):
         con.close()
         return rows
 
+    def events():
+        con = sqlite3.connect(data / DB)
+        con.row_factory = sqlite3.Row
+        rows = [dict(r) for r in con.execute("SELECT * FROM order_event ORDER BY id")]
+        con.close()
+        return rows
+
     make.plans = plans
+    make.events = events
     make.clock = clock
     return make
 
@@ -167,3 +184,81 @@ def test_commission_must_be_configured(world):
     with pytest.raises(ExecutionConfigError, match="COMMISSION_PER_LOT"):
         plan_on_save(ANALYSIS, ctx)
     assert world.plans() == []
+
+
+# --- T36: modo confirm ------------------------------------------------------------------------------------------------
+
+def later(world, ea, minute, second=0, **status):
+    """Pasa el reloj y el programa escribe un estado fresco."""
+    world.clock.now = datetime(2026, 11, 2, 12, minute, second, tzinfo=UTC) if minute < 60 else \
+        datetime(2026, 11, 2, 13, minute - 60, second, tzinfo=UTC)
+    ea.write_status(**status)
+    ea.candles["US500"] = candles_from(minute_rows(end=world.clock.now.strftime("%H:%M")))
+
+
+def test_confirm_mode_waits_for_the_operator(world):
+    ctx, _ = world(mode="confirm")
+    out = plan_on_save(ANALYSIS, ctx)
+    assert out.reason is None and world.plans()[0]["mode"] == "confirm"
+
+
+def test_confirmation_on_time_recalculates_with_the_new_price(world):
+    """Confirmada a las 12:52 con el precio de venta en 7680.00: entrada 7680.00, unidad 46, primer objetivo 7634 —
+    más allá de 7640, así que las dos mitades van a 7640; el stop y el precio de validación no cambian."""
+    ctx, ea = world(mode="confirm")
+    plan_on_save(ANALYSIS, ctx)
+    later(world, ea, 52, US500__bid="7680.00", US500__ask="7680.50")
+    out = confirm_plan(ANALYSIS, ctx, anxiety_level=2)
+    assert (out.reason, out.entry, out.stop, out.unit, out.tp_a, out.tp_b) == (
+        None, Decimal("7680.00"), Decimal("7726"), Decimal("46.00"), Decimal("7640"), Decimal("7640"))
+    assert out.volume_total == Decimal("2.0")                          # 100 / 46 = 2.17 → múltiplo de 0.2
+    plans = world.plans()
+    assert [(p["kind"], p["reason"]) for p in plans] == [("on_save", None), ("on_confirm", None)]
+    (event,) = world.events()
+    assert (event["plan_number"], event["kind"], event["source"]) == (out.plan_number, "confirmed", "blast_master")
+    assert json.loads(event["payload"]) == {"anxiety_level": 2, "justification": None}
+    assert event["event_uid"].startswith("bm-")
+
+
+def test_confirmation_after_16_minutes_expires(world):
+    ctx, ea = world(mode="confirm")
+    plan_on_save(ANALYSIS, ctx)
+    later(world, ea, 61, 22)                                            # 13:01:22: el guardado fue 12:45:21
+    out = confirm_plan(ANALYSIS, ctx, anxiety_level=2)
+    assert out.reason == "confirmation_expired"
+    assert len(world.plans()) == 1                                      # no recalcula
+    assert [e["kind"] for e in world.events()] == ["confirmation_expired"]
+    expire_confirmation(ANALYSIS, ctx)                                  # al abrir otra vez: no se repite
+    assert len(world.events()) == 1
+
+
+def test_declined_by_the_operator(world):
+    ctx, _ = world(mode="confirm")
+    plan_on_save(ANALYSIS, ctx)
+    assert decline_plan(ANALYSIS, ctx).reason == "declined_by_operator"
+    assert [e["kind"] for e in world.events()] == ["declined_by_operator"]
+
+
+def test_high_anxiety_needs_a_justification_but_does_not_block(world):
+    ctx, ea = world(mode="confirm")
+    plan_on_save(ANALYSIS, ctx)
+    later(world, ea, 50)
+    with pytest.raises(ValueError, match="justification"):
+        confirm_plan(ANALYSIS, ctx, anxiety_level=4, justification="   ")
+    out = confirm_plan(ANALYSIS, ctx, anxiety_level=5, justification="FOMO after a loss, but the plan is the plan")
+    assert out.reason is None
+    assert json.loads(world.events()[-1]["payload"])["anxiety_level"] == 5
+
+
+@pytest.mark.parametrize("level", [0, 6, True, "3"])
+def test_anxiety_level_is_one_to_five(world, level):
+    ctx, ea = world(mode="confirm")
+    plan_on_save(ANALYSIS, ctx)
+    later(world, ea, 50)
+    with pytest.raises(ValueError, match="anxiety"):
+        confirm_plan(ANALYSIS, ctx, anxiety_level=level)
+
+
+def test_same_threshold_as_the_emotional_gate():
+    from cli.main import ANXIETY_GATE_THRESHOLD
+    assert ANXIETY_JUSTIFICATION_FROM == ANXIETY_GATE_THRESHOLD

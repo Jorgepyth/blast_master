@@ -488,9 +488,20 @@
       completo (venta a 7686.00, 2.4 lotes, límite 7692.56) con `suggest_mode`, Choppy, sesión de prueba, retroactivo,
       estado viejo, sin canal, nivel tocado, apagado, reloj sin verificar, comisión faltante. SUITE: `1930 passed, 3
       skipped, 511 warnings in 109.10s`; `.data/` no existe antes ni después.
-- [ ] T36. Camino del modo `confirm`: recálculo al confirmar, vencimiento a los 15 min, rechazo, y la regla del nivel
+- [x] T36. Camino del modo `confirm`: recálculo al confirmar, vencimiento a los 15 min, rechazo, y la regla del nivel
       de ansiedad. (RF-15, RF-16, RF-18)
       Hecho cuando: tests de confirmación a tiempo, a los 16 min y rechazada; SUITE en verde.
+      **Hecho 2026-10-30:** `tools/execution_engine.py`: `confirm_plan(analysis, ctx, *, anxiety_level, justification)`
+      recalcula con el precio de ese momento en un plan `on_confirm` (el stop y el precio de validación salen del
+      análisis, así que no cambian) y, sin motivo, registra el evento `confirmed` con el nivel de ansiedad y la
+      justificación (para la fila del Tactical Audit, T49); pasada la ventana desde el guardado, `expire_confirmation`
+      registra `confirmation_expired` una sola vez y no recalcula; `decline_plan` registra `declined_by_operator`;
+      `check_anxiety`: 1 a 5, desde `ANXIETY_JUSTIFICATION_FROM` = 4 (el mismo umbral que
+      `cli/main.ANXIETY_GATE_THRESHOLD`, comprobado por un test) la justificación es obligatoria, sin bloquear.
+      `record_event` (`bm-<uuid4>`) y `latest_plan`. El envío lo agrega T37. 10 tests nuevos: espera en `confirm`,
+      confirmación a las 12:52 con precio nuevo (entrada 7680.00, unidad 46, las dos mitades a 7640, 2.0 lotes), a los
+      16 min, rechazada, ansiedad alta con y sin justificación, niveles inválidos y el umbral. SUITE: `1940 passed, 3
+      skipped, 511 warnings in 108.43s`; `.data/` no existe antes ni después.
 - [ ] T37. Envío: escribir la orden, registrar `sent`, y reintentar dentro de la ventana ante `stale_data`,
       `spread_too_wide` y `broker_rejected`. (RF-19, RF-21, RF-33)
       Hecho cuando: tests con el programa falso que responde datos viejos y después frescos; SUITE en verde.

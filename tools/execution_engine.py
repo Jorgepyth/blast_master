@@ -26,6 +26,13 @@ al programa se saltean cuando ya hay un motivo. En `suggest`, sin otro motivo, `
 en `order_plan` (`tools/execution_store.insert_plan`). La comisión por lote es obligatoria fuera de `off`
 (`ExecutionConfigError`): se carga en la Etapa 0. Las horas de la DB son de Guatemala sin zona; las reglas trabajan en
 UTC con zona.
+
+T36: el modo `confirm` (RF-15, RF-16, RF-18). `confirm_plan` recalcula todo con el precio de ese momento en un plan
+nuevo (`on_confirm`); el stop y el precio de validación no cambian porque salen del análisis. Pasados
+`CONFIRM_WINDOW_MIN` desde el guardado registra `confirmation_expired` y no calcula. Pide el nivel de ansiedad (1 a 5);
+desde `ANXIETY_JUSTIFICATION_FROM` (4, el mismo umbral que `cli/main.ANXIETY_GATE_THRESHOLD`) la justificación es
+obligatoria, sin bloquear el envío; los dos quedan en un evento `confirmed` del plan, para la fila del Tactical Audit
+(T49). `decline_plan` registra `declined_by_operator`. Los eventos de blast_master llevan `event_uid` `bm-<uuid4>`.
 """
 import json
 import logging
@@ -33,6 +40,7 @@ import os
 import re
 import subprocess
 import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -49,10 +57,12 @@ from core.execution_rules import REASON_CLOCK_NOT_VERIFIED, REASON_SYMBOL_NOT_VE
 from core.outcome_metrics import analysis_anchor
 from tools.auto_resolution import bank_clock_reason
 from tools.execution_channel import AccountStatus, Channel, ChannelFileError, RequestFailed, ResponseTimeout
+from tools.database import OrderEvent, OrderPlan
 from tools.execution_store import (
     CONTROL_WEEKLY_PAUSE_LIFTED,
     closed_trades,
     exposed_analyses,
+    insert_event,
     insert_plan,
     read_accounts,
     read_control_log,
@@ -385,3 +395,72 @@ def plan_on_save(analysis: SavedAnalysis, ctx: EngineContext) -> Optional[PlanOu
     if mode == "suggest":
         outcome.fail(REASON_SUGGEST_MODE)
     return save_plan(outcome, analysis, ctx, kind="on_save")
+
+
+# --- T36: modo confirm (RF-15, RF-16, RF-18) --------------------------------------------------------------------------
+
+ANXIETY_JUSTIFICATION_FROM = 4
+EVENT_CONFIRMED = "confirmed"
+EVENT_CONFIRMATION_EXPIRED = "confirmation_expired"
+EVENT_DECLINED = "declined_by_operator"
+
+
+def record_event(ctx: EngineContext, plan_number: int, trade_id: str, kind: str, *, half: Optional[str] = None,
+                 payload: Optional[Mapping[str, Any]] = None) -> None:
+    """Un evento de blast_master en `order_event`."""
+    insert_event(ctx.session, event_uid=f"bm-{uuid.uuid4()}", plan_number=plan_number, trade_id=trade_id,
+                 source="blast_master", kind=kind, at_utc=ctx.clock(), half=half, payload=payload)
+
+
+def latest_plan(ctx: EngineContext, trade_id: str) -> Optional[OrderPlan]:
+    return (ctx.session.query(OrderPlan).filter(OrderPlan.trade_id == trade_id).order_by(OrderPlan.id.desc())
+            .first())
+
+
+def confirmation_deadline(analysis: SavedAnalysis, cfg: ExecutionConfig) -> datetime:
+    """Guardado + `CONFIRM_WINDOW_MIN`, en UTC (RF-16)."""
+    return gt_to_utc(analysis.created_at) + timedelta(minutes=cfg.confirm_window_min)
+
+
+def _close_waiting_plan(ctx: EngineContext, analysis: SavedAnalysis, kind: str) -> PlanOutcome:
+    plan = latest_plan(ctx, analysis.trade_id)
+    if plan is None:
+        raise ValueError(f"analysis {analysis.trade_id} has no plan to close")
+    already = ctx.session.query(OrderEvent).filter(OrderEvent.trade_id == analysis.trade_id,
+                                                   OrderEvent.kind.in_((EVENT_CONFIRMATION_EXPIRED, EVENT_DECLINED)))
+    if already.first() is None:
+        record_event(ctx, plan.plan_number, analysis.trade_id, kind)
+    return PlanOutcome(mode="confirm", reason=kind, plan_number=plan.plan_number)
+
+
+def expire_confirmation(analysis: SavedAnalysis, ctx: EngineContext) -> PlanOutcome:
+    """Cierra un plan que esperaba confirmación con `confirmation_expired` (RF-16, RF-42)."""
+    return _close_waiting_plan(ctx, analysis, EVENT_CONFIRMATION_EXPIRED)
+
+
+def decline_plan(analysis: SavedAnalysis, ctx: EngineContext) -> PlanOutcome:
+    """El operador rechazó el plan (RF-16)."""
+    return _close_waiting_plan(ctx, analysis, EVENT_DECLINED)
+
+
+def check_anxiety(anxiety_level: int, justification: Optional[str]) -> Optional[str]:
+    """El nivel de ansiedad (1 a 5) y, desde 4, la justificación obligatoria (RF-18). Devuelve la justificación."""
+    if isinstance(anxiety_level, bool) or not isinstance(anxiety_level, int) or not 1 <= anxiety_level <= 5:
+        raise ValueError(f"anxiety level {anxiety_level!r} must be 1 to 5")
+    text = (justification or "").strip()
+    if anxiety_level >= ANXIETY_JUSTIFICATION_FROM and not text:
+        raise ValueError(f"anxiety level {anxiety_level} needs a justification (RF-18)")
+    return text or None
+
+
+def confirm_plan(analysis: SavedAnalysis, ctx: EngineContext, *, anxiety_level: int,
+                 justification: Optional[str] = None) -> PlanOutcome:
+    """El operador confirmó: recalcula con el precio de ahora y deja el plan listo para enviar (RF-15)."""
+    if ctx.clock() > confirmation_deadline(analysis, ctx.cfg):
+        return expire_confirmation(analysis, ctx)
+    justification = check_anxiety(anxiety_level, justification)
+    outcome = save_plan(compute_plan(analysis, ctx, mode="confirm"), analysis, ctx, kind="on_confirm")
+    if outcome.reason is None:
+        record_event(ctx, outcome.plan_number, analysis.trade_id, EVENT_CONFIRMED,
+                     payload={"anxiety_level": anxiety_level, "justification": justification})
+    return outcome
