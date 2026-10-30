@@ -391,9 +391,26 @@
 
 ## F. Estado y resultados
 
-- [ ] T30. `core/execution_status`: máquina de estados de §3.6 del plan, con `instruction_expired`,
+- [x] T30. `core/execution_status`: máquina de estados de §3.6 del plan, con `instruction_expired`,
       `confirmation_expired` y `program offline`. (RF-40, RF-42)
       Hecho cuando: un test por cada estado de la tabla de RF-40; SUITE en verde.
+      **Hecho 2026-10-30:** `core/execution_status.py:analysis_state(plans, events, *, now_utc, cfg,
+      has_position_or_deal, missing_protection, reconciled)` → `OperationState(trade_id, plan_number, label, exposed,
+      closed, needs_reason, closed_at_utc)`, plegando todos los planes de un análisis (al guardar, al confirmar,
+      reintentos) y sus eventos en orden. Con un plan enviado como último manda su operación: `order sent` (vence a `not
+      sent: instruction_expired` a los 60 + 10 s sin respuesta, posición ni transacción), `order set`, `order filled`,
+      `1R reached & new SL set` / `but SL not moved`, `incomplete`, `missing SL/TP`, `manual intervention: reason
+      needed` (hasta un `manual_reason`), cierres `target`/`stop`/`breakeven`, `breakeven missed`, `stop out`,
+      `unreconciled` después de `UNRECONCILED_AFTER_H`; `not_placed` del programa y el rechazo doble del broker son `not
+      sent: <motivo>`. Sin envío manda el último plan: `not sent: <motivo>`, o, si no hay motivo o es reintentable
+      (`stale_data`, `spread_too_wide`, `broker_rejected`) y queda ventana, `awaiting confirmation (N min left)` en
+      `confirm`. Agregados fuera de la tabla de RF-40, documentados: `awaiting send (N min left)` (lo mismo en `auto`),
+      `closed: manual`, `closed: protection failed`. `exposed` alimenta la exposición de T26. Líneas aparte:
+      `program_offline` (más de `DATA_MAX_AGE_S`) y `brake_lines` (apagado, tope diario, pausa semanal). Nombres de los
+      eventos fijados en el módulo (`sent`, `placed`, `filled`, `rejected`, `not_placed`, `first_target`, `sl_to_entry`,
+      `breakeven_missed`, `protection_failed`, `stop`, `final_target`, `stop_out`, `manual_intervention`,
+      `manual_reason`, `confirmation_expired`, `declined_by_operator`). 42 tests, uno o más por estado de la tabla.
+      SUITE: `1874 passed, 3 skipped, 511 warnings in 87.93s`; `.data/` no existe antes ni después.
 - [ ] T31. Alertas de reglas incumplidas: sin stop u objetivo, mitad B fuera de la entrada después del primer
       objetivo, más de una operación por análisis, riesgo por encima del tope. (RF-41)
       Hecho cuando: un test por alerta; SUITE en verde.
