@@ -30,7 +30,9 @@ T15: el estado (`status.txt`, RF-38) se lee como `AccountStatus`, con un `Symbol
 `<símbolo>.<dato>`, separadas por el último punto: un símbolo puede tener puntos). Un dato que falta queda en `None` y
 lo juzgan las reglas (T24); un número o una hora ilegible es `malformed`. `server_utc_offset_s` (T22) es la hora del
 servidor del broker menos UTC, en segundos, medida en vivo por el programa; con ella se leen las sesiones, que vienen
-en hora del servidor como las informa MetaTrader. `symbols.txt` lleva los activos que el
+en hora del servidor como las informa MetaTrader. Las posiciones abiertas propias del programa (T31) van como
+`position.<n>.<dato>` (`ticket`, `magic`, `symbol`, `side`, `volume`, `price_open`, `sl`, `tp`; un stop u objetivo
+`0` es "sin poner", como en MetaTrader). `symbols.txt` lleva los activos que el
 programa informa y puede operar, en una sola clave separada por comas. `python -m tools.execution_channel status`
 muestra el estado con su edad, sin abrir blast_master; sale con 1 si el canal no está configurado o no hay estado.
 
@@ -355,6 +357,19 @@ class SymbolStatus:
 
 
 @dataclass(frozen=True)
+class PositionStatus:
+    """Una posición abierta propia del programa automático (T31)."""
+    ticket: int
+    magic: int
+    symbol: str
+    side: str
+    volume: Decimal
+    price_open: Decimal
+    sl: Optional[Decimal]          # None si no tiene (MetaTrader informa 0)
+    tp: Optional[Decimal]
+
+
+@dataclass(frozen=True)
 class AccountStatus:
     written_utc: Optional[datetime]
     account_login: Optional[str]
@@ -368,6 +383,7 @@ class AccountStatus:
     server_utc_offset_s: Optional[int] = None    # hora del servidor − UTC, en vivo (T22)
     symbols: Mapping[str, SymbolStatus] = field(default_factory=dict)
     extra: Mapping[str, str] = field(default_factory=dict)   # claves que esta versión no interpreta
+    positions: Sequence[PositionStatus] = ()
 
     def age_seconds(self, now_utc: datetime) -> Optional[float]:
         return None if self.written_utc is None else (now_utc - self.written_utc).total_seconds()
@@ -382,9 +398,13 @@ def parse_status(fields: Mapping[str, str]) -> AccountStatus:
     extra: Dict[str, str] = {}
     known = set(_ACCOUNT_TEXT) | {"written_utc", "balance", "terminal_trade_allowed", "ea_trade_allowed",
                                   "server_utc_offset_s"}
+    positions_raw: Dict[str, Dict[str, str]] = {}
     for key, value in fields.items():
         symbol, dot, name = key.rpartition(".")
-        if dot and name in _SYMBOL_FIELDS and _SYMBOL.match(symbol):
+        if key.startswith("position."):
+            _, n, name = (key.split(".", 2) + ["", ""])[:3]
+            positions_raw.setdefault(n, {})[name] = value
+        elif dot and name in _SYMBOL_FIELDS and _SYMBOL.match(symbol):
             per_symbol.setdefault(symbol, {})[name] = value
         elif key not in known:
             extra[key] = value
@@ -396,6 +416,7 @@ def parse_status(fields: Mapping[str, str]) -> AccountStatus:
                                        sessions=values.get("sessions"), **numbers)
     written = fields.get("written_utc")
     return AccountStatus(
+        positions=_parse_positions(positions_raw),
         written_utc=None if written is None else parse_utc(written),
         **{key: fields.get(key) for key in _ACCOUNT_TEXT},
         balance=_number("balance", fields.get("balance")),
@@ -403,6 +424,28 @@ def parse_status(fields: Mapping[str, str]) -> AccountStatus:
         ea_trade_allowed=_flag("ea_trade_allowed", fields.get("ea_trade_allowed")),
         server_utc_offset_s=_integer("server_utc_offset_s", fields.get("server_utc_offset_s")),
         symbols=symbols, extra=extra)
+
+
+_POSITION_FIELDS = ("ticket", "magic", "symbol", "side", "volume", "price_open", "sl", "tp")
+
+
+def _parse_positions(raw: Mapping[str, Mapping[str, str]]) -> List[PositionStatus]:
+    count = len(raw)
+    if set(raw) != {str(n) for n in range(1, count + 1)}:
+        raise ChannelFileError(ERROR_MALFORMED, "position keys must be position.<1..n>.<field>")
+    positions = []
+    for n in range(1, count + 1):
+        values = raw[str(n)]
+        if set(values) != set(_POSITION_FIELDS) or values["side"] not in SIDES:
+            raise ChannelFileError(ERROR_MALFORMED, f"position.{n} needs {', '.join(_POSITION_FIELDS)}")
+        sl, tp = (_number(f"position.{n}.{k}", values[k]) for k in ("sl", "tp"))
+        positions.append(PositionStatus(
+            ticket=_integer(f"position.{n}.ticket", values["ticket"]),
+            magic=_integer(f"position.{n}.magic", values["magic"]), symbol=values["symbol"], side=values["side"],
+            volume=_number(f"position.{n}.volume", values["volume"]),
+            price_open=_number(f"position.{n}.price_open", values["price_open"]),
+            sl=sl or None, tp=tp or None))
+    return positions
 
 
 def symbols_fields(symbols: Iterable[str], *, written_utc: datetime) -> Dict[str, Value]:

@@ -829,3 +829,22 @@ def test_status_server_offset():
     assert parse_status({}).server_utc_offset_s is None
     with pytest.raises(ChannelFileError):
         parse_status({"server_utc_offset_s": "7200.5"})
+
+
+def test_status_positions():
+    fields = {"position.1.ticket": "9876544", "position.1.magic": "300310000421", "position.1.symbol": "US500",
+              "position.1.side": "sell", "position.1.volume": "0.1", "position.1.price_open": "7685.80",
+              "position.1.sl": "7726.00", "position.1.tp": "0"}
+    (position,) = parse_status(fields).positions
+    assert (position.ticket, position.magic, position.side, position.sl, position.tp) == (
+        9876544, 300310000421, "sell", Decimal("7726.00"), None)
+    assert parse_status({}).positions == []
+
+
+@pytest.mark.parametrize("fields", [
+    {"position.2.ticket": "1"},                                   # numeración que no empieza en 1
+    {"position.1.ticket": "1"},                                   # faltan datos
+])
+def test_bad_status_positions(fields):
+    with pytest.raises(ChannelFileError):
+        parse_status(fields)

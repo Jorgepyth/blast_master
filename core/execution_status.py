@@ -20,13 +20,24 @@ puede tener varios planes (al guardar, al confirmar y en cada reintento, plan §
   `not sent: confirmation_expired` (RF-42).
 Cierres que la tabla no nombra: `closed: manual` (cerrada a mano, con el motivo ya dado) y `closed: protection failed`
 (RF-29). Los frenos y `program offline` son líneas aparte, no estados de un plan (`brake_lines`, `program_offline`).
+
+T31: alertas de reglas incumplidas (RF-41, RF-30, RF-31), sobre las posiciones abiertas propias que informa el programa
+(`position.<n>.*` del estado) y los datos de cada plan. Cada alerta dice qué hizo o va a hacer el programa; con el
+programa caído, que la corrección queda pendiente hasta que MetaTrader vuelva:
+- `missing_sl_tp`: una posición sin stop u objetivo (el programa la cierra si no queda protegida, RF-29);
+- `b_stop_not_at_entry`: la mitad A ya cerró en su primer objetivo y el stop de la B no está en su precio de entrada
+  (el programa lo mueve, o cierra la B a mercado si el precio ya pasó la entrada, RF-30);
+- `more_than_one_operation`: posiciones abiertas de más de un plan del mismo análisis (RF-27);
+- `risk_above_cap`: el riesgo real de las posiciones de un plan (distancia de la entrada real al stop × volumen ×
+  contrato + comisión) pasa `RISK_PCT` del balance usado (se mantiene abierta y se registra, RF-31, D21).
 """
 import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Protocol, Sequence, Tuple
 
-from config.execution import ExecutionConfig
+from config.execution import ExecutionConfig, decode_magic, is_own_magic
 
 # Eventos (order_event.kind; plan §2.1). Los de blast_master y los del programa automático.
 SENT = "sent"
@@ -238,3 +249,94 @@ def brake_lines(*, kill_switch_on: bool, caps_reason: Optional[str]) -> List[str
     elif caps_reason == "weekly_loss_cap":
         lines.append(LABEL_WEEKLY_CAP)
     return lines
+
+
+# --- T31: alertas de reglas incumplidas (RF-41) -----------------------------------------------------------------------
+
+ALERT_MISSING_SL_TP = "missing_sl_tp"
+ALERT_B_STOP_NOT_AT_ENTRY = "b_stop_not_at_entry"
+ALERT_MORE_THAN_ONE_OPERATION = "more_than_one_operation"
+ALERT_RISK_ABOVE_CAP = "risk_above_cap"
+
+_ACTIONS = {
+    ALERT_MISSING_SL_TP: "the program closes the position if it is not protected within PROTECTION_TIMEOUT_S (RF-29)",
+    ALERT_B_STOP_NOT_AT_ENTRY: "the program moves the stop of half B to its entry, or closes half B at market if the "
+                               "price already crossed it (RF-30)",
+    ALERT_MORE_THAN_ONE_OPERATION: "only one operation per analysis is allowed; review the account (RF-27)",
+    ALERT_RISK_ABOVE_CAP: "kept open and recorded (RF-31, D21)",
+}
+OFFLINE_ACTION = "pending until MetaTrader is back: the program is offline"
+
+
+class OpenPosition(Protocol):
+    ticket: int
+    magic: int
+    volume: Decimal
+    price_open: Decimal
+    sl: Optional[Decimal]
+    tp: Optional[Decimal]
+
+
+@dataclass(frozen=True)
+class PlanFacts:
+    """Lo que las alertas necesitan de un plan enviado."""
+    plan_number: int
+    trade_id: str
+    balance_used: Decimal
+    risk_pct: Decimal
+    contract_size: Decimal
+    commission_per_lot: Decimal
+    first_target_hit: bool         # la mitad A cerró en su primer objetivo (evento first_target)
+
+
+@dataclass(frozen=True)
+class Alert:
+    kind: str
+    plan_number: Optional[int]
+    trade_id: Optional[str]
+    detail: str
+    action: str
+
+
+def rule_alerts(positions: Sequence[OpenPosition], plans: Mapping[int, PlanFacts], *, offline: bool) -> List[Alert]:
+    """Las alertas de RF-41 para las posiciones abiertas propias."""
+    alerts: List[Alert] = []
+    by_plan: Dict[int, List[Tuple[str, OpenPosition]]] = {}
+    for position in positions:
+        if not is_own_magic(position.magic):
+            continue
+        try:
+            plan_number, half = decode_magic(position.magic)
+        except ValueError:
+            continue
+        by_plan.setdefault(plan_number, []).append((half, position))
+
+    def add(kind: str, plan: Optional[PlanFacts], plan_number: Optional[int], detail: str) -> None:
+        alerts.append(Alert(kind, plan_number, plan.trade_id if plan else None, detail,
+                            OFFLINE_ACTION if offline else _ACTIONS[kind]))
+
+    by_trade: Dict[str, List[int]] = {}
+    for plan_number, halves in sorted(by_plan.items()):
+        plan = plans.get(plan_number)
+        for half, position in halves:
+            if position.sl is None or position.tp is None:
+                missing = " and ".join(name for name, value in (("stop", position.sl), ("target", position.tp))
+                                       if value is None)
+                add(ALERT_MISSING_SL_TP, plan, plan_number, f"half {half} (ticket {position.ticket}) has no {missing}")
+            if half == "B" and plan is not None and plan.first_target_hit and position.sl != position.price_open:
+                add(ALERT_B_STOP_NOT_AT_ENTRY, plan, plan_number,
+                    f"half B stop {position.sl}, entry {position.price_open}")
+        if plan is None:
+            continue
+        by_trade.setdefault(plan.trade_id, []).append(plan_number)
+        risk = sum((abs(p.price_open - p.sl) * p.volume * plan.contract_size + plan.commission_per_lot * p.volume
+                    for _, p in halves if p.sl is not None), Decimal("0"))
+        cap = plan.balance_used * plan.risk_pct / 100
+        if risk > cap:
+            add(ALERT_RISK_ABOVE_CAP, plan, plan_number, f"risk {risk} above {cap}")
+    for trade_id, plan_numbers in sorted(by_trade.items()):
+        if len(plan_numbers) > 1:
+            plan = plans[plan_numbers[0]]
+            add(ALERT_MORE_THAN_ONE_OPERATION, plan, None,
+                f"analysis {trade_id[:8]} has open positions of plans {', '.join(map(str, plan_numbers))}")
+    return alerts

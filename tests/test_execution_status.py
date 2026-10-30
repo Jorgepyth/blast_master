@@ -6,12 +6,18 @@ T30: un test por cada estado de la tabla de RF-40. Ejemplo: la venta de US500 de
 12:45:21 UTC.
 """
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any, Mapping, NamedTuple, Optional
 
 import pytest
 
-from config.execution import load_execution_config
+from config.execution import load_execution_config, magic_for
 from core.execution_status import (
+    ALERT_B_STOP_NOT_AT_ENTRY,
+    ALERT_MISSING_SL_TP,
+    ALERT_MORE_THAN_ONE_OPERATION,
+    ALERT_RISK_ABOVE_CAP,
+    OFFLINE_ACTION,
     LABEL_1R_NOT_MOVED,
     LABEL_1R_SET,
     LABEL_BREAKEVEN_MISSED,
@@ -31,11 +37,14 @@ from core.execution_status import (
     LABEL_STOP_OUT,
     LABEL_UNRECONCILED,
     LABEL_WEEKLY_CAP,
+    PlanFacts,
     PlanRecord,
     analysis_state,
     brake_lines,
     program_offline,
+    rule_alerts,
 )
+from tools.execution_channel import PositionStatus
 
 UTC = timezone.utc
 CFG = load_execution_config({})
@@ -253,3 +262,83 @@ def test_brake_lines(kill, caps, lines):
 def test_needs_a_plan():
     with pytest.raises(ValueError):
         analysis_state([], [], now_utc=t(0), cfg=CFG)
+
+
+# --- T31: alertas de reglas incumplidas -------------------------------------------------------------------------------
+
+def facts(number=1000042, trade=TRADE, first_target_hit=False):
+    """US500: balance usado 10 000, riesgo 1% (100), contrato 1, sin comisión."""
+    return PlanFacts(plan_number=number, trade_id=trade, balance_used=Decimal("10000"), risk_pct=Decimal("1.0"),
+                     contract_size=Decimal("1"), commission_per_lot=Decimal("0"), first_target_hit=first_target_hit)
+
+
+def pos(half, plan_number=1000042, price="7686.0", sl="7726.0", tp="7646.0", volume="1.2", ticket=None):
+    return PositionStatus(ticket=ticket or (1 if half == "A" else 2), magic=magic_for(plan_number, half),
+                          symbol="US500", side="sell", volume=Decimal(volume), price_open=Decimal(price),
+                          sl=None if sl is None else Decimal(sl), tp=None if tp is None else Decimal(tp))
+
+
+PLANS = {1000042: facts()}
+
+
+def kinds(alerts):
+    return [(a.kind, a.plan_number) for a in alerts]
+
+
+def test_healthy_operation_has_no_alerts():
+    """Venta de 2.4 lotes (dos mitades de 1.2) a 7686.0 con stop 7726.0: riesgo 40 × 2.4 = 96, debajo de 100."""
+    assert rule_alerts([pos("A"), pos("B", tp="7640.0")], PLANS, offline=False) == []
+
+
+@pytest.mark.parametrize("sl, tp, missing", [(None, "7646.0", "stop"), ("7726.0", None, "target"),
+                                             (None, None, "stop and target")])
+def test_position_without_stop_or_target(sl, tp, missing):
+    alerts = rule_alerts([pos("A", sl=sl, tp=tp), pos("B")], PLANS, offline=False)
+    assert kinds(alerts) == [(ALERT_MISSING_SL_TP, 1000042)]
+    assert f"has no {missing}" in alerts[0].detail and "PROTECTION_TIMEOUT_S" in alerts[0].action
+
+
+def test_half_b_stop_not_moved_after_the_first_target():
+    plans = {1000042: facts(first_target_hit=True)}
+    alerts = rule_alerts([pos("B", tp="7640.0")], plans, offline=False)
+    assert kinds(alerts) == [(ALERT_B_STOP_NOT_AT_ENTRY, 1000042)]
+    assert "moves the stop of half B" in alerts[0].action
+    moved = rule_alerts([pos("B", sl="7686.0", tp="7640.0")], plans, offline=False)
+    assert moved == []
+
+
+def test_more_than_one_operation_per_analysis():
+    plans = {1000042: facts(), 1000043: facts(1000043)}
+    alerts = rule_alerts([pos("A"), pos("B"), pos("A", 1000043, ticket=3)], plans, offline=False)
+    assert kinds(alerts) == [(ALERT_MORE_THAN_ONE_OPERATION, None)]
+    assert "1000042, 1000043" in alerts[0].detail
+
+
+def test_risk_above_the_cap_after_slippage():
+    """Llenada 1.0 punto peor (7685.0): 41 × 2.4 = 98.4, todavía debajo; con 3 lotes, 41 × 3 = 123, encima."""
+    assert rule_alerts([pos("A", price="7685.0"), pos("B", price="7685.0")], PLANS, offline=False) == []
+    alerts = rule_alerts([pos("A", price="7685.0", volume="1.5"), pos("B", price="7685.0", volume="1.5")], PLANS,
+                         offline=False)
+    assert kinds(alerts) == [(ALERT_RISK_ABOVE_CAP, 1000042)] and "kept open" in alerts[0].action
+
+
+def test_commission_counts_in_the_risk():
+    plans = {1000042: PlanFacts(1000042, TRADE, Decimal("10000"), Decimal("1.0"), Decimal("1"), Decimal("5"), False)}
+    alerts = rule_alerts([pos("A"), pos("B")], plans, offline=False)          # 96 + 5 × 2.4 = 108
+    assert kinds(alerts) == [(ALERT_RISK_ABOVE_CAP, 1000042)]
+
+
+def test_offline_program_leaves_the_fix_pending():
+    alerts = rule_alerts([pos("A", sl=None), pos("B")], PLANS, offline=True)
+    assert alerts[0].action == OFFLINE_ACTION
+
+
+def test_foreign_positions_are_ignored():
+    foreign = PositionStatus(ticket=9, magic=12345, symbol="US500", side="buy", volume=Decimal("1"),
+                             price_open=Decimal("1"), sl=None, tp=None)
+    assert rule_alerts([foreign], PLANS, offline=False) == []
+
+
+def test_position_of_an_unknown_plan_still_checks_protection():
+    alerts = rule_alerts([pos("A", plan_number=1000099, sl=None)], PLANS, offline=False)
+    assert kinds(alerts) == [(ALERT_MISSING_SL_TP, 1000099)] and alerts[0].trade_id is None

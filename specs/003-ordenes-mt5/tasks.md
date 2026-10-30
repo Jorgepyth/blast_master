@@ -411,9 +411,20 @@
       `breakeven_missed`, `protection_failed`, `stop`, `final_target`, `stop_out`, `manual_intervention`,
       `manual_reason`, `confirmation_expired`, `declined_by_operator`). 42 tests, uno o más por estado de la tabla.
       SUITE: `1874 passed, 3 skipped, 511 warnings in 87.93s`; `.data/` no existe antes ni después.
-- [ ] T31. Alertas de reglas incumplidas: sin stop u objetivo, mitad B fuera de la entrada después del primer
+- [x] T31. Alertas de reglas incumplidas: sin stop u objetivo, mitad B fuera de la entrada después del primer
       objetivo, más de una operación por análisis, riesgo por encima del tope. (RF-41)
       Hecho cuando: un test por alerta; SUITE en verde.
+      **Hecho 2026-10-30:** `core/execution_status.py:rule_alerts(positions, plans, *, offline)` → `Alert(kind,
+      plan_number, trade_id, detail, action)` sobre las posiciones abiertas propias (por número mágico) y `PlanFacts` de
+      cada plan: `missing_sl_tp` (sin stop u objetivo), `b_stop_not_at_entry` (la A cerró en su primer objetivo y el
+      stop de la B no está en su entrada), `more_than_one_operation` (posiciones de más de un plan de un análisis) y
+      `risk_above_cap` (distancia real al stop × volumen × contrato + comisión por encima de `RISK_PCT` del balance
+      usado; se mantiene abierta, D21). Cada alerta dice qué hace el programa; con el programa caído, que queda
+      pendiente. Agregado de protocolo: el estado trae las posiciones abiertas propias como `position.<n>.<dato>`
+      (`ticket`, `magic`, `symbol`, `side`, `volume`, `price_open`, `sl`, `tp`; `0` es sin poner), leídas en
+      `AccountStatus.positions`. 15 tests (uno o más por alerta, comisión, programa caído, posiciones ajenas o de un
+      plan desconocido, lectura de posiciones). SUITE: `1888 passed, 3 skipped, 511 warnings in 104.49s`; `.data/` no
+      existe antes ni después.
 - [ ] T32. Criterios de las etapas y bloqueo del modo `auto`. Función pura sobre los conteos que recibe; los conteos
       reales de órdenes conciliadas llegan con T49. (RF-59, RF-60)
       Hecho cuando: tests con los criterios de la Etapa 2 incompletos (`auto` trabaja como `confirm`) y completos;
