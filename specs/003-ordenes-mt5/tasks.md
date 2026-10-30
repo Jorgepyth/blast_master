@@ -378,9 +378,16 @@
       reintento bloquea el siguiente). Devuelve qué encontró. 15 tests de plan §3.5, entre ellos el escenario de la
       revisión 2: mitad A llenada sin evento anotado y B rechazada, que bloquea por la transacción, aun con los dos
       rechazos anotados. SUITE: `1823 passed, 3 skipped, 511 warnings in 172.23s`; `.data/` no existe antes ni después.
-- [ ] T29. Elegibilidad: sesión de prueba fuera de `REAL_ACCOUNTS` (`test_session`) y análisis retroactivo
+- [x] T29. Elegibilidad: sesión de prueba fuera de `REAL_ACCOUNTS` (`test_session`) y análisis retroactivo
       (`backdated`). (RF-2, RF-3)
       Hecho cuando: tests con una sesión de prueba, un retroactivo y un análisis normal; SUITE en verde.
+      **Hecho 2026-10-30:** `core/execution_rules.py:eligibility_reason(*, account_key, db_filename, is_backdated,
+      real_accounts)`: la cuenta es real solo si su clave está en `REAL_ACCOUNTS` y su archivo de DB es el de esa clave
+      (una sesión de prueba que comparta clave con una real tampoco envía); si no, `test_session`. Un retroactivo o un
+      clon con hora tipeada (los dos quedan con `is_backdated`, `cli/main.py:3603`) es `backdated`; sin el dato, también
+      (lado seguro). La sesión de prueba manda sobre el retroactivo. 9 tests: análisis normal, sesión de prueba con
+      clave libre y con clave real y otro archivo, faltantes, retroactivo y la configuración real. SUITE: `1832 passed,
+      3 skipped, 511 warnings in 143.92s`; `.data/` no existe antes ni después.
 
 ## F. Estado y resultados
 

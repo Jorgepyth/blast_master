@@ -60,6 +60,11 @@ con su número mágico, o un evento `placed` o `filled`, o un `sent` sin el rech
 única excepción es ese rechazo doble sin transacción ni posición. Así, una mitad llenada cuyo evento no se llegó a
 anotar (revisión 2) igual bloquea: su transacción está en el historial. El motivo es `already_processed`, el código de
 la tabla de la spec para una orden ya procesada.
+
+T29: elegibilidad (RF-2, RF-3, D35, D36). Una cuenta es real solo si su clave está en `REAL_ACCOUNTS` y su archivo de
+DB es el de esa clave: así una sesión de prueba nunca envía, aunque comparta clave con una real. Si no, `test_session`
+(el plan se calcula y se muestra, nunca se envía). Un análisis retroactivo o un clon con hora tipeada (los dos quedan con
+`is_backdated`, `cli/main.py`) es `backdated`.
 """
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -84,6 +89,8 @@ REASON_MAX_EXPOSURE = "max_exposure"
 REASON_DAILY_LOSS_CAP = "daily_loss_cap"
 REASON_WEEKLY_LOSS_CAP = "weekly_loss_cap"
 REASON_ALREADY_PROCESSED = "already_processed"
+REASON_TEST_SESSION = "test_session"
+REASON_BACKDATED = "backdated"
 GUATEMALA = timezone(timedelta(hours=-6))      # sin horario de verano
 DEMO_TRADE_MODE = "demo"
 ACCOUNT_CURRENCY = "USD"
@@ -413,3 +420,15 @@ def duplicate_check(own_plans: Iterable[int], *, anchor_utc: datetime, events: I
         elif "sent" in kinds and {e.half for e in plan_events if e.kind == "rejected"} != {"A", "B"}:
             found.append(f"plan {plan} was sent and not rejected on both halves")
     return Check(REASON_ALREADY_PROCESSED if found else None, tuple(found))
+
+
+# --- T29: elegibilidad (RF-2, RF-3) -----------------------------------------------------------------------------------
+
+def eligibility_reason(*, account_key: Optional[str], db_filename: Optional[str], is_backdated: Optional[bool],
+                       real_accounts: Mapping[str, str]) -> Optional[str]:
+    """`test_session`, `backdated` o `None`. `real_accounts`: `REAL_ACCOUNTS` (clave → archivo de la DB)."""
+    if account_key is None or db_filename is None or real_accounts.get(account_key) != db_filename:
+        return REASON_TEST_SESSION
+    if is_backdated or is_backdated is None:
+        return REASON_BACKDATED
+    return None

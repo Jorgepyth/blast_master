@@ -14,6 +14,7 @@ from config.execution import magic_for
 from core.execution_rules import (
     BUY,
     REASON_ALREADY_PROCESSED,
+    REASON_BACKDATED,
     REASON_LEVEL_ALREADY_TOUCHED,
     REASON_CONTRACT_MISMATCH,
     REASON_DAILY_LOSS_CAP,
@@ -22,6 +23,7 @@ from core.execution_rules import (
     REASON_NOT_DEMO_ACCOUNT,
     REASON_SPREAD_TOO_WIDE,
     REASON_STALE_DATA,
+    REASON_TEST_SESSION,
     REASON_TOUCH_UNKNOWN,
     REASON_WEEKLY_LOSS_CAP,
     SELL,
@@ -31,6 +33,7 @@ from core.execution_rules import (
     day_start_utc,
     demo_account_check,
     duplicate_check,
+    eligibility_reason,
     exposure_check,
     level_touch_reason,
     loss_caps_check,
@@ -582,3 +585,44 @@ def test_deals_before_the_anchor_do_not_count():
 
 def test_events_of_other_plans_do_not_block():
     assert dup([E(1000099, "filled", "A")]).reason is None
+
+
+# --- T29: elegibilidad ------------------------------------------------------------------------------------------------
+
+REAL = {"000": "flight_account_001_xauusd.db", "001": "flight_account_000_us500.db",
+        "002": "flight_account_002_btcusdtp.db", "003": "flight_account_003_us100.db"}
+
+
+def eligible(account_key="001", db_filename="flight_account_000_us500.db", is_backdated=False):
+    return eligibility_reason(account_key=account_key, db_filename=db_filename, is_backdated=is_backdated,
+                              real_accounts=REAL)
+
+
+def test_normal_analysis_of_a_real_account():
+    assert eligible() is None
+
+
+@pytest.mark.parametrize("account_key, db_filename", [
+    ("004", "flight_account_004_prueba.db"),       # sesión de prueba con una clave libre
+    ("001", "flight_account_001_prueba.db"),       # una sesión que reusa una clave real con otro archivo
+    (None, "flight_account_000_us500.db"),
+    ("001", None),
+])
+def test_test_session_never_sends(account_key, db_filename):
+    assert eligible(account_key, db_filename) == REASON_TEST_SESSION
+
+
+@pytest.mark.parametrize("is_backdated", [True, None])
+def test_backdated_or_clone_with_typed_time(is_backdated):
+    assert eligible(is_backdated=is_backdated) == REASON_BACKDATED
+
+
+def test_test_session_wins_over_backdated():
+    assert eligible("004", "flight_account_004_prueba.db", True) == REASON_TEST_SESSION
+
+
+def test_with_the_configured_real_accounts():
+    from config.auto_resolution import REAL_ACCOUNTS
+    key, filename = next(iter(REAL_ACCOUNTS.items()))
+    assert eligibility_reason(account_key=key, db_filename=filename, is_backdated=False,
+                              real_accounts=REAL_ACCOUNTS) is None
