@@ -3113,8 +3113,24 @@ def show_order_status_on_open():
                      f"had[/warning]")
     if shown:
         console.print(Panel("\n".join(shown), title="Orders (spec 003)", border_style="cyan"))
+        ask_manual_intervention_reasons(report)
         input("Press Enter to open the menu...")
     return report
+
+
+def ask_manual_intervention_reasons(report):
+    """Spec 003 (T44, RF-43): el motivo de cada intervención manual sobre una posición del programa. Es obligatorio
+    pero nunca bloquea: si se deja vacío, la alerta sigue en la próxima apertura."""
+    import tools.execution_engine as engine
+    for item in report.needs_reason:
+        reason = inquirer.text(
+            message=f"Why did you touch plan {item['plan_number']} ({item['trade_id'][:8]}) by hand? "
+                    f"(required; Enter to answer later)",
+            qmark="").execute()
+        if engine.record_manual_reason(item, reason):
+            console.print(f"[success]Reason recorded for plan {item['plan_number']}.[/success]")
+        else:
+            console.print(f"[warning]No reason: plan {item['plan_number']} will ask again next time.[/warning]")
 
 
 ANXIETY_CHOICES = [Choice(n, name=f"{n} - {label}") for n, label in

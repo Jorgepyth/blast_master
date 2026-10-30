@@ -10,7 +10,14 @@ import pytest
 
 import cli.main as cli
 from tests.test_execution_engine_plan import ANALYSIS, TRADE, world  # noqa: F401 (fixture)
-from tools.execution_engine import OpeningReport, opening_check, plan_on_save, run_opening_check, set_kill_switch
+from tools.execution_engine import (
+    OpeningReport,
+    opening_check,
+    plan_on_save,
+    record_manual_reason,
+    run_opening_check,
+    set_kill_switch,
+)
 
 UTC = timezone.utc
 
@@ -48,7 +55,8 @@ def test_manual_intervention_asks_for_a_reason(world):  # noqa: F811
     ea.emit("manual_intervention", plan=1000001, half="B", action="modify")
     report = check(ctx)
     assert report.lines == ["001 US500 4998a838 plan 1000001: manual intervention: reason needed"]
-    assert report.needs_reason == [{"account": "001", "trade_id": TRADE, "plan_number": 1000001}]
+    assert report.needs_reason == [{"account": "001", "db": "flight_account_000_us500.db", "trade_id": TRADE,
+                                    "plan_number": 1000001}]
 
 
 def test_alerts_on_the_open_positions(world):  # noqa: F811
@@ -163,3 +171,46 @@ def test_start_shows_the_status_before_the_menu(monkeypatch, check_fails):
     with pytest.raises(_MenuReached):
         cli.start.callback()
     assert order == (["menu"] if check_fails else ["check", "menu"])
+
+
+# --- T44: motivo de una intervención manual ---------------------------------------------------------------------------
+
+
+def touched_by_hand(world):  # noqa: F811
+    ctx, ea = world(mode="auto")
+    plan_on_save(ANALYSIS, ctx)
+    ea.process_instructions()
+    ea.emit("manual_intervention", plan=1000001, half="B", action="modify")
+    return ctx
+
+
+def test_reason_given_clears_the_alert(world):  # noqa: F811
+    ctx = touched_by_hand(world)
+    (item,) = check(ctx).needs_reason
+    assert record_manual_reason(item, "Moved the stop by mistake while zooming", data_dir=ctx.data_dir,
+                                clock=world.clock)
+    report = check(ctx)
+    assert report.needs_reason == [] and report.lines == ["001 US500 4998a838 plan 1000001: order filled"]
+    reason = [e for e in world.events() if e["kind"] == "manual_reason"]
+    assert len(reason) == 1 and "Moved the stop" in reason[0]["payload"]
+
+
+@pytest.mark.parametrize("reason", ["", "   ", None])
+def test_reason_omitted_keeps_the_alert(world, reason):  # noqa: F811
+    ctx = touched_by_hand(world)
+    (item,) = check(ctx).needs_reason
+    assert not record_manual_reason(item, reason, data_dir=ctx.data_dir, clock=world.clock)
+    assert check(ctx).needs_reason == [item]
+
+
+@pytest.mark.parametrize("answer, recorded", [("Closed it before the news", True), ("", False)])
+def test_the_operator_is_asked_on_open(cli_check, monkeypatch, answer, recorded):
+    item = {"account": "001", "db": "x.db", "trade_id": TRADE, "plan_number": 1000001}
+    cli_check(report_with(lines=["001 US500 4998a838 plan 1000001: manual intervention: reason needed"],
+                          needs_reason=[item]))
+    record = MagicMock(side_effect=lambda item_, reason: bool(reason))
+    monkeypatch.setattr("tools.execution_engine.record_manual_reason", record)
+    with patch("InquirerPy.inquirer.text") as text, patch("builtins.input", return_value=""):
+        text.return_value.execute.return_value = answer
+        cli.show_order_status_on_open()
+    record.assert_called_once_with(item, answer)

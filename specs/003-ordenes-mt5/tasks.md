@@ -611,8 +611,16 @@
       intervención manual, alerta sobre una posición sin stop, frenos, nada que mostrar, tiempo vencido, falla, lo que
       ve el operador, y `start` que muestra el estado antes del menú incluso si la verificación falla. SUITE: `1999
       passed, 3 skipped, 511 warnings in 106.93s`; `.data/` no existe antes ni después.
-- [ ] T44. Pedido del motivo de una intervención manual al abrir. (RF-43)
+- [x] T44. Pedido del motivo de una intervención manual al abrir. (RF-43)
       Hecho cuando: tests con motivo cargado (desaparece la alerta) y omitido (la alerta sigue); SUITE en verde.
+      **Hecho 2026-10-30:** `tools/execution_engine.py:record_manual_reason(item, reason, *, data_dir, clock)` anota un
+      evento `manual_reason` con el motivo en la DB de la cuenta de la operación (el `item` de
+      `OpeningReport.needs_reason`, que ahora lleva también el archivo de la DB); un motivo vacío no anota nada.
+      `cli/main.py:ask_manual_intervention_reasons(report)`, llamada después del panel de T43: pide el motivo de cada
+      intervención manual; es obligatorio pero nunca bloquea: con Enter se deja para la próxima apertura y la alerta
+      sigue. 6 tests: con motivo la alerta desaparece y la operación vuelve a `order filled`; con motivo vacío o en
+      blanco sigue; el CLI pregunta al abrir y anota solo si hay respuesta. SUITE: `2005 passed, 3 skipped, 511 warnings
+      in 111.24s`; `.data/` no existe antes ni después.
 - [ ] T45. Grupo de comandos `orders`: `status`, `kill-switch`, `lift-weekly-pause`, `record-test`, `stage`. (RF-25,
       RF-53, RF-59)
       Hecho cuando: tests con `CliRunner` y los códigos de salida de §4.1 del plan; SUITE en verde.

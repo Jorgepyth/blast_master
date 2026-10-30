@@ -62,6 +62,9 @@ igual. Pasos: estado del programa (`program offline`) y bandera; ingesta de even
 cuentas, cerrando con `confirmation_expired` los que pasaron la ventana (RF-42) y armando una línea por análisis que no
 esté cerrado y conciliado (los `not sent` solo de las últimas `UNRECONCILED_AFTER_H` horas); las alertas sobre las
 posiciones (T31); y los topes en vivo, si el programa está en línea.
+
+T44: `record_manual_reason` anota el motivo de una intervención manual (RF-43) como evento `manual_reason` en la DB de
+la cuenta de esa operación; con el motivo, la máquina de estados deja de pedirlo. Un motivo vacío no anota nada.
 """
 import json
 import logging
@@ -765,7 +768,8 @@ def opening_check(ctx: EngineContext, report: OpeningReport) -> OpeningReport:
             symbol = next((r["symbol"] for r in reversed(plan_rows) if r["symbol"]), "?")
             report.lines.append(f"{key} {symbol} {trade_id[:8]} plan {state.plan_number}: {state.label}")
             if state.needs_reason:
-                report.needs_reason.append({"account": key, "trade_id": trade_id, "plan_number": state.plan_number})
+                report.needs_reason.append({"account": key, "db": accounts[key], "trade_id": trade_id,
+                                            "plan_number": state.plan_number})
     if status is not None:
         report.alerts = rule_alerts(status.positions, facts, offline=report.offline)
     if status is not None and not report.offline:
@@ -793,3 +797,22 @@ def run_opening_check(make_context: Callable[[], EngineContext], *, timeout_s: f
     thread.start()
     thread.join(timeout_s)
     return report
+
+
+# --- T44: motivo de una intervención manual (RF-43) -------------------------------------------------------------------
+
+EVENT_MANUAL_REASON = "manual_reason"
+
+
+def record_manual_reason(item: Mapping[str, Any], reason: Optional[str], *, data_dir: Optional[str] = None,
+                         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> bool:
+    """Anota el motivo en la cuenta de la operación (`item` de `OpeningReport.needs_reason`). `False` si está vacío."""
+    reason = (reason or "").strip()
+    if not reason:
+        return False
+    path = os.path.join(ar_cfg.ACCOUNTS_DATA_DIR if data_dir is None else data_dir, item["db"])
+    with Session(init_db(f"sqlite:///{path}")) as session:
+        insert_event(session, event_uid=f"bm-{uuid.uuid4()}", plan_number=item["plan_number"],
+                     trade_id=item["trade_id"], source="blast_master", kind=EVENT_MANUAL_REASON, at_utc=clock(),
+                     payload={"reason": reason})
+    return True
