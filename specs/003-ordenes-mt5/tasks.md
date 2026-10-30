@@ -367,9 +367,17 @@
       (cuenta el martes, no el lunes ni el miércoles), −6.1% semanal, levantamiento vigente y vencido, diario con
       levantamiento, topes más estrictos y balance 0. SUITE: `1809 passed, 3 skipped, 511 warnings in 78.00s`; `.data/`
       no existe antes ni después.
-- [ ] T28. Duplicados, con la excepción del rechazo de las dos mitades. (RF-27, RF-33)
+- [x] T28. Duplicados, con la excepción del rechazo de las dos mitades. (RF-27, RF-33)
       Hecho cuando: tests de §3.5 del plan, incluido el escenario de la revisión 2 (una mitad llenada sin evento
       anotado); SUITE en verde.
+      **Hecho 2026-10-30:** `core/execution_rules.py:duplicate_check(own_plans, *, anchor_utc, events, deals,
+      position_magics=())` → `Check`: con todos los planes del análisis, bloquea con `already_processed` (el código de
+      la tabla de la spec) si hay una posición abierta o una transacción desde el ancla con su número mágico
+      (`config.execution.decode_magic`), un evento `placed` o `filled`, o un `sent` sin el rechazo del broker de las dos
+      mitades. Excepción: el rechazo doble sin transacción ni posición deja reintentar, una sola vez (el `sent` del
+      reintento bloquea el siguiente). Devuelve qué encontró. 15 tests de plan §3.5, entre ellos el escenario de la
+      revisión 2: mitad A llenada sin evento anotado y B rechazada, que bloquea por la transacción, aun con los dos
+      rechazos anotados. SUITE: `1823 passed, 3 skipped, 511 warnings in 172.23s`; `.data/` no existe antes ni después.
 - [ ] T29. Elegibilidad: sesión de prueba fuera de `REAL_ACCOUNTS` (`test_session`) y análisis retroactivo
       (`backdated`). (RF-2, RF-3)
       Hecho cuando: tests con una sesión de prueba, un retroactivo y un análisis normal; SUITE en verde.

@@ -10,8 +10,10 @@ from typing import NamedTuple
 
 import pytest
 
+from config.execution import magic_for
 from core.execution_rules import (
     BUY,
+    REASON_ALREADY_PROCESSED,
     REASON_LEVEL_ALREADY_TOUCHED,
     REASON_CONTRACT_MISMATCH,
     REASON_DAILY_LOSS_CAP,
@@ -28,6 +30,7 @@ from core.execution_rules import (
     data_age_check,
     day_start_utc,
     demo_account_check,
+    duplicate_check,
     exposure_check,
     level_touch_reason,
     loss_caps_check,
@@ -497,3 +500,85 @@ def test_stricter_configured_caps():
 
 def test_no_positive_reference_balance_blocks():
     assert caps(gt("2026-11-03 10:00:00"), "0", [], []).reason == REASON_DAILY_LOSS_CAP
+
+
+# --- T28: duplicados --------------------------------------------------------------------------------------------------
+
+class E(NamedTuple):
+    plan_number: int
+    kind: str
+    half: str = None
+
+
+class Deal(NamedTuple):
+    ticket: int
+    time: datetime
+    magic: int
+
+
+PLAN, RETRY = 1000042, 1000043            # el primer plan del análisis y su reintento
+
+
+def dup(events=(), deals=(), positions=(), plans=(PLAN, RETRY)):
+    return duplicate_check(plans, anchor_utc=ANCHOR, events=events, deals=deals, position_magics=positions)
+
+
+def test_first_send_of_an_analysis():
+    assert dup().reason is None
+
+
+@pytest.mark.parametrize("events", [
+    [E(PLAN, "sent")],                                                    # enviado, todavía sin respuesta
+    [E(PLAN, "sent"), E(PLAN, "placed")],
+    [E(PLAN, "sent"), E(PLAN, "filled", "A"), E(PLAN, "filled", "B")],
+    [E(PLAN, "sent"), E(PLAN, "rejected", "A")],                          # rechazo de una sola mitad
+    [E(PLAN, "sent"), E(PLAN, "rejected", "A"), E(PLAN, "filled", "B")],
+])
+def test_events_that_block(events):
+    assert dup(events).reason == REASON_ALREADY_PROCESSED
+
+
+def test_broker_rejected_both_halves_allows_the_retry():
+    events = [E(PLAN, "sent"), E(PLAN, "rejected", "A"), E(PLAN, "rejected", "B")]
+    assert dup(events).reason is None
+
+
+def test_but_only_once():
+    """El reintento ya se envió: un tercer plan queda bloqueado por el `sent` del reintento."""
+    events = [E(PLAN, "sent"), E(PLAN, "rejected", "A"), E(PLAN, "rejected", "B"), E(RETRY, "sent")]
+    assert dup(events).reason == REASON_ALREADY_PROCESSED
+
+
+def test_review_2_a_filled_half_without_its_event():
+    """Revisión 2: el broker llenó la mitad A pero el programa cayó antes de anotar el evento, y la B se rechazó. Los
+    eventos parecen un rechazo, pero la transacción de la A está en el historial: no se reintenta."""
+    events = [E(PLAN, "sent"), E(PLAN, "rejected", "B")]
+    deals = [Deal(9876544, at("2026-11-02 12:46:01"), magic_for(PLAN, "A"))]
+    check = dup(events, deals)
+    assert check.reason == REASON_ALREADY_PROCESSED and "deal 9876544 of plan 1000042 half A" in check.differences
+
+
+def test_review_2_even_when_both_rejections_were_logged():
+    events = [E(PLAN, "sent"), E(PLAN, "rejected", "A"), E(PLAN, "rejected", "B")]
+    deals = [Deal(9876544, at("2026-11-02 12:46:01"), magic_for(PLAN, "A"))]
+    assert dup(events, deals).reason == REASON_ALREADY_PROCESSED
+
+
+def test_open_position_blocks():
+    assert dup(positions=[magic_for(PLAN, "B")]).reason == REASON_ALREADY_PROCESSED
+
+
+def test_deals_and_positions_of_other_analyses_or_foreign_do_not_block():
+    other = magic_for(1000099, "A")
+    deals = [Deal(1, at("2026-11-02 12:40:00"), other), Deal(2, at("2026-11-02 12:40:00"), 12345),
+             Deal(3, at("2026-11-02 12:40:00"), None)]
+    assert dup(deals=deals, positions=[other, 777]).reason is None
+
+
+def test_deals_before_the_anchor_do_not_count():
+    deals = [Deal(1, at("2026-11-02 12:00:00"), magic_for(PLAN, "A"))]
+    assert dup(deals=deals).reason is None
+
+
+def test_events_of_other_plans_do_not_block():
+    assert dup([E(1000099, "filled", "A")]).reason is None

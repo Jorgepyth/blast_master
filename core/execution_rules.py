@@ -53,11 +53,20 @@ operaciones del programa cuya última mitad cerró en el período, sobre el bala
 día, `daily_loss_cap`; con −6% o menos en la semana y sin un levantamiento vigente, `weekly_loss_cap`. Un levantamiento
 vale hasta el lunes siguiente a las 00:00 de Guatemala (`next_monday_gt`). Un balance de referencia de 0 o menos cuenta
 como tope alcanzado (lado seguro).
+
+T28: duplicados (RF-27, RF-33; plan §3.5). Un análisis tiene como máximo una operación. Sus planes (`own_plans`, todos
+los números de plan del análisis) bloquean un envío nuevo si hay una posición abierta o una transacción desde el ancla
+con su número mágico, o un evento `placed` o `filled`, o un `sent` sin el rechazo del broker de las dos mitades. La
+única excepción es ese rechazo doble sin transacción ni posición. Así, una mitad llenada cuyo evento no se llegó a
+anotar (revisión 2) igual bloquea: su transacción está en el historial. El motivo es `already_processed`, el código de
+la tabla de la spec para una orden ya procesada.
 """
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Callable, Dict, Iterable, List, Mapping, Optional, Protocol, Sequence, Tuple
+
+from config.execution import decode_magic, is_own_magic
 
 BUY = "buy"
 SELL = "sell"
@@ -74,6 +83,7 @@ REASON_CLOCK_NOT_VERIFIED = "clock_not_verified"
 REASON_MAX_EXPOSURE = "max_exposure"
 REASON_DAILY_LOSS_CAP = "daily_loss_cap"
 REASON_WEEKLY_LOSS_CAP = "weekly_loss_cap"
+REASON_ALREADY_PROCESSED = "already_processed"
 GUATEMALA = timezone(timedelta(hours=-6))      # sin horario de verano
 DEMO_TRADE_MODE = "demo"
 ACCOUNT_CURRENCY = "USD"
@@ -353,3 +363,53 @@ def loss_caps_check(now_utc: datetime, *, balance: Decimal, deals: Sequence[Bala
     else:
         reason = None
     return CapsCheck(reason, day_pct, week_pct, day_balance, week_balance, lifted)
+
+
+# --- T28: duplicados (RF-27, RF-33; plan §3.5) ------------------------------------------------------------------------
+
+class PlanEvent(Protocol):
+    plan_number: Optional[int]
+    kind: str
+    half: Optional[str]
+
+
+class MagicDeal(Protocol):
+    ticket: int
+    time: datetime                      # UTC con zona
+    magic: Optional[int]
+
+
+def _own_plan(magic: Optional[int], plans: set) -> Optional[Tuple[int, str]]:
+    if magic is None or not is_own_magic(magic):
+        return None
+    try:
+        plan, half = decode_magic(magic)
+    except ValueError:
+        return None
+    return (plan, half) if plan in plans else None
+
+
+def duplicate_check(own_plans: Iterable[int], *, anchor_utc: datetime, events: Iterable[PlanEvent],
+                    deals: Iterable[MagicDeal], position_magics: Iterable[int] = ()) -> Check:
+    """`already_processed` si el análisis ya tiene o pudo tener una operación (RF-27). `own_plans`: todos sus planes."""
+    plans = set(own_plans)
+    found = []
+    for magic in position_magics:
+        own = _own_plan(magic, plans)
+        if own:
+            found.append(f"open position of plan {own[0]} half {own[1]}")
+    for deal in deals:
+        own = _own_plan(deal.magic, plans)
+        if own and deal.time >= anchor_utc:
+            found.append(f"deal {deal.ticket} of plan {own[0]} half {own[1]}")
+    by_plan: Dict[int, List[PlanEvent]] = {}
+    for event in events:
+        if event.plan_number in plans:
+            by_plan.setdefault(event.plan_number, []).append(event)
+    for plan, plan_events in sorted(by_plan.items()):
+        kinds = {e.kind for e in plan_events}
+        if kinds & {"placed", "filled"}:
+            found.append(f"plan {plan} was placed")
+        elif "sent" in kinds and {e.half for e in plan_events if e.kind == "rejected"} != {"A", "B"}:
+            found.append(f"plan {plan} was sent and not rejected on both halves")
+    return Check(REASON_ALREADY_PROCESSED if found else None, tuple(found))
