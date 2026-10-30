@@ -437,10 +437,21 @@
       pide la spec: `suggest` y `confirm` no se tocan. 12 tests (Etapa 0, 1, 2 incompleta por una prueba o por 29
       órdenes, completa, otros modos, nombres desconocidos). SUITE: `1898 passed, 3 skipped, 511 warnings in 121.58s`;
       `.data/` no existe antes ni después.
-- [ ] T33. `core/execution_results`: resultado combinado en unidades y en % del balance, conciliación con diferencias
+- [x] T33. `core/execution_results`: resultado combinado en unidades y en % del balance, conciliación con diferencias
       y `unreconciled` a las 24 h. (RF-44, RF-45)
       Hecho cuando: tests de §3.8 del plan (dos mitades, una sola en su primer objetivo = +0.5, deslizamiento, una
       diferencia de comisión); SUITE en verde.
+      **Hecho 2026-10-30:** `core/execution_results.py`: `combined_result(halves, *, side, planned_unit,
+      planned_volume_total, balance_used)` → `CombinedResult(units, pct_balance, net_money)` (unidades = Σ (salida −
+      entrada) × signo × volumen / (unidad × volumen planeados), con los precios reales, así el deslizamiento entra
+      solo; % = resultado + comisión + swap sobre el balance usado). `reconcile(plan_number, halves, deals, *, now_utc,
+      unreconciled_after_h)` → `Reconciliation(status, differences)`: por mitad, sus transacciones por número mágico
+      (entrada `in`; salida `out`/`out_by` promediada por volumen si cerró en partes; comisión de todas); cualquier
+      diferencia de entrada, salida, volumen, resultado, comisión o swap es `reconcile_mismatch` con su detalle; sin
+      transacciones, `pending` y `unreconciled` pasadas `UNRECONCILED_AFTER_H` del cierre. 13 tests de plan §3.8: dos
+      mitades (+1.075), una sola en su primer objetivo (+0.5), deslizamiento, stop con costos, compra, una diferencia de
+      comisión, cierre en partes, pendiente y sin conciliar a las 24 h. SUITE: `1911 passed, 3 skipped, 511 warnings in
+      105.98s`; `.data/` no existe antes ni después.
 
 ## G. Persistencia y motor
 
