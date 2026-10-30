@@ -1,6 +1,6 @@
 """
 tests/test_execution_engine_plan.py — el plan al guardar, la confirmación, el envío y el proceso de fondo con el
-programa falso (spec 003, T35 a T38; RF-1 a RF-3, RF-14 a RF-21, RF-33).
+programa falso (spec 003, T35 a T39; RF-1 a RF-3, RF-14 a RF-21, RF-25, RF-33, RF-53, RF-54).
 
 Ejemplo: la venta de US500 de plan.md §2.4 (Bearish, validación 7640, invalidación 7726), ancla 06:34:25 y guardado
 06:45:21 de Guatemala (12:34:25 y 12:45:21 UTC, un lunes con el mercado abierto). El programa falso informa precio de
@@ -27,12 +27,15 @@ from tools.execution_engine import (
     confirm_plan,
     decline_plan,
     expire_confirmation,
+    lift_weekly_pause,
+    live_caps,
     load_saved_analysis,
     plan_on_save,
     retry_rejected,
     send_with_retries,
+    set_kill_switch,
 )
-from tools.execution_store import insert_event
+from tools.execution_store import insert_event, read_control_log
 
 UTC = timezone.utc
 TRADE = "4998a838-0d6a-4f7e-9b0e-6c1e2a7f3b11"
@@ -456,3 +459,74 @@ def test_worker_does_nothing_outside_auto_or_without_the_analysis(world):
     ctx, _ = world(mode="auto")
     assert execution_worker.main(["--account", "001", "--trade-id", TRADE], context_factory=lambda k, t: ctx) == 2
     assert world.plans() == []
+
+
+# --- T39: apagado de emergencia y pausa semanal -----------------------------------------------------------------------
+
+
+def test_kill_switch_cancels_waiting_plans_and_blocks_sending(world):
+    ctx, ea = world(mode="confirm")
+    plan_on_save(ANALYSIS, ctx)                                          # espera confirmación
+    assert set_kill_switch(ctx, True, by="cli") == [1000001]
+    assert [e["kind"] for e in world.events()] == ["kill_switch"]
+    assert ctx.channel.kill_switch_on()
+    log = read_control_log(ctx.data_dir)
+    assert [(e["kind"], e["state"], e["by"]) for e in log] == [("kill_switch", "on", "cli")]
+    later(world, ea, 50)
+    out = confirm_plan(ANALYSIS, ctx, anxiety_level=1)                  # el operador igual confirma
+    assert out.reason == "kill_switch" and ctx.channel.read_message(f"instructions/{out.plan_number}") is None
+
+
+def test_kill_switch_turned_on_between_calculation_and_writing(world, monkeypatch):
+    ctx, ea = world(mode="auto")
+    real_compute = __import__("tools.execution_engine", fromlist=["compute_plan"]).compute_plan
+
+    def compute_then_switch(*args, **kw):
+        out = real_compute(*args, **kw)
+        ctx.channel.set_kill_switch(True, at_utc=world.clock(), by="menu")
+        return out
+    monkeypatch.setattr("tools.execution_engine.compute_plan", compute_then_switch)
+    out = plan_on_save(ANALYSIS, ctx)
+    assert out.reason == "kill_switch"
+    assert [e["kind"] for e in world.events()] == ["kill_switch"]
+    assert ctx.channel.read_message("instructions/1000001") is None
+
+
+def test_only_turning_it_off_lets_orders_through(world):
+    ctx, ea = world(mode="auto")
+    set_kill_switch(ctx, True, by="cli")
+    assert plan_on_save(ANALYSIS, ctx).reason == "kill_switch"
+    assert set_kill_switch(ctx, False, by="cli") == []
+    assert not ctx.channel.kill_switch_on()
+    later(world, ea, 46)
+    assert plan_on_save(ANALYSIS, ctx).reason is None
+    assert [e["state"] for e in read_control_log(ctx.data_dir)] == ["on", "off"]
+
+
+def test_lift_the_weekly_pause_with_a_reason(world):
+    ctx, _ = world(mode="auto")
+    world.clock.now = datetime(2026, 11, 5, 15, 12, tzinfo=UTC)          # jueves 09:12 en Guatemala
+    assert lift_weekly_pause(ctx, "Reviewed the 4 losses: Fed news") == datetime(2026, 11, 9)
+    (entry,) = read_control_log(ctx.data_dir)
+    assert entry == {"at": "2026-11-05T09:12:00", "kind": "weekly_pause_lifted",
+                     "reason": "Reviewed the 4 losses: Fed news", "valid_until": "2026-11-09T00:00:00"}
+
+
+@pytest.mark.parametrize("reason", ["", "   ", None])
+def test_lifting_needs_a_reason(world, reason):
+    ctx, _ = world(mode="auto")
+    with pytest.raises(ValueError, match="reason"):
+        lift_weekly_pause(ctx, reason)
+    assert read_control_log(ctx.data_dir) == []
+
+
+def test_kill_switch_needs_the_channel(world):
+    ctx, _ = world(channel=False)
+    with pytest.raises(Exception, match="MT5_COMMON_FILES_DIR"):
+        set_kill_switch(ctx, True, by="cli")
+
+
+def test_live_caps_with_the_program(world):
+    ctx, ea = world(mode="auto")
+    caps = live_caps(ctx)
+    assert (caps.reason, caps.day_pct, caps.week_pct, caps.weekly_lifted) == (None, 0, 0, False)

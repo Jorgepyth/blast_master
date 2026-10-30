@@ -43,6 +43,13 @@ regla de duplicados (T28) decide si se puede.
 
 T38: `load_saved_analysis` lee el análisis de `unified_department` y `build_context` arma el contexto con la
 configuración del `.env`, para el proceso de fondo (`tools/execution_worker.py`) y el gancho del wizard (T41).
+
+T39: apagado de emergencia y pausa semanal (RF-25, RF-53, RF-54). `set_kill_switch` escribe o borra la bandera, lo
+anota en el registro de control y, al encender, cancela con un evento `kill_switch` los planes que esperan confirmación o
+envío en todas las cuentas de `REAL_ACCOUNTS` y en la activa. `send_plan` vuelve a mirar la bandera justo antes de
+escribir: si se encendió después del cálculo, no envía y deja el evento `kill_switch`. `lift_weekly_pause` anota el
+levantamiento con su motivo, válido hasta el lunes siguiente a las 00:00 de Guatemala; `live_caps` calcula los topes
+en vivo (estado y transacciones del programa, operaciones cerradas de todas las cuentas), para saber si hay una pausa.
 """
 import json
 import logging
@@ -65,6 +72,7 @@ from tools.execution_channel import FileChannel
 from core import execution_rules as rules
 from core import order_plan
 from core.execution_rules import REASON_CLOCK_NOT_VERIFIED, REASON_SYMBOL_NOT_VERIFIED
+from core.execution_status import analysis_state
 from core.outcome_metrics import analysis_anchor
 from tools.auto_resolution import bank_clock_reason
 from tools.execution_channel import (
@@ -78,11 +86,14 @@ from tools.execution_channel import (
 )
 from tools.database import OrderEvent, OrderPlan, UnifiedDepartment, init_db
 from tools.execution_store import (
+    CONTROL_KILL_SWITCH,
     CONTROL_WEEKLY_PAUSE_LIFTED,
+    append_control,
     closed_trades,
     exposed_analyses,
     insert_event,
     insert_plan,
+    plan_record,
     read_accounts,
     read_control_log,
 )
@@ -316,6 +327,15 @@ def _weekly_lift_until(ctx: EngineContext) -> Optional[datetime]:
     return gt_to_utc(datetime.fromisoformat(lifts[-1]["valid_until"])) if lifts else None
 
 
+def _caps(ctx: EngineContext, balance: Decimal, deals: Sequence[Any], rows: Mapping[str, Any],
+          now: datetime) -> rules.CapsCheck:
+    week_start = rules.week_start_utc(now)
+    return rules.loss_caps_check(now, balance=balance, deals=[d for d in deals if d.time >= week_start],
+                                 closed_trades=closed_trades(rows, now_utc=now, cfg=ctx.cfg),
+                                 daily_cap_pct=ctx.cfg.daily_loss_cap_pct, weekly_cap_pct=ctx.cfg.weekly_loss_cap_pct,
+                                 weekly_lift_until_utc=_weekly_lift_until(ctx))
+
+
 def _ask_the_program(ctx: EngineContext, status: AccountStatus, symbol: str, analysis: SavedAnalysis,
                      out: PlanOutcome, now: datetime) -> None:
     """Las reglas que piden datos al programa o leen las otras cuentas."""
@@ -339,10 +359,7 @@ def _ask_the_program(ctx: EngineContext, status: AccountStatus, symbol: str, ana
     exposure = rules.exposure_check(exposed_analyses(rows, now_utc=now, cfg=ctx.cfg),
                                     max_exposed=ctx.cfg.max_exposed_analyses)
     out.fail(exposure.reason, ", ".join(exposure.differences))
-    caps = rules.loss_caps_check(now, balance=status.balance, deals=[d for d in deals if d.time >= week_start],
-                                 closed_trades=closed_trades(rows, now_utc=now, cfg=ctx.cfg),
-                                 daily_cap_pct=ctx.cfg.daily_loss_cap_pct, weekly_cap_pct=ctx.cfg.weekly_loss_cap_pct,
-                                 weekly_lift_until_utc=_weekly_lift_until(ctx))
+    caps = _caps(ctx, status.balance, deals, rows, now)
     out.caps = {"day_pct": None if caps.day_pct is None else str(caps.day_pct.quantize(Decimal("0.01"))),
                 "week_pct": None if caps.week_pct is None else str(caps.week_pct.quantize(Decimal("0.01"))),
                 "exposed": len(exposure.differences), "weekly_lifted": caps.weekly_lifted,
@@ -495,13 +512,18 @@ EVENT_SENT = "sent"
 RETRY_ON = frozenset({rules.REASON_STALE_DATA, rules.REASON_SPREAD_TOO_WIDE})
 
 
-def send_plan(outcome: PlanOutcome, analysis: SavedAnalysis, ctx: EngineContext) -> datetime:
-    """Escribe la orden de un plan sin motivo y registra `sent`. Devuelve el vencimiento de la orden."""
+def send_plan(outcome: PlanOutcome, analysis: SavedAnalysis, ctx: EngineContext) -> Optional[datetime]:
+    """Escribe la orden de un plan sin motivo y registra `sent`. Devuelve el vencimiento de la orden, o `None` si el
+    apagado de emergencia se encendió después del cálculo (y entonces `outcome.reason` pasa a `kill_switch`)."""
     if outcome.reason is not None or outcome.plan_number is None:
         raise ValueError(f"plan {outcome.plan_number} cannot be sent: {outcome.reason}")
     if ctx.channel is None or ctx.account.login is None:
         raise ChannelNotConfigured("the channel with MetaTrader is not configured")
     now = ctx.clock()
+    if ctx.channel.kill_switch_on():                 # se encendió después del cálculo (RF-53)
+        record_event(ctx, outcome.plan_number, analysis.trade_id, EVENT_KILL_SWITCH)
+        outcome.reason = EVENT_KILL_SWITCH
+        return None
     instruction = Instruction(
         plan_number=outcome.plan_number, trade_id=analysis.trade_id, account_login=ctx.account.login,
         symbol=outcome.symbol, side=outcome.direction, volume_half=outcome.volume_half, stop=outcome.stop,
@@ -577,3 +599,75 @@ def build_context(account_key: str, db_filename: str, *, cfg: Optional[Execution
                          channel=FileChannel.for_account(account) if account.channel_enabled else None,
                          session=Session(engine), account_key=account_key, db_filename=db_filename, data_dir=data_dir,
                          bank_root=ar_cfg.CANDLE_BANK_DIR if bank_root is None else bank_root)
+
+
+# --- T39: apagado de emergencia y pausa semanal (RF-25, RF-53, RF-54) -------------------------------------------------
+
+EVENT_KILL_SWITCH = "kill_switch"
+
+
+def _account_sessions(ctx: EngineContext) -> Dict[str, Session]:
+    """Una sesión por cuenta de `REAL_ACCOUNTS` cuyo archivo exista, más la activa."""
+    sessions = {ctx.account_key: ctx.session}
+    for key, filename in ctx.real_accounts.items():
+        path = os.path.join(ctx.data_dir, filename)
+        if key not in sessions and os.path.exists(path):
+            sessions[key] = Session(init_db(f"sqlite:///{path}"))
+    return sessions
+
+
+def cancel_waiting_plans(ctx: EngineContext) -> List[int]:
+    """Cancela con `kill_switch` los planes que esperan confirmación o envío, en todas las cuentas (RF-53)."""
+    now, cancelled = ctx.clock(), []
+    accounts = dict(ctx.real_accounts)
+    accounts.setdefault(ctx.account_key, ctx.db_filename)
+    rows = read_accounts(accounts, data_dir=ctx.data_dir)
+    sessions = None
+    for key, account_rows in sorted(rows.items()):
+        by_trade: Dict[str, List[Any]] = {}
+        for row in account_rows.plans:
+            by_trade.setdefault(row["trade_id"], []).append(plan_record(row))
+        for trade_id, plans in sorted(by_trade.items()):
+            events = [e for e in account_rows.events if e.trade_id == trade_id]
+            state = analysis_state(plans, events, now_utc=now, cfg=ctx.cfg)
+            if not state.label.startswith("awaiting"):
+                continue
+            sessions = sessions or _account_sessions(ctx)
+            insert_event(sessions[key], event_uid=f"bm-{uuid.uuid4()}", plan_number=state.plan_number,
+                         trade_id=trade_id, source="blast_master", kind=EVENT_KILL_SWITCH, at_utc=now)
+            cancelled.append(state.plan_number)
+    return cancelled
+
+
+def set_kill_switch(ctx: EngineContext, on: bool, *, by: str) -> List[int]:
+    """Enciende o apaga el apagado de emergencia y lo anota; al encender, cancela los planes que esperan. Devuelve los
+    planes cancelados."""
+    if ctx.channel is None:
+        raise ChannelNotConfigured("the channel with MetaTrader is not configured: MT5_COMMON_FILES_DIR is not set")
+    now = ctx.clock()
+    ctx.channel.set_kill_switch(on, at_utc=now, by=by)
+    append_control(CONTROL_KILL_SWITCH, at=utc_to_gt(now), data_dir=ctx.data_dir, state="on" if on else "off", by=by)
+    return cancel_waiting_plans(ctx) if on else []
+
+
+def live_caps(ctx: EngineContext) -> rules.CapsCheck:
+    """Los topes en vivo, con el estado y las transacciones del programa (para `orders lift-weekly-pause`, T45)."""
+    status = ctx.channel.read_status() if ctx.channel is not None else None
+    if status is None or status.balance is None:
+        raise ChannelNotConfigured("no status from the program: the caps cannot be checked")
+    now = ctx.clock()
+    deals = ctx.channel.request_deals(rules.week_start_utc(now), timeout_s=ctx.request_timeout_s, clock=ctx.clock,
+                                      sleep=ctx.sleep)
+    return _caps(ctx, status.balance, deals, read_accounts(ctx.real_accounts, data_dir=ctx.data_dir), now)
+
+
+def lift_weekly_pause(ctx: EngineContext, reason: str) -> datetime:
+    """Anota el levantamiento de la pausa semanal (RF-25, D29). Devuelve hasta cuándo vale (Guatemala, sin zona)."""
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValueError("lifting the weekly pause needs a reason (RF-25)")
+    now_gt = utc_to_gt(ctx.clock())
+    valid_until = rules.next_monday_gt(now_gt)
+    append_control(CONTROL_WEEKLY_PAUSE_LIFTED, at=now_gt, data_dir=ctx.data_dir, reason=reason,
+                   valid_until=valid_until)
+    return valid_until

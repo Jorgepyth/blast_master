@@ -531,9 +531,20 @@
       rechazo del broker se suma en T40, con la ingesta de eventos. 6 tests con `Popen` reemplazado y el programa falso:
       lanzamiento, falla de lanzamiento, termina al enviar, termina al cerrarse la ventana, fuera de `auto` y sin
       análisis. SUITE: `1955 passed, 3 skipped, 511 warnings in 100.88s`; `.data/` no existe antes ni después.
-- [ ] T39. Apagado de emergencia en el motor (cancela planes que esperan, bloquea envíos) y levantamiento de la pausa
+- [x] T39. Apagado de emergencia en el motor (cancela planes que esperan, bloquea envíos) y levantamiento de la pausa
       semanal con motivo. (RF-25, RF-53, RF-54)
       Hecho cuando: tests de envío bloqueado con la bandera y de levantamiento registrado; SUITE en verde.
+      **Hecho 2026-10-30:** `tools/execution_engine.py`: `set_kill_switch(ctx, on, *, by)` escribe o borra la bandera,
+      lo anota en el registro de control (`kill_switch`, `on`/`off`, quién) y al encender `cancel_waiting_plans` cancela
+      con un evento `kill_switch` los planes que esperan confirmación o envío en todas las cuentas de `REAL_ACCOUNTS` y
+      en la activa (la máquina de estados los muestra `not sent: kill_switch`); `send_plan` vuelve a mirar la bandera
+      justo antes de escribir y, si se encendió después del cálculo, no envía y deja el evento; solo apagarla deja
+      enviar otra vez (RF-54). `lift_weekly_pause(ctx, reason)` anota el levantamiento con motivo obligatorio, válido
+      hasta el lunes siguiente a las 00:00 de Guatemala; `live_caps(ctx)` calcula los topes en vivo para saber si hay
+      pausa (T45). Los topes del plan y los en vivo comparten `_caps`. 9 tests: cancelación y envío bloqueado aunque se
+      confirme, bandera encendida entre el cálculo y la escritura, apagar deja enviar, levantamiento con el ejemplo de
+      plan.md §2.3, motivo vacío, sin canal, topes en vivo, y el estado `not sent: kill_switch`. SUITE: `1965 passed, 3
+      skipped, 511 warnings in 102.77s`; `.data/` no existe antes ni después.
 - [ ] T40. Ingesta de eventos del programa automático a `order_event` de la cuenta que corresponde, sin repetir.
       (RF-37, RF-43)
       Hecho cuando: tests con eventos de dos cuentas y una ingesta repetida; SUITE en verde.

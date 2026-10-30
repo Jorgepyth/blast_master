@@ -102,7 +102,7 @@ def test_confirmation_window_over():
     assert state([], [plan(mode="confirm")], now=15 * 60 + 1).label == "not sent: confirmation_expired"
 
 
-@pytest.mark.parametrize("kind", ["confirmation_expired", "declined_by_operator"])
+@pytest.mark.parametrize("kind", ["confirmation_expired", "declined_by_operator", "kill_switch"])
 def test_closed_by_the_operator_or_the_window(kind):
     result = state([ev(kind, 30)], [plan(mode="confirm")], now=60)
     assert result.label == f"not sent: {kind}"

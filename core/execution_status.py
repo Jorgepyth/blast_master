@@ -17,7 +17,8 @@ puede tener varios planes (al guardar, al confirmar y en cada reintento, plan §
   `spread_too_wide`, `broker_rejected`, RF-19, RF-21, RF-33) o no haya motivo y quede ventana (`CONFIRM_WINDOW_MIN`
   desde el guardado): entonces `awaiting confirmation (N min left)` en `confirm`, o `awaiting send (N min left)` en
   `auto` (no está en la tabla de RF-40: es lo mismo para el modo que reintenta solo). Pasada la ventana, sin motivo es
-  `not sent: confirmation_expired` (RF-42).
+  `not sent: confirmation_expired` (RF-42). Un plan cancelado por el apagado de emergencia (evento `kill_switch`, T39)
+  es `not sent: kill_switch`.
 Cierres que la tabla no nombra: `closed: manual` (cerrada a mano, con el motivo ya dado) y `closed: protection failed`
 (RF-29). Los frenos y `program offline` son líneas aparte, no estados de un plan (`brake_lines`, `program_offline`).
 
@@ -62,6 +63,7 @@ MANUAL_INTERVENTION = "manual_intervention"
 MANUAL_REASON = "manual_reason"
 CONFIRMATION_EXPIRED = "confirmation_expired"
 DECLINED = "declined_by_operator"
+KILL_SWITCH = "kill_switch"          # cancelado por el apagado de emergencia antes de enviarse (RF-53)
 
 REASON_INSTRUCTION_EXPIRED = "instruction_expired"
 REASON_BROKER_REJECTED = "broker_rejected"
@@ -227,7 +229,7 @@ def analysis_state(plans: Sequence[PlanRecord], events: Iterable[StatusEvent], *
                           reconciled=reconciled)
     all_events = [e for p in ordered for e in by_plan[p.plan_number]]
     for e in reversed(all_events):
-        if e.kind in (CONFIRMATION_EXPIRED, DECLINED):
+        if e.kind in (CONFIRMATION_EXPIRED, DECLINED, KILL_SWITCH):
             return OperationState(trade_id, e.plan_number, LABEL_NOT_SENT.format(reason=e.kind), False)
     reason = latest.reason
     if sent:                                     # el último enviado terminó sin orden y hay un plan posterior
