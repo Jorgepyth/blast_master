@@ -8,14 +8,16 @@ import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from typing import Any, Mapping, NamedTuple, Optional
 
 import pytest
 from sqlalchemy.orm import Session
 
+from config.execution import magic_for
 from tests.fakes.fake_ea import FakeEA
-from tools.database import init_db
+from tools.database import OrderEvent, TacticalAudit, UnifiedDepartment, init_db
 from tools.execution_channel import FileChannel
-from tools.execution_reconcile import ingest_events
+from tools.execution_reconcile import half_results, ingest_events, reconcile_operation
 from tools.execution_store import insert_plan
 
 UTC = timezone.utc
@@ -94,3 +96,135 @@ def test_unreadable_lines_are_reported(setup, tmp_path):
     (folder / "20261102.log").write_text("at=bad|uid=x|kind=filled\n", encoding="ascii")
     result = ingest_events(channel, ACCOUNTS, data_dir=str(data))
     assert result.inserted == 0 and "bad_line" in result.problems[0]
+
+
+# --- T49: conciliación y fila demo_auto -------------------------------------------------------------------------------
+
+
+class Ev(NamedTuple):
+    plan_number: int
+    kind: str
+    at_utc: datetime
+    half: Optional[str] = None
+    payload: Mapping[str, Any] = {}
+
+
+class Deal(NamedTuple):
+    ticket: int
+    entry: str
+    magic: int
+    volume: Decimal
+    price: Decimal
+    profit: Decimal = Decimal("0")
+    commission: Decimal = Decimal("0")
+    swap: Decimal = Decimal("0")
+
+
+PLAN = {"plan_number": 1000001, "trade_id": US500, "direction": "sell", "symbol": "US500", "stop": 7726,
+        "tp_b": 7640, "unit": 40, "volume_total": 2.4, "balance_used": 10000}
+
+
+def at(minutes):
+    return datetime(2026, 11, 2, 12, 46, tzinfo=UTC) + timedelta(minutes=minutes)
+
+
+def fill(half, price="7686.00", volume="1.2"):
+    return Ev(1000001, "filled", at(0), half, {"price": price, "volume": volume, "commission": "0"})
+
+
+def close(kind, half, price, profit, minutes=60):
+    return Ev(1000001, kind, at(minutes), half, {"price": price, "profit": profit, "commission": "0", "swap": "0"})
+
+
+BOTH = [fill("A"), fill("B"), close("first_target", "A", "7646.00", "48.00", 20),
+        close("final_target", "B", "7640.00", "55.20", 60)]
+
+
+def deals_for(half, entry, exit_, profit, volume="1.2"):
+    magic = magic_for(1000001, half)
+    return [Deal(1, "in", magic, Decimal(volume), Decimal(entry)),
+            Deal(2, "out", magic, Decimal(volume), Decimal(exit_), profit=Decimal(profit))]
+
+
+BOTH_DEALS = deals_for("A", "7686.00", "7646.00", "48.00") + deals_for("B", "7686.00", "7640.00", "55.20")
+
+
+@pytest.fixture
+def account(tmp_path):
+    session = Session(init_db(f"sqlite:///{tmp_path / 'flight_account_000_us500.db'}"))
+    session.add(UnifiedDepartment(
+        id=US500, asset="US500", market_bias="Bearish", calc_edge=-0.3, p4_hierarchy="x", p1_timeframe="x",
+        p1_type="x", nodes_l1=0, nodes_l2=0, tactical_classification="x", long_prob=0.2, short_prob=0.6,
+        no_trade_prob=0.2))
+    session.commit()
+    return session
+
+
+def demo_rows(session):
+    return session.query(TacticalAudit).filter(TacticalAudit.origin == "demo_auto").all()
+
+
+def run(session, events, deals, minutes=120):
+    return reconcile_operation(session, PLAN, events, deals, now_utc=at(minutes), unreconciled_after_h=24)
+
+
+def test_two_halves_reconciled_make_one_demo_auto_row(account):
+    assert run(account, BOTH, BOTH_DEALS).status == "reconciled"
+    (row,) = demo_rows(account)
+    assert (row.trade_id, row.order_plan_number, row.order_filled, row.size_source, row.trade_decision) == (
+        US500, 1000001, True, "demo_auto", "Short")
+    assert (float(row.entry_price), float(row.size), float(row.stop_loss), float(row.take_profit)) == (
+        7686.0, 2.4, 7726.0, 7640.0)
+    assert float(row.closing_price) == 7643.0                            # (7646 × 1.2 + 7640 × 1.2) / 2.4
+    assert (float(row.r_multiple), float(row.pnl_and_cost), float(row.risk_usd)) == (1.075, 103.2, 96.0)
+    assert row.entry_time == datetime(2026, 11, 2, 6, 46) and row.exit_time == datetime(2026, 11, 2, 7, 46)
+    assert row.lesson_learned is None and row.primary_emotion is None   # el juicio queda vacío (RF-47)
+    assert [e.kind for e in account.query(OrderEvent)] == ["reconciled"]
+
+
+def test_one_half_only(account):
+    events = [fill("B"), close("final_target", "B", "7640.00", "55.20")]
+    assert run(account, events, deals_for("B", "7686.00", "7640.00", "55.20")).status == "reconciled"
+    (row,) = demo_rows(account)
+    assert (float(row.size), float(row.r_multiple)) == (1.2, 0.575)     # 55.2 / 96
+
+
+def test_a_price_difference_is_flagged_once_and_makes_no_row(account):
+    deals = deals_for("A", "7686.00", "7646.00", "48.00") + deals_for("B", "7686.00", "7641.00", "54.00")
+    result = run(account, BOTH, deals)
+    assert result.status == "reconcile_mismatch" and "half B exit: events 7640.00, account 7641.00" in result.differences
+    run(account, BOTH, deals)
+    assert demo_rows(account) == []
+    (event,) = account.query(OrderEvent).all()
+    assert event.kind == "reconcile_mismatch" and "half B exit" in event.payload
+
+
+def test_repeated_reconciliation_does_not_duplicate(account):
+    run(account, BOTH, BOTH_DEALS)
+    run(account, BOTH, BOTH_DEALS)
+    assert len(demo_rows(account)) == 1
+    assert [e.kind for e in account.query(OrderEvent)] == ["reconciled"]
+
+
+def test_open_operation_is_not_reconciled(account):
+    assert run(account, BOTH[:3], BOTH_DEALS) is None
+    assert half_results(BOTH[:3]) is None and demo_rows(account) == []
+
+
+def test_without_deals_after_24_hours(account):
+    assert run(account, BOTH, [], minutes=60 * 26).status == "unreconciled"
+    assert demo_rows(account) == []
+
+
+def test_the_confirmation_anxiety_goes_to_the_row(account):
+    confirmed = Ev(1000001, "confirmed", at(-1), None, {"anxiety_level": 4, "justification": "news in 30 min"})
+    run(account, [confirmed] + BOTH, BOTH_DEALS)
+    (row,) = demo_rows(account)
+    assert (row.anxiety_level, row.emotional_gate_override_reason) == (4, "news in 30 min")
+
+
+def test_stop_out_closes_both_halves(account):
+    events = [fill("A"), fill("B"), Ev(1000001, "stop_out", at(30), None, {"price": "7740.00", "profit": "-16.80",
+                                                                          "commission": "0", "swap": "0"})]
+    halves = half_results(events)
+    assert [(h.half, h.exit) for h in halves] == [("A", Decimal("7740.00")), ("B", Decimal("7740.00"))]

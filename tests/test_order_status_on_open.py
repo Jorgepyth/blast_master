@@ -1,15 +1,19 @@
 """
-tests/test_order_status_on_open.py — la verificación de las órdenes al abrir blast_master (spec 003, T43, T44; RF-40 a
-RF-43), con el programa falso y las DBs en `tmp_path` (fixture `world` de `tests/test_execution_engine_plan.py`).
+tests/test_order_status_on_open.py — la verificación de las órdenes al abrir blast_master (spec 003, T43, T44, T49;
+RF-40 a RF-45), con el programa falso y las DBs en `tmp_path` (fixture `world` de `tests/test_execution_engine_plan.py`).
 """
 import time
 from datetime import datetime, timezone
+from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 import cli.main as cli
-from tests.test_execution_engine_plan import ANALYSIS, TRADE, world  # noqa: F401 (fixture)
+from config.execution import magic_for
+from tests.test_execution_engine_plan import ANALYSIS, TRADE, save_analysis, world  # noqa: F401 (fixture)
+from tools.database import TacticalAudit
+from tools.execution_channel import Deal
 from tools.execution_engine import (
     OpeningReport,
     opening_check,
@@ -214,3 +218,39 @@ def test_the_operator_is_asked_on_open(cli_check, monkeypatch, answer, recorded)
         text.return_value.execute.return_value = answer
         cli.show_order_status_on_open()
     record.assert_called_once_with(item, answer)
+
+
+# --- T49: la conciliación al abrir ------------------------------------------------------------------------------------
+
+
+def closed_operation(world):  # noqa: F811
+    ctx, ea = world(mode="auto")
+    save_analysis(ctx.session)
+    plan_on_save(ANALYSIS, ctx)
+    ea.process_instructions()                                            # llenadas a 7686.00, 1.2 cada mitad
+    ea.emit("first_target", plan=1000001, half="A", price="7646.00", profit="48.00", commission="0", swap="0")
+    ea.emit("final_target", plan=1000001, half="B", price="7640.00", profit="55.20", commission="0", swap="0")
+    return ctx, ea
+
+
+def test_a_reconciled_operation_leaves_the_list_and_gets_its_row(world):  # noqa: F811
+    ctx, ea = closed_operation(world)
+    deals = []
+    for half, exit_, profit in (("A", "7646.00", "48.00"), ("B", "7640.00", "55.20")):
+        magic = magic_for(1000001, half)
+        deals += [Deal(ticket=len(deals) + 1, time=world.clock(), type="sell", entry="in", volume=Decimal("1.2"),
+                       price=Decimal("7686.00"), magic=magic),
+                  Deal(ticket=len(deals) + 2, time=world.clock(), type="buy", entry="out", volume=Decimal("1.2"),
+                       price=Decimal(exit_), profit=Decimal(profit), magic=magic)]
+    ea.deals = deals
+    report = check(ctx)
+    assert report.lines == []
+    (row,) = ctx.session.query(TacticalAudit).filter(TacticalAudit.origin == "demo_auto").all()
+    assert (row.order_plan_number, float(row.r_multiple)) == (1000001, 1.075)
+
+
+def test_a_closed_operation_without_deals_turns_unreconciled_after_24_hours(world):  # noqa: F811
+    ctx, ea = closed_operation(world)
+    world.clock.advance(25 * 3600)
+    report = check(ctx)
+    assert report.offline and report.lines == ["001 US500 4998a838 plan 1000001: unreconciled"]

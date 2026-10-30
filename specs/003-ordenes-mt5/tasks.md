@@ -665,10 +665,24 @@
 
 ## I. Conciliación, reportes y Notion
 
-- [ ] T49. Conciliación con las transacciones de la cuenta y fila `demo_auto` en el Tactical Audit, una sola por
+- [x] T49. Conciliación con las transacciones de la cuenta y fila `demo_auto` en el Tactical Audit, una sola por
       operación, con la tabla de §2.2 del plan. (RF-44, RF-45, RF-46)
       Hecho cuando: tests con dos mitades, una sola, una diferencia de precio y una conciliación repetida (no duplica);
       SUITE en verde.
+      **Hecho 2026-10-30:** `tools/execution_reconcile.py`: `half_results(events)` arma cada mitad con sus eventos
+      (entrada y volumen del `filled`; salida, resultado, comisión y swap del cierre: `first_target`, `final_target`,
+      `stop`, `breakeven_missed`, `protection_failed`, `stop_out` sin mitad = todas, o `manual_intervention` con
+      `action=close`) y da `None` si alguna mitad sigue abierta; `reconcile_operation(session, plan, events, deals, *,
+      now_utc, unreconciled_after_h)` concilia con `core.execution_results.reconcile`: conciliada, crea una sola fila
+      `demo_auto` por operación (`demo_auto_row`: tabla de plan §2.2, más el nivel de ansiedad y la justificación del
+      evento `confirmed`; juicio vacío) y anota `reconciled` una vez; con diferencias anota `reconcile_mismatch` con el
+      detalle, una vez, sin fila. En el motor, `reconcile_closed_operations` corre en la verificación al abrir con el
+      programa en línea (pide las transacciones desde la primera llenada menos 1 h); las operaciones conciliadas dejan
+      de listarse y las que pasan 24 h sin conciliar se muestran `unreconciled`. 10 tests: dos mitades (fila con r
+      1.075, resultado 103.2, riesgo 96, cierre promedio 7643), una sola mitad (0.575), diferencia de precio (anotada
+      una vez, sin fila), conciliación repetida (no duplica), operación abierta, sin transacciones a las 26 h, ansiedad
+      de la confirmación, `stop_out`, y en la apertura: conciliada fuera de la lista con su fila, y `unreconciled` a las
+      25 h. SUITE: `2033 passed, 3 skipped, 511 warnings in 107.71s`; `.data/` no existe antes ni después.
 - [ ] T50. Flujo de juicio de una operación automática: lección y emociones sobre su propia fila, sin gates de
       entrada y sin crear filas. (RF-47)
       Hecho cuando: test que edita la lección de una fila `demo_auto` y comprueba que no hay filas nuevas; SUITE en

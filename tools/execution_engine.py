@@ -743,6 +743,8 @@ def opening_check(ctx: EngineContext, report: OpeningReport) -> OpeningReport:
         report.problems += ingest_events(ctx.channel, accounts, data_dir=ctx.data_dir,
                                          sessions={ctx.account_key: ctx.session}).problems
     rows = read_accounts(accounts, data_dir=ctx.data_dir)
+    if status is not None and not report.offline and reconcile_closed_operations(ctx, rows, now):
+        rows = read_accounts(accounts, data_dir=ctx.data_dir)
     sessions = None
     facts = {}
     recent = now - timedelta(hours=ctx.cfg.unreconciled_after_h)
@@ -753,7 +755,8 @@ def opening_check(ctx: EngineContext, report: OpeningReport) -> OpeningReport:
         for trade_id, plan_rows in sorted(by_trade.items()):
             plans = [plan_record(r) for r in plan_rows]
             events = [e for e in account_rows.events if e.trade_id == trade_id]
-            state = analysis_state(plans, events, now_utc=now, cfg=ctx.cfg)
+            reconciled = any(e.kind == "reconciled" for e in events)
+            state = analysis_state(plans, events, now_utc=now, cfg=ctx.cfg, reconciled=reconciled)
             if state.label == "not sent: confirmation_expired" and not any(
                     e.kind == EVENT_CONFIRMATION_EXPIRED for e in events):
                 sessions = sessions or _account_sessions(ctx)
@@ -763,7 +766,7 @@ def opening_check(ctx: EngineContext, report: OpeningReport) -> OpeningReport:
                 facts[row["plan_number"]] = _plan_facts(row, events)
             if state.label.startswith("not sent") and max(p.saved_utc for p in plans) < recent:
                 continue
-            if state.closed and state.label != "unreconciled" and state.closed_at_utc < recent:
+            if state.closed and (reconciled or (state.label != "unreconciled" and state.closed_at_utc < recent)):
                 continue
             symbol = next((r["symbol"] for r in reversed(plan_rows) if r["symbol"]), "?")
             report.lines.append(f"{key} {symbol} {trade_id[:8]} plan {state.plan_number}: {state.label}")
@@ -780,6 +783,28 @@ def opening_check(ctx: EngineContext, report: OpeningReport) -> OpeningReport:
             report.problems.append(f"caps not checked: {e}")
     report.complete = True
     return report
+
+
+def reconcile_closed_operations(ctx: EngineContext, rows: Mapping[str, Any], now: datetime) -> int:
+    """Concilia las operaciones cerradas sin conciliar de todas las cuentas con las transacciones de la cuenta demo
+    (T49). Devuelve cuántas miró."""
+    from tools.execution_reconcile import half_results, reconcile_operation
+    pending = []
+    for key, account_rows in rows.items():
+        for plan_row in account_rows.plans:
+            events = [e for e in account_rows.events if e.plan_number == plan_row["plan_number"]]
+            if any(e.kind == "reconciled" for e in events) or half_results(events) is None:
+                continue
+            pending.append((key, plan_row, events))
+    if not pending:
+        return 0
+    since = min(e.at_utc for _, _, events in pending for e in events) - timedelta(hours=1)
+    deals = ctx.channel.request_deals(since, timeout_s=ctx.request_timeout_s, clock=ctx.clock, sleep=ctx.sleep)
+    sessions = _account_sessions(ctx)
+    for key, plan_row, events in pending:
+        reconcile_operation(sessions[key], plan_row, events, deals, now_utc=now,
+                            unreconciled_after_h=ctx.cfg.unreconciled_after_h)
+    return len(pending)
 
 
 def run_opening_check(make_context: Callable[[], EngineContext], *, timeout_s: float) -> OpeningReport:
