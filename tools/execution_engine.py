@@ -14,18 +14,49 @@ T25: un activo se puede operar si tiene símbolo de MetaTrader (`MT5_SYMBOL_MAP`
 `config/contract_specs.py` (`tools.pnl_calculator.resolve_spec`) y reloj verificado en el banco de velas
 (`tools.auto_resolution.bank_clock_reason`, el `status.json` de su carpeta); si no, `symbol_not_verified` o
 `clock_not_verified` (RF-7, D5). La lista de los que pasan es la que va a `symbols.txt` (T15).
+
+T35: el plan al guardar (`plan_on_save`, RF-1 a RF-3, RF-14). En `off` no calcula ni guarda nada. En los demás modos
+calcula el plan con todas las reglas, en este orden: elegibilidad (`test_session`, `backdated`), dirección y niveles sin
+precio (`choppy`, `no_levels`), activo verificado; el estado del programa (`stale_data` si no hay canal o estado, edad
+y relojes, cuenta demo, contrato, mercado); el cálculo (entrada al precio de compra o venta, niveles contra la entrada,
+objetivos, tamaño, spread, orden límite en paralelo); y lo que pide datos al programa (toque desde el ancla, exposición
+de todas las cuentas, topes con las transacciones, duplicados, apagado de emergencia). Queda el primer motivo; el
+cálculo sigue mientras haya datos, así el plan se muestra completo aunque no se pueda enviar (RF-2), pero los pedidos
+al programa se saltean cuando ya hay un motivo. En `suggest`, sin otro motivo, `suggest_mode`. Cada cálculo se guarda
+en `order_plan` (`tools/execution_store.insert_plan`). La comisión por lote es obligatoria fuera de `off`
+(`ExecutionConfigError`): se carga en la Etapa 0. Las horas de la DB son de Guatemala sin zona; las reglas trabajan en
+UTC con zona.
 """
+import json
 import logging
 import os
 import re
 import subprocess
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Callable, Iterable, List, Mapping, NamedTuple, Optional, Sequence
+from decimal import Decimal
+from typing import Any, Callable, Dict, Iterable, List, Mapping, NamedTuple, Optional, Sequence
+
+from sqlalchemy.orm import Session
 
 from config import auto_resolution as ar_cfg
+from config.contract_specs import CONTRACT_SPECS, SYMBOL_ALIASES
+from config.execution import BrokerAccount, ChannelNotConfigured, ExecutionConfig, ExecutionConfigError
+from core import execution_rules as rules
+from core import order_plan
 from core.execution_rules import REASON_CLOCK_NOT_VERIFIED, REASON_SYMBOL_NOT_VERIFIED
+from core.outcome_metrics import analysis_anchor
 from tools.auto_resolution import bank_clock_reason
+from tools.execution_channel import AccountStatus, Channel, ChannelFileError, RequestFailed, ResponseTimeout
+from tools.execution_store import (
+    CONTROL_WEEKLY_PAUSE_LIFTED,
+    closed_trades,
+    exposed_analyses,
+    insert_plan,
+    read_accounts,
+    read_control_log,
+)
 from tools.pnl_calculator import UnknownSymbolError, UnverifiedSymbolError, resolve_spec
 
 logger = logging.getLogger(__name__)
@@ -102,3 +133,255 @@ def verified_mt5_symbols(assets: Optional[Iterable[str]] = None, *, bank_root: O
     checks = (symbol_check(asset, bank_root=bank_root, symbol_map=symbol_map)
               for asset in (symbol_map if assets is None else assets))
     return sorted({check.mt5_symbol for check in checks if check.reason is None})
+
+
+# --- T35: plan al guardar (RF-1 a RF-3, RF-14) ------------------------------------------------------------------------
+
+REASON_SUGGEST_MODE = "suggest_mode"
+MODES_THAT_PLAN = ("suggest", "confirm", "auto")
+
+
+def gt_to_utc(moment: datetime) -> datetime:
+    """Hora de Guatemala sin zona (la de la DB) → UTC con zona."""
+    if moment.tzinfo is not None:
+        raise ValueError(f"{moment!r}: DB times are Guatemala local time without a zone")
+    return moment.replace(tzinfo=rules.GUATEMALA).astimezone(timezone.utc)
+
+
+def utc_to_gt(moment: datetime) -> datetime:
+    return moment.astimezone(rules.GUATEMALA).replace(tzinfo=None)
+
+
+@dataclass(frozen=True)
+class SavedAnalysis:
+    """Lo que el plan necesita del análisis recién guardado (`unified_department`)."""
+    trade_id: str
+    asset: str
+    market_bias: str
+    validation_price: Optional[Decimal]
+    invalidation_price: Optional[Decimal]
+    created_at: datetime                       # Guatemala, sin zona
+    analysis_start_time: Optional[datetime]    # Guatemala, sin zona
+    is_backdated: bool
+
+
+@dataclass
+class EngineContext:
+    """Todo lo que el motor usa de afuera; los tests lo arman con el programa falso y DBs en `tmp_path`."""
+    cfg: ExecutionConfig
+    account: BrokerAccount
+    channel: Optional[Channel]                 # None si el canal no está configurado
+    session: Session                           # la DB de la cuenta del diario activa
+    account_key: str
+    db_filename: str
+    data_dir: str                              # ACCOUNTS_DATA_DIR: las otras cuentas y el registro de control
+    bank_root: str
+    real_accounts: Mapping[str, str] = field(default_factory=lambda: dict(ar_cfg.REAL_ACCOUNTS))
+    symbol_map: Mapping[str, str] = field(default_factory=lambda: dict(ar_cfg.MT5_SYMBOL_MAP))
+    clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
+    sleep: Callable[[float], None] = time.sleep
+    windows_clock: Callable[[], "WindowsClock"] = read_windows_utc
+    request_timeout_s: float = 10.0
+
+
+@dataclass
+class PlanOutcome:
+    """El resultado de un cálculo: el motivo (o None) y los valores que se pudieron calcular, para mostrar."""
+    mode: str
+    reason: Optional[str] = None
+    detail: str = ""
+    plan_number: Optional[int] = None
+    symbol: Optional[str] = None               # el de MetaTrader
+    direction: Optional[str] = None
+    entry: Optional[Decimal] = None
+    stop: Optional[Decimal] = None
+    tp_a: Optional[Decimal] = None
+    tp_b: Optional[Decimal] = None
+    unit: Optional[Decimal] = None
+    volume_total: Optional[Decimal] = None
+    volume_half: Optional[Decimal] = None
+    balance: Optional[Decimal] = None
+    spread: Optional[Decimal] = None
+    shadow_limit_entry: Optional[Decimal] = None
+    anchor_utc: Optional[datetime] = None
+    caps: Dict[str, Any] = field(default_factory=dict)
+
+    def fail(self, reason: Optional[str], detail: str = "") -> None:
+        if reason is not None and self.reason is None:
+            self.reason, self.detail = reason, detail
+
+
+def _spec_for(asset: str) -> Mapping[str, Any]:
+    return CONTRACT_SPECS.get(SYMBOL_ALIASES.get(asset, asset), {})
+
+
+def _read_status(ctx: EngineContext, out: PlanOutcome) -> Optional[AccountStatus]:
+    if ctx.channel is None:
+        out.fail(rules.REASON_STALE_DATA, "the channel with MetaTrader is not configured")
+        return None
+    try:
+        status = ctx.channel.read_status()
+    except ChannelFileError as e:
+        out.fail(rules.REASON_STALE_DATA, f"status file unusable: {e}")
+        return None
+    if status is None:
+        out.fail(rules.REASON_STALE_DATA, "the program has not written a status yet")
+    return status
+
+
+def _check_status(ctx: EngineContext, status: AccountStatus, symbol: str, analysis: SavedAnalysis,
+                  out: PlanOutcome, now: datetime) -> None:
+    windows = ctx.windows_clock()
+    age = rules.data_age_check(status.written_utc, now, windows.windows_utc, max_age_s=ctx.cfg.data_max_age_s,
+                               max_skew_s=ctx.cfg.clock_skew_max_s)
+    out.fail(age.reason, f"status age {age.age_s} s, clock skew {age.skew_s} s")
+    demo = rules.demo_account_check(trade_mode=status.account_trade_mode, login=status.account_login,
+                                    server=status.account_server, expected_login=ctx.account.login,
+                                    expected_server=ctx.account.server)
+    out.fail(demo.reason, "; ".join(demo.differences))
+    reported = status.symbols.get(symbol)
+    values = {name: getattr(reported, name, None) for name in ("contract_size", "tick_size", "tick_value",
+                                                               "volume_min", "volume_step")}
+    contract = rules.contract_check(reported=values, spec=_spec_for(analysis.asset), account_currency=status.currency)
+    out.fail(contract.reason, "; ".join(contract.differences))
+    out.fail(rules.market_closed_reason(
+        now, status_sessions=getattr(reported, "sessions", None),
+        configured_sessions=ctx.cfg.market_hours.get(symbol), server_utc_offset_s=status.server_utc_offset_s,
+        trade_open=getattr(reported, "trade_open", None)))
+
+
+def _calculate(ctx: EngineContext, status: AccountStatus, symbol: str, analysis: SavedAnalysis,
+               out: PlanOutcome) -> None:
+    reported = status.symbols.get(symbol)
+    if reported is None or reported.bid is None or reported.ask is None or status.balance is None:
+        out.fail(rules.REASON_STALE_DATA, f"no price or balance for {symbol}")
+        return
+    out.entry = order_plan.entry_price_for(out.direction, reported.bid, reported.ask)
+    out.spread, out.balance = reported.spread, status.balance
+    check = order_plan.check_direction_and_levels(analysis.market_bias, analysis.validation_price,
+                                                  analysis.invalidation_price, out.entry)
+    out.fail(check.reason)
+    if check.reason is not None:
+        return
+    targets = order_plan.compute_targets(out.direction, out.entry, analysis.validation_price,
+                                         analysis.invalidation_price)
+    out.stop, out.tp_a, out.tp_b, out.unit = targets.stop, targets.tp_a, targets.tp_b, targets.unit
+    spec = _spec_for(analysis.asset)
+    sizing = order_plan.compute_size(out.entry, out.stop, balance=status.balance, risk_pct=ctx.cfg.risk_pct,
+                                     contract_size=spec["contract_size"],
+                                     commission_per_lot=ctx.cfg.commission_per_lot, min_volume=spec["min_volume"],
+                                     volume_step=spec["volume_step"])
+    out.volume_total, out.volume_half = sizing.volume_total, sizing.volume_half
+    out.fail(sizing.reason, f"{sizing.risk_money} USD at risk, {sizing.risk_per_lot} USD per lot")
+    spread = rules.spread_check(out.spread, out.unit, max_pct_of_risk=ctx.cfg.spread_max_pct_of_risk,
+                                max_price=ctx.cfg.spread_max_price.get(symbol))
+    out.fail(spread.reason, f"spread {out.spread}, limit {spread.limit}")
+    if reported.tick_size:
+        out.shadow_limit_entry = order_plan.shadow_limit_entry(out.entry, analysis.validation_price,
+                                                               analysis.invalidation_price,
+                                                               tick_size=reported.tick_size)
+
+
+def _weekly_lift_until(ctx: EngineContext) -> Optional[datetime]:
+    lifts = [e for e in read_control_log(ctx.data_dir) if e["kind"] == CONTROL_WEEKLY_PAUSE_LIFTED]
+    return gt_to_utc(datetime.fromisoformat(lifts[-1]["valid_until"])) if lifts else None
+
+
+def _ask_the_program(ctx: EngineContext, status: AccountStatus, symbol: str, analysis: SavedAnalysis,
+                     out: PlanOutcome, now: datetime) -> None:
+    """Las reglas que piden datos al programa o leen las otras cuentas."""
+    wait = dict(timeout_s=ctx.request_timeout_s, clock=ctx.clock, sleep=ctx.sleep)
+    reported = status.symbols.get(symbol)
+    sessions = getattr(reported, "sessions", None) or ctx.cfg.market_hours.get(symbol)
+    is_open = (rules.session_clock(sessions, status.server_utc_offset_s)
+               if sessions and status.server_utc_offset_s is not None else None)
+    try:
+        candles = ctx.channel.request_candles(symbol, rules.floor_minute(out.anchor_utc), now, **wait)
+        week_start = rules.week_start_utc(now)
+        deals = ctx.channel.request_deals(min(week_start, out.anchor_utc), **wait)
+    except (ResponseTimeout, RequestFailed, ChannelFileError) as e:
+        out.fail(rules.REASON_TOUCH_UNKNOWN, f"the program did not answer: {e}")
+        return
+    out.fail(rules.level_touch_reason(out.direction, analysis.validation_price, analysis.invalidation_price,
+                                      out.anchor_utc, now, candles, is_open=is_open))
+    if out.reason is not None:
+        return
+    rows = read_accounts(ctx.real_accounts, data_dir=ctx.data_dir)
+    exposure = rules.exposure_check(exposed_analyses(rows, now_utc=now, cfg=ctx.cfg),
+                                    max_exposed=ctx.cfg.max_exposed_analyses)
+    out.fail(exposure.reason, ", ".join(exposure.differences))
+    caps = rules.loss_caps_check(now, balance=status.balance, deals=[d for d in deals if d.time >= week_start],
+                                 closed_trades=closed_trades(rows, now_utc=now, cfg=ctx.cfg),
+                                 daily_cap_pct=ctx.cfg.daily_loss_cap_pct, weekly_cap_pct=ctx.cfg.weekly_loss_cap_pct,
+                                 weekly_lift_until_utc=_weekly_lift_until(ctx))
+    out.caps = {"day_pct": None if caps.day_pct is None else str(caps.day_pct.quantize(Decimal("0.01"))),
+                "week_pct": None if caps.week_pct is None else str(caps.week_pct.quantize(Decimal("0.01"))),
+                "exposed": len(exposure.differences), "weekly_lifted": caps.weekly_lifted,
+                "at": now.strftime("%Y-%m-%dT%H:%M:%SZ")}
+    out.fail(caps.reason, f"day {out.caps['day_pct']}%, week {out.caps['week_pct']}%")
+    own = rows.get(ctx.account_key)
+    own_plans = [p["plan_number"] for p in own.plans if p["trade_id"] == analysis.trade_id] if own else []
+    own_events = [e for e in own.events if e.trade_id == analysis.trade_id] if own else []
+    duplicate = rules.duplicate_check(own_plans, anchor_utc=out.anchor_utc, events=own_events, deals=deals,
+                                      position_magics=[p.magic for p in status.positions])
+    out.fail(duplicate.reason, "; ".join(duplicate.differences))
+    if ctx.channel.kill_switch_on():
+        out.fail("kill_switch")
+
+
+def compute_plan(analysis: SavedAnalysis, ctx: EngineContext, *, mode: str) -> PlanOutcome:
+    """El plan con todas las reglas, sin guardarlo."""
+    if ctx.cfg.commission_per_lot is None:
+        raise ExecutionConfigError("COMMISSION_PER_LOT must be set before planning orders (stage 0, T70)")
+    now = ctx.clock()
+    out = PlanOutcome(mode=mode)
+    out.anchor_utc = gt_to_utc(analysis_anchor(analysis.analysis_start_time, analysis.created_at,
+                                               analysis.is_backdated))
+    out.fail(rules.eligibility_reason(account_key=ctx.account_key, db_filename=ctx.db_filename,
+                                      is_backdated=analysis.is_backdated, real_accounts=ctx.real_accounts))
+    out.direction = order_plan.direction_for(analysis.market_bias)
+    if out.direction is None:
+        out.fail(order_plan.REASON_CHOPPY)
+        return out
+    if analysis.validation_price is None or analysis.invalidation_price is None:
+        out.fail(order_plan.REASON_NO_LEVELS)
+        return out
+    checked = symbol_check(analysis.asset, bank_root=ctx.bank_root, symbol_map=ctx.symbol_map)
+    out.symbol = checked.mt5_symbol
+    out.fail(checked.reason, checked.detail)
+    if out.symbol is None or checked.reason == REASON_SYMBOL_NOT_VERIFIED:
+        return out
+    status = _read_status(ctx, out)
+    if status is None:
+        return out
+    _check_status(ctx, status, out.symbol, analysis, out, now)
+    _calculate(ctx, status, out.symbol, analysis, out)
+    if out.reason is None:
+        _ask_the_program(ctx, status, out.symbol, analysis, out, now)
+    return out
+
+
+def save_plan(outcome: PlanOutcome, analysis: SavedAnalysis, ctx: EngineContext, *, kind: str) -> PlanOutcome:
+    """Guarda el cálculo en `order_plan` y le pone su número."""
+    saved_gt = utc_to_gt(ctx.clock())
+    plan = insert_plan(
+        ctx.session, account_key=ctx.account_key, trade_id=analysis.trade_id, kind=kind, mode=outcome.mode,
+        created_at=saved_gt, anchor_at=utc_to_gt(outcome.anchor_utc), saved_at=analysis.created_at,
+        symbol=outcome.symbol, direction=outcome.direction, entry_ref=outcome.entry, stop=outcome.stop,
+        tp_a=outcome.tp_a, tp_b=outcome.tp_b, unit=outcome.unit, volume_total=outcome.volume_total,
+        volume_half=outcome.volume_half, balance_used=outcome.balance, risk_pct=ctx.cfg.risk_pct,
+        commission_per_lot=ctx.cfg.commission_per_lot, spread_at_calc=outcome.spread, reason=outcome.reason,
+        caps_snapshot=json.dumps(outcome.caps, sort_keys=True), shadow_limit_entry=outcome.shadow_limit_entry)
+    outcome.plan_number = plan.plan_number
+    return outcome
+
+
+def plan_on_save(analysis: SavedAnalysis, ctx: EngineContext) -> Optional[PlanOutcome]:
+    """El plan al guardar un análisis (RF-1). `None` en `off`: no calcula ni guarda nada (RF-14)."""
+    mode = ctx.cfg.mode
+    if mode not in MODES_THAT_PLAN:
+        return None
+    outcome = compute_plan(analysis, ctx, mode=mode)
+    if mode == "suggest":
+        outcome.fail(REASON_SUGGEST_MODE)
+    return save_plan(outcome, analysis, ctx, kind="on_save")

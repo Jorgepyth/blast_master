@@ -469,10 +469,25 @@
       de T27: las cuatro cuentas del diario operan en la misma cuenta demo. 9 tests con dos DBs de cuenta en `tmp_path`
       (números de plan, solo inserción, horas, eventos sin repetir, suma entre cuentas, DB vieja y faltante, lectura que
       no escribe). SUITE: `1919 passed, 3 skipped, 511 warnings in 106.18s`; `.data/` no existe antes ni después.
-- [ ] T35. `tools/execution_engine`: plan al guardar en los modos `off` y `suggest`, con todas las reglas y su motivo.
+- [x] T35. `tools/execution_engine`: plan al guardar en los modos `off` y `suggest`, con todas las reglas y su motivo.
       (RF-1, RF-2, RF-3, RF-14)
       Hecho cuando: tests con el programa falso: `off` no guarda nada, `suggest` guarda el plan con `suggest_mode`;
       SUITE en verde.
+      **Hecho 2026-10-30:** `tools/execution_engine.py`: `SavedAnalysis`, `EngineContext` (configuración, cuenta del
+      broker, canal, sesión de la DB activa, clave y archivo de la cuenta, carpeta de datos, banco, `REAL_ACCOUNTS`,
+      mapa de símbolos, reloj, espera, reloj de Windows, tiempo máximo de pedidos), `PlanOutcome`, `compute_plan`,
+      `save_plan` y `plan_on_save` (`None` en `off`, sin guardar nada). Orden de las reglas: elegibilidad, dirección y
+      niveles sin precio, activo verificado; estado (sin canal o sin estado `stale_data`, edad y relojes, cuenta demo,
+      contrato, mercado); cálculo (entrada, niveles contra la entrada, objetivos, tamaño, spread, orden límite en
+      paralelo); y lo que pide datos (toque con velas de 1 minuto desde el ancla, exposición de todas las cuentas, topes
+      con las transacciones desde el lunes, duplicados, apagado de emergencia). Queda el primer motivo; el cálculo sigue
+      mientras haya datos (RF-2: una sesión de prueba se calcula y se muestra) y los pedidos se saltean si ya hay
+      motivo. `suggest` sin otro motivo → `suggest_mode`. `COMMISSION_PER_LOT` sin configurar fuera de `off` →
+      `ExecutionConfigError`. `gt_to_utc`/`utc_to_gt` en el borde con la DB; `caps_snapshot` con el % del día y la
+      semana, los expuestos y la hora. 11 tests con el programa falso: `off` no guarda nada, `suggest` guarda el plan
+      completo (venta a 7686.00, 2.4 lotes, límite 7692.56) con `suggest_mode`, Choppy, sesión de prueba, retroactivo,
+      estado viejo, sin canal, nivel tocado, apagado, reloj sin verificar, comisión faltante. SUITE: `1930 passed, 3
+      skipped, 511 warnings in 109.10s`; `.data/` no existe antes ni después.
 - [ ] T36. Camino del modo `confirm`: recálculo al confirmar, vencimiento a los 15 min, rechazo, y la regla del nivel
       de ansiedad. (RF-15, RF-16, RF-18)
       Hecho cuando: tests de confirmación a tiempo, a los 16 min y rechazada; SUITE en verde.
