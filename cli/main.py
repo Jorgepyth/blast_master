@@ -3014,6 +3014,109 @@ def log_p2_models_on_save(trade_id):
     return result
 
 
+def active_account():
+    """Spec 003 (T41): la clave y el archivo de la DB de la cuenta del diario activa (la Flight Session elegida, o la
+    cuenta "001" por defecto, como `get_active_engine`)."""
+    if ACTIVE_SESSION is not None:
+        return ACTIVE_SESSION["id"], ACTIVE_SESSION["db_name"]
+    sessions = FlightSessionManager.load_sessions()
+    return "001", sessions.get("001", {}).get("db_name", "flight_account_001_xauusd.db")
+
+
+def render_order_plan(outcome):
+    """Spec 003 (T41): el plan de orden en un panel. Nunca muestra el P0 sistemático ni los registros en paralelo
+    (INV-4)."""
+    if outcome.reason is None:
+        status = "[green]ready[/green]" if outcome.mode != "suggest" else "[green]ok[/green]"
+    else:
+        status = f"[yellow]no order: {outcome.reason}[/yellow]" + (f" [dim]({outcome.detail})[/dim]" if outcome.detail
+                                                                   else "")
+    lines = [f"Mode: [bold]{outcome.mode}[/bold]   Plan: {outcome.plan_number}   {status}"]
+    if outcome.direction and outcome.entry is not None:
+        lines.append(f"{(outcome.symbol or '')} {outcome.direction.upper()}  entry {outcome.entry}  stop {outcome.stop}")
+    if outcome.tp_a is not None:
+        lines.append(f"Half A target {outcome.tp_a}   Half B target {outcome.tp_b}   risk unit {outcome.unit}")
+    if outcome.volume_total is not None:
+        lines.append(f"Size {outcome.volume_total} lots ({outcome.volume_half} per half), balance {outcome.balance}")
+    console.print(Panel("\n".join(lines), title="Order plan (spec 003)", border_style="cyan"))
+
+
+def order_plan_after_save(trade_id):
+    """Spec 003 (T41, RF-1, RF-17, INV-2): después de guardar un análisis, el plan de orden según `EXECUTION_MODE`.
+    Devuelve True si reemplazó la pregunta del Tactical Audit (`confirm` y `auto`), False si la pregunta queda como hoy
+    (`off`, `suggest`, o el plan falló). Un error del plan nunca deshace el guardado: se avisa y sigue."""
+    from dataclasses import replace
+    from config.execution import CONFIG
+    if CONFIG.mode == "off":
+        return False
+    try:
+        import tools.execution_engine as engine
+        from core.execution_status import effective_mode
+        cfg = CONFIG
+        if cfg.mode == "auto":
+            mode, warning = effective_mode("auto", engine.current_stage())
+            if warning:
+                console.print(f"[warning]{warning}[/warning]")
+                cfg = replace(cfg, mode=mode)
+        key, db_name = active_account()
+        ctx = engine.build_context(key, db_name, cfg=cfg)
+        analysis = engine.load_saved_analysis(ctx.session, trade_id)
+        outcome = engine.plan_on_save(analysis, ctx)
+    except Exception as exc:  # noqa: BLE001 -- INV-2: el plan nunca frena ni deshace el guardado
+        console.print(f"[warning]Order plan not computed: {exc}. The analysis is saved.[/warning]")
+        return False
+    render_order_plan(outcome)
+    if cfg.mode == "suggest":
+        return False
+    if cfg.mode == "confirm":
+        if outcome.reason is None:
+            confirm_order_screen(analysis, ctx, outcome)
+        return True
+    if outcome.reason is None:
+        console.print(f"[success]Order sent to MetaTrader (plan {outcome.plan_number}).[/success]")
+    elif outcome.reason in engine.RETRY_ON:
+        from tools.execution_worker import start_worker
+        start_worker(key, trade_id)
+        console.print(f"[warning]Not sent yet ({outcome.reason}): retrying in the background for up to "
+                      f"{cfg.confirm_window_min} min.[/warning]")
+    return True
+
+
+ANXIETY_CHOICES = [Choice(n, name=f"{n} - {label}") for n, label in
+                   ((1, "calm"), (2, "focused"), (3, "some tension"), (4, "anxious"), (5, "very anxious"))]
+
+
+def confirm_order_screen(analysis, ctx, outcome):
+    """Spec 003 (T42, RF-15, RF-16, RF-18): el plan con el tiempo que queda para confirmarlo, confirmar o rechazar. Al
+    confirmar pide el nivel de ansiedad (1 a 5) y, desde `ANXIETY_GATE_THRESHOLD`, una justificación obligatoria, sin
+    bloquear el envío. Si el envío no sale por un motivo que se reintenta y queda ventana, deja volver a confirmar."""
+    import tools.execution_engine as engine
+    while True:
+        left = engine.confirmation_deadline(analysis, ctx.cfg) - ctx.clock()
+        seconds = max(0, int(left.total_seconds()))
+        console.print(f"[bold]Time left to confirm: {seconds // 60} min {seconds % 60:02d} s[/bold]")
+        choice = inquirer.select(
+            message="Send this order to MetaTrader?",
+            choices=[Choice("confirm", name="Confirm and send"), Choice("decline", name="Decline")],
+            pointer=">", qmark="", style=INQUIRER_STYLE).execute()
+        if choice == "decline":
+            engine.decline_plan(analysis, ctx)
+            console.print("[warning]Plan declined: no order.[/warning]")
+            return "declined"
+        anxiety = inquirer.select(message="Anxiety level (1 to 5)", choices=ANXIETY_CHOICES, pointer=">", qmark="",
+                                  style=INQUIRER_STYLE).execute()
+        justification = None
+        if anxiety >= ANXIETY_GATE_THRESHOLD:
+            justification = get_mandatory_text(f"Anxiety {anxiety}: why send it anyway? (required)")
+        result = engine.confirm_plan(analysis, ctx, anxiety_level=anxiety, justification=justification)
+        if result.reason is None:
+            console.print(f"[success]Order sent to MetaTrader (plan {result.plan_number}).[/success]")
+            return "sent"
+        render_order_plan(result)
+        if result.reason not in engine.RETRY_ON or ctx.clock() >= engine.confirmation_deadline(analysis, ctx.cfg):
+            return result.reason
+
+
 def auto_export_and_wait(symbols_of):
     """Spec 002 (T53, RF-20b, RF-20c, RF-20e): lanza el export de velas y lo espera hasta `AUTO_EXPORT_WAIT_S`, con el
     progreso en una línea. Si no termina, sigue con las velas que ya tiene el banco y el export continúa de fondo.
@@ -3662,6 +3765,10 @@ def flow_new_analysis(backdated_timestamp=None, cloned_state: dict = None, start
                     auto_export_in_background(lambda auto_export: auto_export.symbols_for_assets([asset]))
                     # T56 (RF-12): el P2 de los modelos, si el banco ya cubre el ancla. No se muestra (D3).
                     log_p2_models_on_save(trade_id)
+                    # Spec 003 (T41, RF-17): el plan de orden; en confirm y auto reemplaza la pregunta de abajo.
+                    if order_plan_after_save(trade_id):
+                        input("Press Enter to continue...")
+                        return
 
                     feed_now = inquirer.select(
                         message="¿Deseas alimentar un Tactical Audit ahora para este análisis?",

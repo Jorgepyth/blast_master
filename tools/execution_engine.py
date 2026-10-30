@@ -50,6 +50,11 @@ envío en todas las cuentas de `REAL_ACCOUNTS` y en la activa. `send_plan` vuelv
 escribir: si se encendió después del cálculo, no envía y deja el evento `kill_switch`. `lift_weekly_pause` anota el
 levantamiento con su motivo, válido hasta el lunes siguiente a las 00:00 de Guatemala; `live_caps` calcula los topes
 en vivo (estado y transacciones del programa, operaciones cerradas de todas las cuentas), para saber si hay una pausa.
+
+T41: `current_stage` arma la etapa (T32) con lo registrado: las pruebas de la Etapa 2 del registro de control
+(`stage2_test`). El fin de la Etapa 0, los planes revisados a mano de la Etapa 1 y las órdenes conciliadas todavía no
+tienen dónde registrarse (las órdenes llegan con T49), así que cuentan 0: `auto` trabaja como `confirm` (RF-60), el lado
+seguro.
 """
 import json
 import logging
@@ -87,6 +92,7 @@ from tools.execution_channel import (
 from tools.database import OrderEvent, OrderPlan, UnifiedDepartment, init_db
 from tools.execution_store import (
     CONTROL_KILL_SWITCH,
+    CONTROL_STAGE2_TEST,
     CONTROL_WEEKLY_PAUSE_LIFTED,
     append_control,
     closed_trades,
@@ -671,3 +677,13 @@ def lift_weekly_pause(ctx: EngineContext, reason: str) -> datetime:
     append_control(CONTROL_WEEKLY_PAUSE_LIFTED, at=now_gt, data_dir=ctx.data_dir, reason=reason,
                    valid_until=valid_until)
     return valid_until
+
+
+# --- T41: etapa con lo registrado -------------------------------------------------------------------------------------
+
+def current_stage(data_dir: Optional[str] = None):
+    """La etapa en curso (RF-59) con lo que hoy se registra; lo que no tiene registro todavía cuenta 0."""
+    from core.execution_status import stage_status
+    tests = [e.get("name") for e in read_control_log(data_dir) if e["kind"] == CONTROL_STAGE2_TEST]
+    return stage_status(stage0_done=False, reviewed_plans_in_a_row=0, reconciled_orders_without_diff=0,
+                        tests_done=tests)

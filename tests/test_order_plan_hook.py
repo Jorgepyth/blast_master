@@ -1,0 +1,128 @@
+"""
+tests/test_order_plan_hook.py — el plan de orden después de guardar un análisis (spec 003, T41, T42; RF-1, RF-15 a
+RF-18, INV-1, INV-2).
+
+El motor se reemplaza: estos tests miran qué hace el CLI en cada modo, no las reglas (ver
+`tests/test_execution_engine_plan.py`).
+"""
+from dataclasses import replace
+from decimal import Decimal
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+import cli.main as cli
+import config.execution as execution_config
+from core.execution_status import StageStatus
+from tests.test_flow_new_analysis import _drive_wizard_to_review, in_memory_db  # noqa: F401 (fixture)
+from tools import execution_engine as engine
+from tools.execution_engine import PlanOutcome
+
+TRADE = "4998a838-0d6a-4f7e-9b0e-6c1e2a7f3b11"
+
+
+def outcome(mode, reason=None):
+    return PlanOutcome(mode=mode, reason=reason, plan_number=1000001, symbol="US500", direction="sell",
+                       entry=Decimal("7686.00"), stop=Decimal("7726"), tp_a=Decimal("7646.00"), tp_b=Decimal("7640"),
+                       unit=Decimal("40.00"), volume_total=Decimal("2.4"), volume_half=Decimal("1.2"),
+                       balance=Decimal("10000.00"))
+
+
+@pytest.fixture
+def hook(monkeypatch):
+    """El gancho con el motor reemplazado; `calls` anota con qué modo se calculó el plan."""
+    calls = {}
+
+    def use(mode, result_reason=None, stage_allows_auto=False):
+        monkeypatch.setattr(execution_config, "CONFIG", replace(execution_config.CONFIG, mode=mode))
+        ctx = MagicMock()
+        monkeypatch.setattr(engine, "build_context", lambda key, db, cfg: calls.update(cfg_mode=cfg.mode) or ctx)
+        monkeypatch.setattr(engine, "load_saved_analysis", lambda session, trade_id: "analysis")
+        monkeypatch.setattr(engine, "plan_on_save",
+                            lambda analysis, ctx_: outcome(calls["cfg_mode"], result_reason))
+        monkeypatch.setattr(engine, "current_stage",
+                            lambda: StageStatus(3 if stage_allows_auto else 0, (), stage_allows_auto))
+        monkeypatch.setattr(cli, "active_account", lambda: ("001", "flight_account_000_us500.db"))
+        screen = MagicMock(return_value="sent")
+        monkeypatch.setattr(cli, "confirm_order_screen", screen)
+        calls["screen"] = screen
+        return calls
+    return use
+
+
+def test_off_does_nothing(monkeypatch):
+    monkeypatch.setattr(execution_config, "CONFIG", replace(execution_config.CONFIG, mode="off"))
+    monkeypatch.setattr(engine, "build_context", MagicMock(side_effect=AssertionError("must not run")))
+    assert cli.order_plan_after_save(TRADE) is False
+
+
+def test_suggest_shows_the_plan_and_keeps_the_question(hook, capsys):
+    calls = hook("suggest", "suggest_mode")
+    assert cli.order_plan_after_save(TRADE) is False
+    out = " ".join(capsys.readouterr().out.split())
+    assert "Order plan" in out and "no order: suggest_mode" in out and "7686.00" in out
+    calls["screen"].assert_not_called()
+
+
+def test_confirm_replaces_the_question_with_the_confirmation(hook):
+    calls = hook("confirm")
+    assert cli.order_plan_after_save(TRADE) is True
+    calls["screen"].assert_called_once()
+
+
+def test_confirm_with_a_reason_shows_it_without_the_screen(hook, capsys):
+    calls = hook("confirm", "level_already_touched")
+    assert cli.order_plan_after_save(TRADE) is True
+    assert "no order: level_already_touched" in " ".join(capsys.readouterr().out.split())
+    calls["screen"].assert_not_called()
+
+
+def test_auto_before_stage_2_works_as_confirm(hook, capsys):
+    calls = hook("auto")
+    assert cli.order_plan_after_save(TRADE) is True
+    assert calls["cfg_mode"] == "confirm"
+    assert "working as confirm" in " ".join(capsys.readouterr().out.split())        # Rich corta las líneas
+    calls["screen"].assert_called_once()
+
+
+def test_auto_sends_and_tells(hook, capsys):
+    calls = hook("auto", stage_allows_auto=True)
+    assert cli.order_plan_after_save(TRADE) is True
+    assert calls["cfg_mode"] == "auto"
+    assert "Order sent to MetaTrader (plan 1000001)" in " ".join(capsys.readouterr().out.split())
+
+
+def test_auto_retryable_reason_starts_the_worker(hook, capsys):
+    hook("auto", "stale_data", stage_allows_auto=True)
+    with patch("tools.execution_worker.start_worker") as start:
+        assert cli.order_plan_after_save(TRADE) is True
+    start.assert_called_once_with("001", TRADE)
+    assert "retrying in the background" in " ".join(capsys.readouterr().out.split())
+
+
+def test_a_failing_engine_never_undoes_the_save(hook, monkeypatch, capsys):
+    hook("auto", stage_allows_auto=True)
+    monkeypatch.setattr(engine, "build_context", MagicMock(side_effect=OSError("/mnt/c is not mounted")))
+    assert cli.order_plan_after_save(TRADE) is False                 # la pregunta del Tactical Audit queda
+    out = " ".join(capsys.readouterr().out.split())
+    assert "Order plan not computed: /mnt/c is not mounted. The analysis is saved." in out
+
+
+@patch("cli.main.order_plan_after_save", return_value=True)
+@patch("cli.main.flow_pending_audits")
+@patch("cli.main.handle_visual_lesson_assignment", return_value="nan")
+@patch("cli.main.get_mandatory_int", return_value=2)
+@patch("cli.main.get_mandatory_text", return_value="some thesis text")
+@patch("InquirerPy.inquirer.text")
+@patch("InquirerPy.inquirer.select")
+def test_wizard_skips_the_tactical_audit_question_when_the_plan_replaces_it(
+        mock_select, mock_text, mock_get_text, mock_get_int, mock_visual, mock_pending_audits, mock_hook,
+        in_memory_db):  # noqa: F811
+    answers = _drive_wizard_to_review("unused")[:-1]                  # sin la respuesta de la pregunta
+    mock_select.return_value.execute.side_effect = answers
+    mock_text.return_value.execute.return_value = ""
+    with patch("builtins.input", return_value=""):
+        cli.flow_new_analysis()
+    mock_hook.assert_called_once()
+    mock_pending_audits.assert_not_called()
+    assert mock_select.return_value.execute.call_count == len(answers)

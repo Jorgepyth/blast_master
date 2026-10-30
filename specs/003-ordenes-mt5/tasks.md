@@ -563,12 +563,26 @@
 
 ## H. CLI
 
-- [ ] T41. Gancho después de guardar en `flow_new_analysis`: `suggest` muestra el plan y deja la pregunta del Tactical
+- [x] T41. Gancho después de guardar en `flow_new_analysis`: `suggest` muestra el plan y deja la pregunta del Tactical
       Audit; `confirm` y `auto` la reemplazan. Un error del plan nunca deshace el guardado. (RF-1, RF-17, INV-1,
       INV-2)
       Hecho cuando: tests en el estilo de `tests/test_flow_new_analysis.py` en los cuatro modos y con el motor que
       falla; `tests/test_tactical_tier_gate.py`, `tests/test_emotional_gate.py`, `tests/test_stop_deviation_journal.py`
       y `tests/test_icd_consolidation.py` pasan sin cambios (INV-3); SUITE en verde.
+      **Hecho 2026-10-30:** `cli/main.py`: `order_plan_after_save(trade_id)` se llama después de guardar, junto al
+      export y el registro del P2: en `off` no hace nada; en `suggest` muestra el plan (`render_order_plan`, sin P0
+      sistemático ni registros en paralelo, INV-4) y la pregunta del Tactical Audit queda; en `confirm` muestra el plan
+      y abre `confirm_order_screen` (escrita acá para no dejar un marcador que se colgara; sus tests son de T42), y en
+      `auto` avisa la orden enviada o, ante un motivo reintentable, lanza el proceso de fondo (T38); en los dos la
+      pregunta se reemplaza (RF-17). `auto` sin la Etapa 2 trabaja como `confirm` con aviso (`effective_mode` con
+      `tools/execution_engine.current_stage`, que hoy solo tiene las pruebas de la Etapa 2 del registro de control: el
+      fin de la Etapa 0, los planes revisados de la Etapa 1 y las órdenes conciliadas cuentan 0, el lado seguro; cómo
+      registrar la Etapa 0 y la 1 queda para decidir con el usuario). Cualquier error del motor se avisa y la pregunta
+      queda: nunca deshace el guardado (INV-2). `active_account()` da la clave y el archivo de la cuenta activa. 9 tests
+      en `tests/test_order_plan_hook.py` (los cuatro modos, `auto` antes de la Etapa 2, el reintento de fondo, el motor
+      que falla, y el wizard que se saltea la pregunta); `test_tactical_tier_gate.py`, `test_emotional_gate.py`,
+      `test_stop_deviation_journal.py`, `test_icd_consolidation.py` y `test_flow_new_analysis.py` sin cambios. SUITE:
+      `1980 passed, 3 skipped, 511 warnings in 104.84s`; `.data/` no existe antes ni después.
 - [ ] T42. Pantalla de confirmación: panel con el plan y el tiempo que queda, nivel de ansiedad y justificación si es
       4 o más. (RF-15, RF-18)
       Hecho cuando: tests con `inquirer` simulado para ansiedad 3 y 4; SUITE en verde.
