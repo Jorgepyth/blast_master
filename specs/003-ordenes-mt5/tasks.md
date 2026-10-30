@@ -455,9 +455,20 @@
 
 ## G. Persistencia y motor
 
-- [ ] T34. `tools/execution_store`: guardar y leer planes y eventos por cuenta, y sumar entre las cuentas de
+- [x] T34. `tools/execution_store`: guardar y leer planes y eventos por cuenta, y sumar entre las cuentas de
       `REAL_ACCOUNTS`. (RF-1, RF-23)
       Hecho cuando: tests con dos DBs de cuenta en `tmp_path`; SUITE en verde.
+      **Hecho 2026-10-30:** `tools/execution_store.py`: `insert_plan(session, *, account_key, **columnas)` (calcula el
+      próximo `id` y escribe `id` y `plan_number` de una vez, porque la tabla no acepta `UPDATE`; si otro proceso tomó
+      el `id`, reintenta; horas de Guatemala sin zona), `insert_event` (un `event_uid` repetido devuelve `False`; hora
+      UTC con zona, guardada sin zona; payload JSON), `plan_record` y `status_event` (a UTC con zona, para las reglas),
+      `read_accounts(accounts, data_dir)` (solo lectura `mode=ro`, columnas explícitas, sin migrar; una DB sin las
+      tablas nuevas cuenta como sin planes, una que no existe se saltea), `exposed_analyses` (pares cuenta-análisis
+      expuestos de todas las cuentas, con la máquina de estados de T30) y `closed_trades` (operaciones cerradas de todas
+      las cuentas, con la hora de la última mitad y la suma de resultado, comisión y swap de sus eventos) para los topes
+      de T27: las cuatro cuentas del diario operan en la misma cuenta demo. 9 tests con dos DBs de cuenta en `tmp_path`
+      (números de plan, solo inserción, horas, eventos sin repetir, suma entre cuentas, DB vieja y faltante, lectura que
+      no escribe). SUITE: `1919 passed, 3 skipped, 511 warnings in 106.18s`; `.data/` no existe antes ni después.
 - [ ] T35. `tools/execution_engine`: plan al guardar en los modos `off` y `suggest`, con todas las reglas y su motivo.
       (RF-1, RF-2, RF-3, RF-14)
       Hecho cuando: tests con el programa falso: `off` no guarda nada, `suggest` guarda el plan con `suggest_mode`;
