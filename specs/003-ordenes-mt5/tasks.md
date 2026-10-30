@@ -425,10 +425,18 @@
       `AccountStatus.positions`. 15 tests (uno o más por alerta, comisión, programa caído, posiciones ajenas o de un
       plan desconocido, lectura de posiciones). SUITE: `1888 passed, 3 skipped, 511 warnings in 104.49s`; `.data/` no
       existe antes ni después.
-- [ ] T32. Criterios de las etapas y bloqueo del modo `auto`. Función pura sobre los conteos que recibe; los conteos
+- [x] T32. Criterios de las etapas y bloqueo del modo `auto`. Función pura sobre los conteos que recibe; los conteos
       reales de órdenes conciliadas llegan con T49. (RF-59, RF-60)
       Hecho cuando: tests con los criterios de la Etapa 2 incompletos (`auto` trabaja como `confirm`) y completos;
       SUITE en verde.
+      **Hecho 2026-10-30:** `core/execution_status.py:stage_status(*, stage0_done, reviewed_plans_in_a_row,
+      reconciled_orders_without_diff, tests_done)` → `StageStatus(stage, criteria, auto_allowed)` con los criterios de
+      la etapa en curso y su avance (`7/10`, `29/30`, cada prueba hecha o pendiente); `STAGE2_TESTS` fija los nombres de
+      las 10 pruebas a propósito de RF-59 (los que validará `orders record-test`, T45); `effective_mode(configured,
+      stage)`: `auto` sin la Etapa 2 cumplida trabaja como `confirm`, con aviso (RF-60). Es el único bloqueo de modo que
+      pide la spec: `suggest` y `confirm` no se tocan. 12 tests (Etapa 0, 1, 2 incompleta por una prueba o por 29
+      órdenes, completa, otros modos, nombres desconocidos). SUITE: `1898 passed, 3 skipped, 511 warnings in 121.58s`;
+      `.data/` no existe antes ni después.
 - [ ] T33. `core/execution_results`: resultado combinado en unidades y en % del balance, conciliación con diferencias
       y `unreconciled` a las 24 h. (RF-44, RF-45)
       Hecho cuando: tests de §3.8 del plan (dos mitades, una sola en su primer objetivo = +0.5, deslizamiento, una

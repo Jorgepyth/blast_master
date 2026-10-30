@@ -30,6 +30,12 @@ programa caído, que la corrección queda pendiente hasta que MetaTrader vuelva:
 - `more_than_one_operation`: posiciones abiertas de más de un plan del mismo análisis (RF-27);
 - `risk_above_cap`: el riesgo real de las posiciones de un plan (distancia de la entrada real al stop × volumen ×
   contrato + comisión) pasa `RISK_PCT` del balance usado (se mantiene abierta y se registra, RF-31, D21).
+
+T32: etapas (RF-59, RF-60, D32, D34). Función pura sobre los conteos que recibe (los reales de órdenes conciliadas
+llegan con T49): Etapa 0 hasta terminar RF-55 a RF-58; Etapa 1 (`suggest`) hasta 10 planes seguidos revisados contra
+un cálculo a mano sin diferencias; Etapa 2 (`confirm`) hasta 30 órdenes conciliadas sin diferencias y las 10 pruebas a
+propósito de `STAGE2_TESTS` (los nombres que acepta `orders record-test`, T45); después, Etapa 3 (`auto`). `auto` sin
+los criterios de la Etapa 2 trabaja como `confirm`, con aviso (RF-60). Es el único bloqueo de modo que pide la spec.
 """
 import math
 from dataclasses import dataclass
@@ -340,3 +346,60 @@ def rule_alerts(positions: Sequence[OpenPosition], plans: Mapping[int, PlanFacts
             add(ALERT_MORE_THAN_ONE_OPERATION, plan, None,
                 f"analysis {trade_id[:8]} has open positions of plans {', '.join(map(str, plan_numbers))}")
     return alerts
+
+
+# --- T32: etapas y bloqueo del modo auto (RF-59, RF-60) ---------------------------------------------------------------
+
+STAGE1_REVIEWED_PLANS = 10
+STAGE2_RECONCILED_ORDERS = 30
+STAGE2_TESTS = (
+    "kill_switch",                      # apagado de emergencia
+    "mt5_restart_with_open_trade",      # reinicio de MetaTrader con una operación abierta
+    "duplicate_order",                  # orden duplicada
+    "broker_rejection",                 # rechazo del broker
+    "single_half",                      # mitad sola
+    "breakeven_missed",
+    "foreign_position",                 # posición ajena en la cuenta
+    "account_change",                   # cambio de cuenta en MetaTrader
+    "second_program_copy",              # una segunda copia del programa
+    "manual_intervention",              # intervención manual sobre una posición del programa
+)
+
+
+@dataclass(frozen=True)
+class Criterion:
+    name: str
+    done: bool
+    detail: str
+
+
+@dataclass(frozen=True)
+class StageStatus:
+    stage: int                          # la etapa en curso, 0 a 3
+    criteria: Tuple[Criterion, ...]     # los de la etapa en curso (vacío en la 3)
+    auto_allowed: bool
+
+
+def stage_status(*, stage0_done: bool, reviewed_plans_in_a_row: int, reconciled_orders_without_diff: int,
+                 tests_done: Iterable[str]) -> StageStatus:
+    done_tests = set(tests_done)
+    stage0 = (Criterion("stage 0 prerequisites (RF-55 to RF-58)", stage0_done, "done" if stage0_done else "pending"),)
+    stage1 = (Criterion("plans reviewed in a row without differences", reviewed_plans_in_a_row >= STAGE1_REVIEWED_PLANS,
+                        f"{reviewed_plans_in_a_row}/{STAGE1_REVIEWED_PLANS}"),)
+    stage2 = (Criterion("orders reconciled without differences",
+                        reconciled_orders_without_diff >= STAGE2_RECONCILED_ORDERS,
+                        f"{reconciled_orders_without_diff}/{STAGE2_RECONCILED_ORDERS}"),) + tuple(
+        Criterion(f"test: {name}", name in done_tests, "done" if name in done_tests else "pending")
+        for name in STAGE2_TESTS)
+    for stage, criteria in ((0, stage0), (1, stage1), (2, stage2)):
+        if not all(c.done for c in criteria):
+            return StageStatus(stage, criteria, auto_allowed=False)
+    return StageStatus(3, (), auto_allowed=True)
+
+
+def effective_mode(configured_mode: str, stage: StageStatus) -> Tuple[str, Optional[str]]:
+    """El modo con el que se trabaja y el aviso, si cambió (RF-60)."""
+    if configured_mode == "auto" and not stage.auto_allowed:
+        return "confirm", (f"EXECUTION_MODE=auto but stage 2 criteria are not met (stage {stage.stage}): working as "
+                           f"confirm")
+    return configured_mode, None

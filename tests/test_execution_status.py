@@ -18,6 +18,7 @@ from core.execution_status import (
     ALERT_MORE_THAN_ONE_OPERATION,
     ALERT_RISK_ABOVE_CAP,
     OFFLINE_ACTION,
+    STAGE2_TESTS,
     LABEL_1R_NOT_MOVED,
     LABEL_1R_SET,
     LABEL_BREAKEVEN_MISSED,
@@ -41,8 +42,10 @@ from core.execution_status import (
     PlanRecord,
     analysis_state,
     brake_lines,
+    effective_mode,
     program_offline,
     rule_alerts,
+    stage_status,
 )
 from tools.execution_channel import PositionStatus
 
@@ -342,3 +345,53 @@ def test_foreign_positions_are_ignored():
 def test_position_of_an_unknown_plan_still_checks_protection():
     alerts = rule_alerts([pos("A", plan_number=1000099, sl=None)], PLANS, offline=False)
     assert kinds(alerts) == [(ALERT_MISSING_SL_TP, 1000099)] and alerts[0].trade_id is None
+
+
+# --- T32: etapas y bloqueo del modo auto ------------------------------------------------------------------------------
+
+def stage(stage0=True, reviewed=10, reconciled=30, tests=STAGE2_TESTS):
+    return stage_status(stage0_done=stage0, reviewed_plans_in_a_row=reviewed, reconciled_orders_without_diff=reconciled,
+                        tests_done=tests)
+
+
+def test_stage_0_until_the_prerequisites():
+    result = stage(stage0=False, reviewed=0, reconciled=0, tests=())
+    assert (result.stage, result.auto_allowed, [c.done for c in result.criteria]) == (0, False, [False])
+
+
+def test_stage_1_counts_reviewed_plans():
+    result = stage(reviewed=7, reconciled=0, tests=())
+    assert (result.stage, result.criteria[0].detail) == (1, "7/10")
+
+
+def test_stage_2_incomplete_auto_works_as_confirm():
+    result = stage(reconciled=30, tests=STAGE2_TESTS[:-1])          # falta la intervención manual
+    assert (result.stage, result.auto_allowed) == (2, False)
+    pending = [c.name for c in result.criteria if not c.done]
+    assert pending == ["test: manual_intervention"]
+    mode, warning = effective_mode("auto", result)
+    assert mode == "confirm" and "stage 2 criteria are not met" in warning
+
+
+def test_stage_2_needs_30_reconciled_orders():
+    result = stage(reconciled=29)
+    assert result.stage == 2 and result.criteria[0].detail == "29/30" and not result.auto_allowed
+
+
+def test_stage_2_complete_allows_auto():
+    result = stage()
+    assert (result.stage, result.auto_allowed, result.criteria) == (3, True, ())
+    assert effective_mode("auto", result) == ("auto", None)
+
+
+@pytest.mark.parametrize("mode", ["off", "suggest", "confirm"])
+def test_other_modes_are_untouched(mode):
+    assert effective_mode(mode, stage(stage0=False, reviewed=0, reconciled=0, tests=())) == (mode, None)
+
+
+def test_unknown_test_names_do_not_count():
+    assert stage(tests=("kill_switch", "something_else")).stage == 2
+
+
+def test_the_ten_stage_2_tests_of_rf_59():
+    assert len(STAGE2_TESTS) == len(set(STAGE2_TESTS)) == 10
