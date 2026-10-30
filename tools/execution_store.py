@@ -22,6 +22,10 @@ T34: planes y eventos de cada cuenta.
   migrar); una DB sin las tablas nuevas cuenta como "sin planes". Las cuatro cuentas del diario operan en la misma
   cuenta demo, así que la exposición (`exposed_analyses`, RF-23) y las operaciones cerradas para los topes
   (`closed_trades`, RF-24) se suman entre todas las de `REAL_ACCOUNTS`.
+
+T47: `sent_plan_numbers` da los planes enviados de un análisis (con evento `sent`); la reparación no deja purgar un
+análisis que tenga alguno (RF-49). Los planes y eventos no tienen clave foránea: si el análisis se purga, quedan como
+historial con su `trade_id`.
 """
 import fcntl
 import json
@@ -258,3 +262,10 @@ def closed_trades(accounts_rows: Mapping[str, AccountRows], *, now_utc: datetime
             trades.append(ClosedTrade(state.plan_number, (state.closed_at_utc,),
                                       sum((_money(e.payload) for e in plan_events), Decimal("0"))))
     return sorted(trades, key=lambda t: t.plan_number)
+
+
+def sent_plan_numbers(session: Session, trade_id: str) -> List[int]:
+    """Los planes de un análisis que llegaron a enviarse (RF-49)."""
+    rows = session.query(OrderEvent.plan_number).filter(OrderEvent.trade_id == trade_id,
+                                                        OrderEvent.kind == "sent").distinct()
+    return sorted(r[0] for r in rows)

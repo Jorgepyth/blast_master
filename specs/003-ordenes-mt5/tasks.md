@@ -643,9 +643,16 @@
       opción en el menú, el submenú hasta el estado y vuelta, el apagado desde el menú (anotado como `menu`), y la
       navegación desde el menú principal con `o` y después `x`. SUITE: `2020 passed, 3 skipped, 511 warnings in 99.69s`;
       `.data/` no existe antes ni después.
-- [ ] T47. Bloqueo de la purga de un análisis con un plan enviado. (RF-49)
+- [x] T47. Bloqueo de la purga de un análisis con un plan enviado. (RF-49)
       Hecho cuando: tests de purga bloqueada y de purga permitida (plan no enviado, que queda como historial); SUITE en
       verde.
+      **Hecho 2026-10-30:** `tools/execution_store.py:sent_plan_numbers(session, trade_id)` (planes con evento `sent`);
+      en `cli/main.py`, la opción de purga de la reparación primero lo consulta y, si el análisis tiene una orden
+      enviada, muestra el motivo con los números de plan y no purga; si no, la purga sigue como hoy y los planes y
+      eventos quedan como historial con su `trade_id` (no tienen clave foránea). 2 tests en
+      `tests/test_repair_analysis_audits.py` (purga bloqueada con un plan enviado; purga permitida con un plan
+      `suggest_mode`, que queda en `order_plan`); los 6 tests de antes del archivo siguen igual. SUITE: `2022 passed, 3
+      skipped, 511 warnings in 101.14s`; `.data/` no existe antes ni después.
 - [ ] T48. La reparación del Tactical Audit no ofrece filas `demo_auto`. (RF-47)
       Hecho cuando: test en el estilo de `tests/test_repair_analysis_audits.py` con una fila manual y una
       `demo_auto`; SUITE en verde.

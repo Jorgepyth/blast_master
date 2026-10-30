@@ -6177,6 +6177,15 @@ def flow_repair_analysis_audits():
                 elif comp_choice == "delete_record":
                     import os
                     import json
+                    from tools.execution_store import sent_plan_numbers
+
+                    # Spec 003 (T47, RF-49): un análisis con una orden enviada no se purga.
+                    sent = sent_plan_numbers(db_session, record.id)
+                    if sent:
+                        console.print(f"[danger]This analysis cannot be purged: it has orders sent to MetaTrader "
+                                      f"(plans {', '.join(map(str, sent))}).[/danger]")
+                        input("Press Enter to continue...")
+                        continue
                     
                     warn_text = Text()
                     warn_text.append("CRITICAL WARNING: DESTRUCTIVE ACTION\n\n", style="bold red")

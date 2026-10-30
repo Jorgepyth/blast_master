@@ -7,6 +7,7 @@ import tools.database
 from tools.database import Base, UnifiedDepartment, AnalysisLayer, EfficiencyAudit, TacticalAudit
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
+from tools.execution_store import insert_event, insert_plan
 
 @pytest.fixture
 def in_memory_db():
@@ -451,3 +452,44 @@ def test_flow_repair_analysis_audits_prompts_for_which_tactical_row(mock_select,
         assert ta1.entry_price == 100.0  # untouched
         assert ta2.entry_price == 205.0  # the one that was actually selected and edited
 
+
+
+# --- spec 003, T47: purga bloqueada con una orden enviada (RF-49) -----------------------------------------------------
+
+
+def _analysis_with_plan(engine, sent):
+    with Session(engine) as session:
+        session.add(UnifiedDepartment(
+            id="trade-purge", asset="US500", market_bias="Bearish", calc_edge=-0.3, p4_hierarchy="Psych Level",
+            p1_timeframe="15M", p1_type="1st_iteration", nodes_l1=1, nodes_l2=1,
+            tactical_classification="Continuation_Pressure", long_prob=0.2, short_prob=0.6, no_trade_prob=0.2,
+            created_at=datetime.datetime(2026, 11, 2, 6, 45), updated_at=datetime.datetime(2026, 11, 2, 6, 45)))
+        session.commit()
+        saved = datetime.datetime(2026, 11, 2, 6, 45, 21)
+        plan = insert_plan(session, account_key="001", trade_id="trade-purge", kind="on_save",
+                           mode="auto" if sent else "suggest", created_at=saved, anchor_at=saved, saved_at=saved,
+                           reason=None if sent else "suggest_mode")
+        if sent:
+            insert_event(session, event_uid="bm-1", plan_number=plan.plan_number, trade_id="trade-purge",
+                         source="blast_master", kind="sent",
+                         at_utc=datetime.datetime(2026, 11, 2, 12, 45, 24, tzinfo=datetime.timezone.utc))
+
+
+@pytest.mark.parametrize("sent", [True, False])
+@patch("tools.database.engine_default")
+@patch("InquirerPy.inquirer.select")
+def test_purge_is_blocked_only_with_a_sent_order(mock_select, mock_engine_default, in_memory_db, sent, capsys):
+    tools.database.engine_default = in_memory_db
+    _analysis_with_plan(in_memory_db, sent)
+    mock_select.return_value.execute.side_effect = ["delete_record", "back"] if sent else ["delete_record"]
+    mock_text = MagicMock()
+    mock_text.return_value.execute.return_value = "yes"
+    with patch("cli.main.get_mandatory_text", side_effect=["1", "b"]), patch("builtins.input", return_value=""), \
+            patch("InquirerPy.inquirer.text", mock_text):
+        flow_repair_analysis_audits()
+    with Session(in_memory_db) as session:
+        assert (session.get(UnifiedDepartment, "trade-purge") is not None) == sent
+        plans = session.execute(select(tools.database.OrderPlan)).scalars().all()
+        assert [p.trade_id for p in plans] == ["trade-purge"]          # el plan queda como historial
+    out = " ".join(capsys.readouterr().out.split())
+    assert ("cannot be purged" in out) == sent
