@@ -696,9 +696,16 @@
       opcional y sin gates. 7 tests: editar la lección sin filas nuevas y sin tocar la ejecución, campos de ejecución y
       de gates rechazados, fila manual rechazada, la pantalla con `inquirer` simulado y sin operaciones. SUITE: `2040
       passed, 3 skipped, 511 warnings in 137.97s`; `.data/` no existe antes ni después.
-- [ ] T51. Reportes: `origin` en `tools/report_data.py` y en las columnas de segmento de `core/analytics_engine.py`.
+- [x] T51. Reportes: `origin` en `tools/report_data.py` y en las columnas de segmento de `core/analytics_engine.py`.
       (RF-46)
       Hecho cuando: test con filas manuales y `demo_auto` que muestra los totales en dinero por origen; SUITE en verde.
+      **Hecho 2026-11-01:** `tools/report_data.py:load_report_data` trae `origin` en `merged` (y en
+      `tactical_df`/`llm_df`, que llevan la tabla entera); una DB que todavía no tiene la columna se lee como `manual`
+      (RF-46). `core/analytics_engine.py:compute_trade_kpis_extended` agrega `origin` a las columnas de segmento por
+      defecto, así el reporte muestra los totales en dinero también por origen (D37). 3 tests: totales por origen
+      (manual +30.00 en 2, demo_auto +4.30 en 2), `merged` con los dos orígenes desde una DB de prueba, y una DB sin la
+      columna leída como manual. SUITE: `2043 passed, 3 skipped, 511 warnings in 170.87s`; `.data/` no existe antes ni
+      después.
 - [ ] T52. Notion: la propiedad de origen solo si `NOTION_ORIGIN_PROPERTY` está configurada. (RF-46)
       Hecho cuando: tests con `requests_mock` con y sin la clave; SUITE en verde.
 

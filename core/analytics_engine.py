@@ -399,7 +399,8 @@ def compute_trade_kpis_extended(
     }
 
     if segment_cols is None:
-        segment_cols = ["tier_setup", "market_state", "session", "exit_type", "setup_type"]
+        # `origin` (spec 003, RF-46, D37): los totales en dinero también por origen, manual o demo_auto.
+        segment_cols = ["tier_setup", "market_state", "session", "exit_type", "setup_type", "origin"]
 
     segments: Dict[str, pd.DataFrame] = {}
     for col in segment_cols:

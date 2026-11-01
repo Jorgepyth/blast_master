@@ -30,7 +30,7 @@ MERGED_COLUMNS = [
     "id", "tactical_audit_id", "long_prob", "short_prob", "no_trade_prob", "calc_edge", "market_bias", "efficiency_timeframe",
     "edge_validation_price", "structural_invalidation", "bias_a", "real_bias_b", "resolution_type",
     "specific_bias_compliance", "false_regime_rate", "order_filled", "r_multiple", "size",
-    "pnl_and_cost", "created_at", "entry_time", "exit_time", "trade_decision", "edge_description",
+    "pnl_and_cost", "origin", "created_at", "entry_time", "exit_time", "trade_decision", "edge_description",
     "p0_direction", "p1_direction", "p2_direction", "p3_direction", "p4_direction",
     "p0_strength", "p1_strength", "p2_strength", "p3_strength", "p4_strength",
     "p0_score", "p1_score", "p2_score", "p3_score", "p4_score",
@@ -86,6 +86,9 @@ def load_report_data(engine: Engine) -> ReportData:
         layer_df = pd.read_sql(text("SELECT * FROM analysis_layer"), conn)
         efficiency_df = pd.read_sql(text("SELECT * FROM efficiency_audit"), conn)
         tactical_df = pd.read_sql(text("SELECT * FROM tactical_audit"), conn)
+    # Spec 003 (T51, RF-46): el origen de cada ejecución. Una DB que todavía no tiene la columna se lee como manual.
+    if "origin" not in tactical_df.columns:
+        tactical_df["origin"] = "manual"
 
     wide = _pivot_layers(layer_df)
 
@@ -104,7 +107,7 @@ def load_report_data(engine: Engine) -> ReportData:
     # unified/efficiency's "id".
     filt_tact = tactical_df[[c for c in [
         "id", "trade_id", "order_filled", "r_multiple", "entry_time", "exit_time", "trade_decision",
-        "pnl_and_cost", "size", "mae_adverse", "mfe_favorable", "session",
+        "pnl_and_cost", "size", "mae_adverse", "mfe_favorable", "session", "origin",
     ] if c in tactical_df.columns]].rename(columns={"id": "tactical_audit_id"})
 
     merged = (
