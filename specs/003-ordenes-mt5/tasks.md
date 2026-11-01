@@ -720,9 +720,21 @@
 
 ## J. Registros en paralelo
 
-- [ ] T53. `tools/execution_shadow`: orden límite en paralelo con vencimiento de 4 h y sin vencimiento, con el motor
+- [x] T53. `tools/execution_shadow`: orden límite en paralelo con vencimiento de 4 h y sin vencimiento, con el motor
       de la simulación de referencia. (RF-50)
       Hecho cuando: tests con velas de prueba (se llena, se cancela por el objetivo, vence); SUITE en verde.
+      **Hecho 2026-11-01:** Nuevo `tools/execution_shadow.py`: `simulate_limit(direction, limit_entry, stop, target,
+      path, *, start, expiry_h)` → `ShadowLimitResult(status, R, fill_time, exit_time)` con el motor de la simulación de
+      referencia (`opcion_b.simulate`, rama límite): desde el guardado, se cancela si la vela toca el precio de
+      validación (también si en esa misma vela se llenaría), se llena si llega a la entrada límite (con el stop en la
+      misma vela, −1), vence a las `expiry_h` horas (`None` = sin vencimiento) o queda `pending` si el banco todavía no
+      cubre el vencimiento (por el cierre de la última vela, como la referencia); `manage(entry, stop, target, bars)` es
+      la Regla 2 de `opcion_b.manage` (la A a +1 unidad, la B a la validación o a la entrada; si la validación llega
+      antes que la unidad, sale todo ahí). Una venta se espeja como `sim_lib.normalized`. 13 tests con velas de prueba:
+      llenada con +2.0 y con +0.5, stop, llenado y stop en la misma vela, cancelada por el objetivo (también en la misma
+      vela), vencida a las 4 h y llenada sin vencimiento, pendiente, abierta, velas anteriores al guardado, la venta
+      espejada, validación antes que la unidad, dirección inválida. SUITE: `2062 passed, 3 skipped, 511 warnings in
+      119.19s`; `.data/` no existe antes ni después.
 - [ ] T54. Edge mixto y O2 desde los registros del P0 y el P2, ocultos. (RF-51)
       Hecho cuando: tests del cálculo y un test que recorre las salidas del CLI y no encuentra `mixed_edge` ni `o2`;
       SUITE en verde.
