@@ -735,9 +735,21 @@
       vela), vencida a las 4 h y llenada sin vencimiento, pendiente, abierta, velas anteriores al guardado, la venta
       espejada, validación antes que la unidad, dirección inválida. SUITE: `2062 passed, 3 skipped, 511 warnings in
       119.19s`; `.data/` no existe antes ni después.
-- [ ] T54. Edge mixto y O2 desde los registros del P0 y el P2, ocultos. (RF-51)
+- [x] T54. Edge mixto y O2 desde los registros del P0 y el P2, ocultos. (RF-51)
       Hecho cuando: tests del cálculo y un test que recorre las salidas del CLI y no encuentra `mixed_edge` ni `o2`;
       SUITE en verde.
+      **Hecho 2026-11-01:** `tools/execution_shadow.py`: `shadow_signals(layers, *, p0_line, d600)` → señales `o2` (la
+      dirección del P0 sistemático) y `mixed_edge` (el edge del operador con el P0 de O2 y el P2 de D600, sin D600 vale
+      0); reusa la receta H3b congelada de la medición prospectiva (`tools/p0_prospectivo.h3_directions`,
+      `valid_log_line`, `MODEL`, `MODEL_HASH`) sin copiarla ni tocarla, con un import local porque trae `cli.main` (los
+      pesos y `determine_market_bias` solo viven ahí), así importar el módulo no carga el CLI. `signals_for_analysis`
+      toma las líneas vigentes de los dos registros (sin línea válida de O2 —otra huella o pendiente— no hay señales;
+      los registros solo tienen análisis posteriores al alta de cada modelo). `record_signals` las guarda en
+      `shadow_signal` (`row_type=signal`) una vez por análisis y tipo. 8 tests: compra con todo largo, edge mixto Choppy
+      con el P0 y el P2 sistemáticos en contra, D600 faltante, sin línea de O2, lectura de los registros con huella
+      vieja y pendiente, registro una sola vez, ningún módulo de `cli/` los lee, y `orders status`, `orders stage` y el
+      panel del plan no muestran `mixed_edge`, `o2` ni `shadow` con señales guardadas. SUITE: `2070 passed, 3 skipped,
+      511 warnings in 675.70s`; `.data/` no existe antes ni después.
 - [ ] T55. Resultado medido de cada plan y gancho en el catch-up de `tools/candle_sync.py`. (RF-52)
       Hecho cuando: test del catch-up con un export fusionado falso que agrega los registros una sola vez; SUITE en
       verde.

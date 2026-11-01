@@ -1,21 +1,34 @@
 """
 tests/test_execution_shadow.py — registros en paralelo (spec 003, T53 a T55; RF-50 a RF-52).
 
+T54: el edge mixto y O2, y que ninguna salida del CLI los muestre (INV-4).
 T53: la orden límite en paralelo con velas de prueba. Compra de ejemplo: entrada límite 100, stop 90, precio de
 validación 130 (unidad 10, primer objetivo 110); velas de 1 hora desde el guardado a las 12:00.
 """
+import re
 from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
 from typing import NamedTuple
+from unittest.mock import MagicMock
 
 import pytest
+from click.testing import CliRunner
+from sqlalchemy.orm import Session
 
+from tools.database import ShadowSignal, init_db
 from tools.execution_shadow import (
     CANCELLED_TARGET,
     EXPIRED,
     FILLED,
+    KIND_MIXED_EDGE,
+    KIND_O2,
     OPEN,
     PENDING,
     manage,
+    record_signals,
+    shadow_signals,
+    signals_for_analysis,
     simulate_limit,
 )
 
@@ -102,3 +115,95 @@ def test_first_target_beyond_validation_exits_everything_at_validation():
 def test_direction_must_be_buy_or_sell():
     with pytest.raises(ValueError, match="direction"):
         simulate_limit("long", 100.0, 90.0, 130.0, [], start=START, expiry_h=4.0)
+
+
+# --- T54: edge mixto y O2, ocultos ------------------------------------------------------------------------------------
+
+LONG, SHORT = ("Long", "Strong"), ("Short", "Strong")
+O2_LINE = {"status": "ok", "model_hash": "0265dd400d07", "direction": -1, "strength": "Strong"}
+
+
+def kinds(signals):
+    return {s.kind: s.direction for s in signals}
+
+
+def test_everything_long_is_a_buy():
+    signals = shadow_signals({f"P{k}": LONG for k in range(5)}, p0_line=dict(O2_LINE, direction=1), d600=2.0)
+    assert kinds(signals) == {KIND_O2: 1, KIND_MIXED_EDGE: 1}             # edge (0.6 + 0.5 + 0.3 + 0.2 + 0.4) / 2 = 1.0
+
+
+def test_mixed_edge_replaces_p0_and_p2_with_the_systematic_ones():
+    """El operador dice compra en todo, pero O2 dice venta fuerte y D600 −2: (−0.6 + 0.5 − 0.3 + 0.2 + 0.4) / 2 = 0.1,
+    Choppy (|edge| < 0.26)."""
+    signals = shadow_signals({f"P{k}": LONG for k in range(5)}, p0_line=O2_LINE, d600=-2.0)
+    assert kinds(signals) == {KIND_O2: -1, KIND_MIXED_EDGE: 0}
+
+
+def test_missing_d600_counts_as_zero():
+    layers = {"P1": SHORT, "P3": SHORT, "P4": SHORT}                      # (−0.6 − 0.5 − 0.2 − 0.4) / 2 = −0.85
+    assert kinds(shadow_signals(layers, p0_line=O2_LINE, d600=None)) == {KIND_O2: -1, KIND_MIXED_EDGE: -1}
+
+
+def test_without_a_valid_o2_line_there_are_no_signals():
+    assert shadow_signals({"P1": LONG}, p0_line=None, d600=1.0) == []
+
+
+def line(data):
+    return SimpleNamespace(data=data)
+
+
+def test_reads_the_valid_lines_of_both_logs():
+    trade = "4998a838-0d6a-4f7e-9b0e-6c1e2a7f3b11"
+    latest_p0 = {(trade, "O2-v1.0"): line(O2_LINE)}
+    latest_p2 = {(trade, "D600"): line({"status": "ok", "p2_rescaled": -2.0})}
+    assert kinds(signals_for_analysis(trade, {f"P{k}": LONG for k in range(5)}, latest_p0, latest_p2)) == {
+        KIND_O2: -1, KIND_MIXED_EDGE: 0}
+    stale_hash = {(trade, "O2-v1.0"): line(dict(O2_LINE, model_hash="other"))}
+    assert signals_for_analysis(trade, {}, stale_hash, latest_p2) == []   # otra versión del modelo no cuenta
+    pending = {(trade, "O2-v1.0"): line(dict(O2_LINE, status="pending_candles"))}
+    assert signals_for_analysis(trade, {}, pending, latest_p2) == []
+
+
+def test_signals_are_recorded_once(tmp_path):
+    session = Session(init_db(f"sqlite:///{tmp_path / 'x.db'}"))
+    signals = shadow_signals({"P1": SHORT}, p0_line=O2_LINE, d600=None)
+    assert record_signals(session, "t-1", signals, created_at=datetime(2026, 11, 2, 7)) == 2
+    assert record_signals(session, "t-1", signals, created_at=datetime(2026, 11, 2, 8)) == 0
+    rows = session.query(ShadowSignal).all()
+    assert sorted((r.kind, r.row_type) for r in rows) == [("mixed_edge", "signal"), ("o2", "signal")]
+
+
+# --- que nunca se vean (INV-4) ----------------------------------------------------------------------------------------
+
+HIDDEN = re.compile(r"mixed[_ ]edge|\bo2\b|shadow", re.IGNORECASE)
+
+
+def test_no_cli_module_reads_the_parallel_records():
+    for path in Path(__file__).resolve().parent.parent.joinpath("cli").rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        for needle in ("execution_shadow", "shadow_signal", "ShadowSignal", "mixed_edge", "KIND_O2"):
+            assert needle not in text, f"{path.name} mentions {needle}"
+
+
+def test_cli_outputs_never_show_them(tmp_path, monkeypatch):
+    """Con señales guardadas en la cuenta, `orders status`, `orders stage` y el panel del plan no las muestran."""
+    import cli.main as cli
+    from tests.test_order_plan_hook import outcome
+    session = Session(init_db(f"sqlite:///{tmp_path / 'flight_account_000_us500.db'}"))
+    record_signals(session, "t-1", shadow_signals({"P1": SHORT}, p0_line=O2_LINE, d600=None),
+                   created_at=datetime(2026, 11, 2, 7))
+    monkeypatch.setattr(cli, "get_active_engine", MagicMock())
+    monkeypatch.setattr("tools.execution_store.ACCOUNTS_DATA_DIR", str(tmp_path))
+    ctx = MagicMock()
+    monkeypatch.setattr(cli, "_orders_context", lambda: ctx)
+    from tools.execution_engine import OpeningReport
+    monkeypatch.setattr("tools.execution_engine.run_opening_check",
+                        lambda make, timeout_s: OpeningReport(lines=["001 US500 t-1 plan 1000001: order filled"],
+                                                              complete=True))
+    outputs = [CliRunner().invoke(cli.cli, ["orders", *args], catch_exceptions=False).output
+               for args in (["status"], ["stage"])]
+    with cli.console.capture() as captured:
+        cli.render_order_plan(outcome("suggest", "suggest_mode"))
+    outputs.append(captured.get())
+    for out in outputs:
+        assert not HIDDEN.search(out), out

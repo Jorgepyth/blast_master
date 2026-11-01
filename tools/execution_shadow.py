@@ -13,10 +13,21 @@ y `exploracion/opcion_b.py:manage`): la mitad A sale a +1 unidad y la B va al pr
 entrada; si el objetivo llega antes que la unidad, sale todo ahí. Una venta se calcula espejando precios y velas, como
 `sim_lib.normalized`. El camino es una secuencia de velas con `time`, `high` y `low` (el `forward_path` del banco),
 desde el momento del guardado.
+
+T54: el edge mixto y O2-v1.0 (RF-51, D12, INV-4). O2 es la dirección del P0 sistemático de su registro
+(`p0_model_log.jsonl`, línea válida con la huella congelada); el edge mixto es el edge del operador con el P0 de O2 y
+el P2 de D600 (`p2_model_log.jsonl`; sin línea de D600 vale 0), con P1, P3 y P4 manuales. Es la receta H3b de la
+medición prospectiva (`tools/p0_prospectivo.h3_directions`), que se reusa tal cual, sin copiarla ni tocarla: quedó
+fijada antes de tener datos. Se importa dentro de la función porque trae `cli.main` (`determine_market_bias` y los pesos
+viven ahí). Solo hay señales para los análisis con una línea válida de O2: los registros solo tienen análisis
+posteriores a la fecha de alta de cada modelo. Se guardan en `shadow_signal` (`row_type=signal`), una vez por análisis
+y tipo, y nunca se muestran: ningún módulo de `cli/` los lee.
 """
-from dataclasses import dataclass
+import json
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import List, Optional, Protocol, Sequence, Tuple
+from types import SimpleNamespace
+from typing import Any, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
 
 BUY = "buy"
 SELL = "sell"
@@ -102,3 +113,58 @@ def simulate_limit(direction: str, limit_entry: float, stop: float, target: floa
     last_close = getattr(bars[-1], "end", bars[-1].time) if bars else None   # la referencia mira el cierre (Tend)
     covered = end is not None and last_close is not None and last_close >= end
     return ShadowLimitResult(EXPIRED if covered else PENDING)
+
+
+# --- T54: edge mixto y O2, ocultos (RF-51) ----------------------------------------------------------------------------
+
+KIND_O2 = "o2"
+KIND_MIXED_EDGE = "mixed_edge"
+ROW_SIGNAL = "signal"
+
+
+@dataclass(frozen=True)
+class Signal:
+    kind: str                      # o2 o mixed_edge
+    direction: int                 # +1 compra, −1 venta, 0 sin opinión
+    detail: Dict[str, Any] = field(default_factory=dict)
+
+
+def shadow_signals(layers: Mapping[str, Tuple[Optional[str], Optional[str]]], *, p0_line: Optional[Mapping[str, Any]],
+                   d600: Optional[float]) -> List[Signal]:
+    """Lo que habrían dicho O2-v1.0 y el edge mixto. `layers`: las capas del operador ({"P1": (dirección, fuerza)});
+    `p0_line`: la línea válida de O2 del registro, o None (entonces no hay señales)."""
+    if p0_line is None:
+        return []
+    from tools import p0_prospectivo as frozen      # la receta H3b congelada; importa cli.main
+    o2_dir, strength = int(p0_line["direction"]), p0_line.get("strength")
+    case = SimpleNamespace(layers=dict(layers), o2_dir=o2_dir, o2_strength=strength, d600=d600)
+    mixed = frozen.h3_directions(case)["h3b"]
+    model = {"model": frozen.MODEL, "model_hash": frozen.MODEL_HASH}
+    return [Signal(KIND_O2, o2_dir, dict(model, strength=strength)),
+            Signal(KIND_MIXED_EDGE, mixed, dict(model, p2_model=frozen.P2_MODEL, d600=d600))]
+
+
+def signals_for_analysis(trade_id: str, layers: Mapping[str, Tuple[Optional[str], Optional[str]]],
+                         latest_p0: Mapping[Tuple[str, str], Any], latest_p2: Mapping[Tuple[str, str], Any]) -> List[Signal]:
+    """Las señales de un análisis con las líneas vigentes de los dos registros (`p2_model_feedback.latest_lines`)."""
+    from tools import p0_prospectivo as frozen
+    p0_line = frozen.valid_log_line(latest_p0, trade_id, frozen.MODEL, frozen.MODEL_HASH)
+    p2_line = frozen.valid_log_line(latest_p2, trade_id, frozen.P2_MODEL)
+    d600 = None if p2_line is None or p2_line.get("p2_rescaled") is None else float(p2_line["p2_rescaled"])
+    return shadow_signals(layers, p0_line=p0_line, d600=d600)
+
+
+def record_signals(session: Any, trade_id: str, signals: Sequence[Signal], *, created_at: datetime) -> int:
+    """Guarda las señales que todavía no estén (una por análisis y tipo). Devuelve cuántas agregó."""
+    from tools.database import ShadowSignal
+    present = {row.kind for row in session.query(ShadowSignal).filter(ShadowSignal.trade_id == trade_id,
+                                                                     ShadowSignal.row_type == ROW_SIGNAL)}
+    added = 0
+    for signal in signals:
+        if signal.kind in present:
+            continue
+        session.add(ShadowSignal(trade_id=trade_id, kind=signal.kind, row_type=ROW_SIGNAL, created_at=created_at,
+                                 payload=json.dumps(dict(signal.detail, direction=signal.direction), sort_keys=True)))
+        added += 1
+    session.commit()
+    return added
