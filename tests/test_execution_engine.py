@@ -3,6 +3,7 @@ tests/test_execution_engine.py — orquestación de las órdenes (spec 003, T21,
 
 T21: la lectura de la hora UTC de Windows con `powershell.exe`, reemplazada por una función: los tests nunca la llaman.
 T25: activo verificado (contrato y reloj del banco), con `status.json` de prueba en `tmp_path`.
+T32b: el registro de las etapas (la Etapa 0 derivada, las revisiones de la Etapa 1, las órdenes conciliadas).
 """
 import json
 import subprocess
@@ -10,15 +11,21 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from config.execution import load_execution_config
 from core.execution_rules import REASON_CLOCK_NOT_VERIFIED, REASON_SYMBOL_NOT_VERIFIED
 from tools.execution_channel import FileChannel
 from tools.execution_engine import (
     WINDOWS_UTC_COMMAND,
+    current_stage,
     parse_dotnet_utc,
     read_windows_utc,
+    reconciled_orders_without_diff,
+    reviewed_plans_in_a_row,
+    stage0_missing,
     symbol_check,
     verified_mt5_symbols,
 )
+from tools.execution_store import AccountRows, StoredEvent, append_control
 
 UTC = timezone.utc
 
@@ -138,3 +145,84 @@ def test_symbols_list_follows_the_bank(bank):
     (bank / "BTCUSD" / "status.json").write_text(json.dumps({"symbol": "BTCUSD", "clock": "verified"}),
                                                  encoding="utf-8")
     assert verified_mt5_symbols(bank_root=str(bank)) == ["BTCUSD", "US500", "XAUUSD"]
+
+
+# --- T32b: el registro de las etapas ----------------------------------------------------------------------------------
+
+SYMBOLS = {"US500": "US500", "XAUUSDT.P": "XAUUSD"}
+STAGE0_ENV = {"COMMISSION_PER_LOT": "0", "SPREAD_MAX_PRICE": "US500=1.0; XAUUSD=0.5",
+              "MARKET_HOURS": "US500=MON 01:05-23:15; XAUUSD=MON 01:05-23:58"}
+
+
+def repo(tmp_path, preregistration=True, addendum=True):
+    root = tmp_path / "repo"
+    (root / "docs").mkdir(parents=True)
+    if preregistration:
+        (root / "docs" / "preregistro-ordenes-demo.md").write_text("# Pre-registro\n", encoding="utf-8")
+    text = "## Adenda (2026-11-15, RF-58)\n" if addendum else "# Reglas\n"
+    (root / "docs" / "p0-reglas-opcion2.md").write_text(text, encoding="utf-8")
+    return str(root)
+
+
+def missing(tmp_path, env=STAGE0_ENV, **docs):
+    return stage0_missing(load_execution_config(env), repo_root=repo(tmp_path, **docs), symbol_map=SYMBOLS)
+
+
+def test_stage_0_complete(tmp_path):
+    assert missing(tmp_path) == []
+
+
+@pytest.mark.parametrize("change, item", [
+    (dict(COMMISSION_PER_LOT=""), "COMMISSION_PER_LOT"),
+    (dict(SPREAD_MAX_PRICE="US500=1.0"), "SPREAD_MAX_PRICE XAUUSD"),
+    (dict(MARKET_HOURS="XAUUSD=MON 01:05-23:58"), "MARKET_HOURS US500"),
+])
+def test_stage_0_incomplete_by_configuration(tmp_path, change, item):
+    assert missing(tmp_path, env=dict(STAGE0_ENV, **change)) == [item]
+
+
+def test_stage_0_needs_the_two_documents(tmp_path):
+    assert missing(tmp_path, preregistration=False, addendum=False) == [
+        "docs/preregistro-ordenes-demo.md", "RF-58 addendum in docs/p0-reglas-opcion2.md"]
+
+
+def review(matches):
+    return {"kind": "plan_review", "matches": matches}
+
+
+def test_ten_reviews_in_a_row():
+    assert reviewed_plans_in_a_row([review(True)] * 10) == 10
+
+
+def test_a_difference_restarts_the_count():
+    assert reviewed_plans_in_a_row([review(True)] * 6 + [review(False)] + [review(True)] * 4) == 4
+    assert reviewed_plans_in_a_row([{"kind": "kill_switch"}, review(True)]) == 1
+
+
+def event(plan, kind):
+    return StoredEvent(f"{plan}-{kind}", plan, "t", "blast_master", kind, datetime(2026, 11, 2, tzinfo=UTC), None, {})
+
+
+def test_reconciled_orders_count_only_without_differences():
+    rows = {"000": AccountRows(events=[event(1, "reconciled"), event(2, "reconcile_mismatch"),
+                                       event(3, "reconcile_mismatch"), event(3, "reconciled")]),
+            "001": AccountRows(events=[event(1000001, "reconciled"), event(1000002, "filled")])}
+    assert reconciled_orders_without_diff(rows) == 2
+
+
+def test_current_stage_with_the_records(tmp_path):
+    data = str(tmp_path / "data")
+    root = repo(tmp_path)
+    cfg = load_execution_config(STAGE0_ENV)
+    stage = current_stage(data, cfg=cfg, repo_root=root, symbol_map=SYMBOLS, real_accounts={})
+    assert stage.stage == 1 and stage.criteria[0].detail == "0/10"
+    for n in range(10):
+        append_control("plan_review", at=datetime(2026, 11, 10, 9, n), data_dir=data, plan_number=1000001 + n,
+                       matches=True, note=None)
+    assert current_stage(data, cfg=cfg, repo_root=root, symbol_map=SYMBOLS, real_accounts={}).stage == 2
+
+
+def test_current_stage_shows_what_stage_0_is_missing(tmp_path):
+    stage = current_stage(str(tmp_path / "data"), cfg=load_execution_config({}), repo_root=repo(tmp_path),
+                          symbol_map=SYMBOLS, real_accounts={})
+    assert stage.stage == 0 and stage.criteria[0].detail.startswith("missing: COMMISSION_PER_LOT, SPREAD_MAX_PRICE")

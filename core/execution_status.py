@@ -383,9 +383,10 @@ class StageStatus:
 
 
 def stage_status(*, stage0_done: bool, reviewed_plans_in_a_row: int, reconciled_orders_without_diff: int,
-                 tests_done: Iterable[str]) -> StageStatus:
+                 tests_done: Iterable[str], stage0_detail: Optional[str] = None) -> StageStatus:
     done_tests = set(tests_done)
-    stage0 = (Criterion("stage 0 prerequisites (RF-55 to RF-58)", stage0_done, "done" if stage0_done else "pending"),)
+    stage0 = (Criterion("stage 0 prerequisites (RF-55 to RF-58)", stage0_done,
+                        stage0_detail or ("done" if stage0_done else "pending")),)
     stage1 = (Criterion("plans reviewed in a row without differences", reviewed_plans_in_a_row >= STAGE1_REVIEWED_PLANS,
                         f"{reviewed_plans_in_a_row}/{STAGE1_REVIEWED_PLANS}"),)
     stage2 = (Criterion("orders reconciled without differences",

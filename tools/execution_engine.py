@@ -51,10 +51,11 @@ escribir: si se encendió después del cálculo, no envía y deja el evento `kil
 levantamiento con su motivo, válido hasta el lunes siguiente a las 00:00 de Guatemala; `live_caps` calcula los topes
 en vivo (estado y transacciones del programa, operaciones cerradas de todas las cuentas), para saber si hay una pausa.
 
-T41: `current_stage` arma la etapa (T32) con lo registrado: las pruebas de la Etapa 2 del registro de control
-(`stage2_test`). El fin de la Etapa 0, los planes revisados a mano de la Etapa 1 y las órdenes conciliadas todavía no
-tienen dónde registrarse (las órdenes llegan con T49), así que cuentan 0: `auto` trabaja como `confirm` (RF-60), el lado
-seguro.
+T41, T32b: `current_stage` arma la etapa (T32) con lo registrado (plan T31): la Etapa 0 sale de la configuración
+(`COMMISSION_PER_LOT`, `SPREAD_MAX_PRICE` y `MARKET_HOURS` de cada símbolo) y de los dos documentos (el pre-registro y
+la adenda de RF-58, que la cita); la Etapa 1, de los `plan_review` del registro de control (los seguidos sin
+diferencias desde el último que difirió); la Etapa 2, de las órdenes conciliadas sin diferencias en las DBs (T49) y de
+las pruebas `stage2_test`. Mientras falte algo, `auto` trabaja como `confirm` (RF-60).
 
 T43: la verificación al abrir (RF-40 a RF-42). `run_opening_check` corre `opening_check` en un hilo con tiempo máximo
 (`STATUS_CHECK_TIMEOUT_S`); el informe se llena paso a paso, así que si se vence se muestra lo que haya y el menú sale
@@ -102,6 +103,7 @@ from tools.execution_channel import (
 from tools.database import OrderEvent, OrderPlan, UnifiedDepartment, init_db
 from tools.execution_store import (
     CONTROL_KILL_SWITCH,
+    CONTROL_PLAN_REVIEW,
     CONTROL_STAGE2_TEST,
     CONTROL_WEEKLY_PAUSE_LIFTED,
     append_control,
@@ -689,14 +691,69 @@ def lift_weekly_pause(ctx: EngineContext, reason: str) -> datetime:
     return valid_until
 
 
-# --- T41: etapa con lo registrado -------------------------------------------------------------------------------------
+# --- T41, T32b: la etapa con lo registrado (RF-59, RF-60; plan T31) ---------------------------------------------------
 
-def current_stage(data_dir: Optional[str] = None):
-    """La etapa en curso (RF-59) con lo que hoy se registra; lo que no tiene registro todavía cuenta 0."""
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+PREREGISTRATION_DOC = os.path.join("docs", "preregistro-ordenes-demo.md")    # RF-55, T71
+P0_RULES_DOC = os.path.join("docs", "p0-reglas-opcion2.md")                  # RF-58, T72: la adenda cita "RF-58"
+
+
+def stage0_missing(cfg: ExecutionConfig, *, repo_root: str = ROOT_DIR,
+                   symbol_map: Optional[Mapping[str, str]] = None) -> List[str]:
+    """Lo que le falta a la Etapa 0 (RF-55 a RF-58): la comisión, el tope de spread y el horario de cada símbolo, el
+    pre-registro y la adenda de RF-58. Vacío = terminada."""
+    missing = [] if cfg.commission_per_lot is not None else ["COMMISSION_PER_LOT"]
+    for symbol in sorted(set((ar_cfg.MT5_SYMBOL_MAP if symbol_map is None else symbol_map).values())):
+        if symbol not in cfg.spread_max_price:
+            missing.append(f"SPREAD_MAX_PRICE {symbol}")
+        if symbol not in cfg.market_hours:
+            missing.append(f"MARKET_HOURS {symbol}")
+    if not os.path.exists(os.path.join(repo_root, PREREGISTRATION_DOC)):
+        missing.append(PREREGISTRATION_DOC)
+    try:
+        with open(os.path.join(repo_root, P0_RULES_DOC), encoding="utf-8") as f:
+            has_addendum = "RF-58" in f.read()
+    except FileNotFoundError:
+        has_addendum = False
+    if not has_addendum:
+        missing.append(f"RF-58 addendum in {P0_RULES_DOC}")
+    return missing
+
+
+def reviewed_plans_in_a_row(entries: Sequence[Mapping[str, Any]]) -> int:
+    """Los planes revisados a mano sin diferencias, seguidos, desde el último que difirió (Etapa 1)."""
+    count = 0
+    for entry in entries:
+        if entry["kind"] == CONTROL_PLAN_REVIEW:
+            count = count + 1 if entry.get("matches") else 0
+    return count
+
+
+def reconciled_orders_without_diff(rows: Mapping[str, Any]) -> int:
+    """Las órdenes del programa conciliadas sin ninguna diferencia, en todas las cuentas (Etapa 2, T49)."""
+    total = 0
+    for account_rows in rows.values():
+        kinds: Dict[int, set] = {}
+        for e in account_rows.events:
+            kinds.setdefault(e.plan_number, set()).add(e.kind)
+        total += sum(1 for k in kinds.values() if "reconciled" in k and "reconcile_mismatch" not in k)
+    return total
+
+
+def current_stage(data_dir: Optional[str] = None, *, cfg: Optional[ExecutionConfig] = None,
+                  repo_root: str = ROOT_DIR, symbol_map: Optional[Mapping[str, str]] = None,
+                  real_accounts: Optional[Mapping[str, str]] = None):
+    """La etapa en curso (RF-59): la Etapa 0 derivada de la configuración y los documentos, las revisiones de la Etapa 1
+    del registro de control, y las órdenes conciliadas y las pruebas de la Etapa 2 (plan T31)."""
+    from config.execution import CONFIG
     from core.execution_status import stage_status
-    tests = [e.get("name") for e in read_control_log(data_dir) if e["kind"] == CONTROL_STAGE2_TEST]
-    return stage_status(stage0_done=False, reviewed_plans_in_a_row=0, reconciled_orders_without_diff=0,
-                        tests_done=tests)
+    log = read_control_log(data_dir)
+    missing = stage0_missing(CONFIG if cfg is None else cfg, repo_root=repo_root, symbol_map=symbol_map)
+    rows = read_accounts(ar_cfg.REAL_ACCOUNTS if real_accounts is None else real_accounts, data_dir=data_dir)
+    return stage_status(stage0_done=not missing, reviewed_plans_in_a_row=reviewed_plans_in_a_row(log),
+                        reconciled_orders_without_diff=reconciled_orders_without_diff(rows),
+                        tests_done=[e.get("name") for e in log if e["kind"] == CONTROL_STAGE2_TEST],
+                        stage0_detail=("missing: " + ", ".join(missing)) if missing else "done")
 
 
 # --- T43: verificación al abrir (RF-40 a RF-42) -----------------------------------------------------------------------

@@ -471,11 +471,22 @@
       pide la spec: `suggest` y `confirm` no se tocan. 12 tests (Etapa 0, 1, 2 incompleta por una prueba o por 29
       órdenes, completa, otros modos, nombres desconocidos). SUITE: `1898 passed, 3 skipped, 511 warnings in 121.58s`;
       `.data/` no existe antes ni después.
-- [ ] T32b. Registro de las etapas (plan T31): la Etapa 0 derivada de la configuración y de los dos documentos, los
+- [x] T32b. Registro de las etapas (plan T31): la Etapa 0 derivada de la configuración y de los dos documentos, los
       planes revisados de la Etapa 1 (`plan_review` en el registro de control) y las órdenes conciliadas sin
       diferencias contadas desde las DBs, en `current_stage`. (RF-59, RF-60)
       Hecho cuando: tests con la Etapa 0 incompleta por cada requisito y completa, con 10 revisiones seguidas y con una
       que difiere en el medio, y con órdenes conciliadas; SUITE en verde.
+      **Hecho 2026-11-01:** `tools/execution_engine.py`: `stage0_missing(cfg, *, repo_root, symbol_map)` lista lo que le
+      falta a la Etapa 0 (`COMMISSION_PER_LOT`; `SPREAD_MAX_PRICE` y `MARKET_HOURS` de cada símbolo de `MT5_SYMBOL_MAP`;
+      `docs/preregistro-ordenes-demo.md`; la adenda que cita `RF-58` en `docs/p0-reglas-opcion2.md`);
+      `reviewed_plans_in_a_row(entries)` cuenta los `plan_review` seguidos sin diferencias desde el último que difirió;
+      `reconciled_orders_without_diff(rows)` cuenta los planes con `reconciled` y sin `reconcile_mismatch` en todas las
+      cuentas; `current_stage(...)` los junta con las pruebas `stage2_test`, y el criterio de la Etapa 0 dice qué falta
+      (`missing: ...`). `core/execution_status.stage_status` ganó `stage0_detail`; `tools/execution_store.py` ganó los
+      tipos `plan_review` y `golden_master_passed` del registro de control. 9 tests: Etapa 0 completa, incompleta por
+      cada dato de la configuración y por los dos documentos, 10 revisiones seguidas, una que difiere en el medio,
+      órdenes conciliadas con y sin diferencias, y la etapa armada con los registros. SUITE: `2086 passed, 3 skipped,
+      511 warnings in 94.96s`; `.data/` no existe antes ni después.
 - [x] T33. `core/execution_results`: resultado combinado en unidades y en % del balance, conciliación con diferencias
       y `unreconciled` a las 24 h. (RF-44, RF-45)
       Hecho cuando: tests de §3.8 del plan (dos mitades, una sola en su primer objetivo = +0.5, deslizamiento, una

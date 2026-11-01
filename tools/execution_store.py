@@ -52,7 +52,10 @@ CONTROL_LOG_NAME = "control_log.jsonl"
 CONTROL_KILL_SWITCH = "kill_switch"
 CONTROL_WEEKLY_PAUSE_LIFTED = "weekly_pause_lifted"
 CONTROL_STAGE2_TEST = "stage2_test"
-CONTROL_KINDS = (CONTROL_KILL_SWITCH, CONTROL_WEEKLY_PAUSE_LIFTED, CONTROL_STAGE2_TEST)
+CONTROL_PLAN_REVIEW = "plan_review"                  # T32b, T45b: un plan revisado a mano en la Etapa 1
+CONTROL_GOLDEN_MASTER_PASSED = "golden_master_passed"  # T37b: lo deja T67 al aprobar el golden master (RF-61)
+CONTROL_KINDS = (CONTROL_KILL_SWITCH, CONTROL_WEEKLY_PAUSE_LIFTED, CONTROL_STAGE2_TEST, CONTROL_PLAN_REVIEW,
+                 CONTROL_GOLDEN_MASTER_PASSED)
 
 logger = logging.getLogger(__name__)
 
