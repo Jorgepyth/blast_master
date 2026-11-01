@@ -380,12 +380,42 @@ for _table in (OrderPlan.__table__, OrderEvent.__table__, ShadowSignal.__table__
 
 engine_default = None
 
-def init_db(db_url: str = "sqlite:///.data/flight_account_001_xauusd.db"):
+
+class ExecutionSchemaPending(RuntimeError):
+    """Spec 003 (NFR-1, T73; revisión A2): una DB del diario que ya existe todavía no tiene las tablas de la spec 003.
+    `init_db` no las agrega sola: las agrega `python -m tools.migrate_execution_schema` (T73), después del ensayo sobre
+    copias, el backup y la aprobación del usuario. La DB queda sin tocar."""
+
+
+def execution_schema_pending(db_url: str) -> bool:
+    """Spec 003 (revisión A2): si el archivo ya es un diario (tiene `unified_department`) y todavía no tiene
+    `order_plan`. Lee en solo lectura (`mode=ro`), antes de abrir el motor. Una DB nueva, vacía o en memoria no está
+    pendiente: `create_all` la crea entera."""
+    import sqlite3
+    from contextlib import closing
+    from pathlib import Path
+    path = db_url[len("sqlite:///"):] if db_url.startswith("sqlite:///") else ""
+    if path in ("", ":memory:") or not os.path.exists(path):
+        return False
+    with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)) as con:
+        tables = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    return "unified_department" in tables and "order_plan" not in tables
+
+
+def init_db(db_url: str = "sqlite:///.data/flight_account_001_xauusd.db", *, migrate_execution_schema: bool = False):
+    """Abre (y crea o completa) una DB del diario. `migrate_execution_schema=True` lo pasa solo la migración de T73 y los
+    tests de migraciones: sin eso, un diario que ya existe sin las tablas de la spec 003 levanta `ExecutionSchemaPending`
+    sin tocarlo (NFR-1, revisión A2)."""
     global engine_default
+    if not migrate_execution_schema and execution_schema_pending(db_url):
+        raise ExecutionSchemaPending(
+            f"{db_url}: this journal database does not have the spec 003 tables yet. They are added only by "
+            "`python -m tools.migrate_execution_schema` (task T73: rehearsal on copies, backup and approval). "
+            "Nothing was changed.")
     if db_url.startswith("sqlite:///.data"):
         os.makedirs(os.path.dirname(db_url.split("sqlite:///")[1]), exist_ok=True)
     engine = create_engine(db_url, connect_args={'check_same_thread': False, 'timeout': 15})
-    
+
     @event.listens_for(engine, "connect")
     def set_sqlite_pragma(dbapi_connection, connection_record):
         cursor = dbapi_connection.cursor()

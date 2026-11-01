@@ -1091,10 +1091,17 @@ def flow_flight_sessions():
             s_id = choice
             import re
             fallback_db = f"flight_account_{s_id}_{re.sub(r'[^a-zA-Z0-9]', '', sessions[s_id]['name']).lower()}.db"
-            ACTIVE_SESSION = {"id": s_id, "name": sessions[s_id]["name"], "db_name": sessions[s_id].get("db_name", fallback_db)}
+            db_name = sessions[s_id].get("db_name", fallback_db)
+            from tools.database import ExecutionSchemaPending, init_db
+            try:
+                engine = init_db(f"sqlite:///.data/{db_name}")
+            except ExecutionSchemaPending as e:   # spec 003 (revisión A2): nunca se migra sola al abrirla
+                console.print(f"[warning]{e}[/warning]")
+                input("Press Enter to continue...")
+                return
+            ACTIVE_SESSION = {"id": s_id, "name": sessions[s_id]["name"], "db_name": db_name}
+            ACTIVE_ENGINE = engine
             FlightSessionManager.update_last_played(s_id)
-            from tools.database import init_db
-            ACTIVE_ENGINE = init_db(f"sqlite:///.data/{ACTIVE_SESSION['db_name']}")
             console.print(f"[green]Flight Session '{ACTIVE_SESSION['name']}' loaded![/green]")
             input("Press Enter to continue...")
             return
@@ -1137,7 +1144,11 @@ def log_cli_error(exc: BaseException, menu_choice=None, path: str = CLI_ERRORS_L
 @click.group()
 def cli():
     """B.L.A.S.T Interactive Engine"""
-    get_active_engine()
+    from tools.database import ExecutionSchemaPending
+    try:
+        get_active_engine()
+    except ExecutionSchemaPending as e:   # spec 003 (revisión A2): la DB no se toca hasta la migración de T73
+        raise click.ClickException(str(e))
 
 @cli.command()
 def start():

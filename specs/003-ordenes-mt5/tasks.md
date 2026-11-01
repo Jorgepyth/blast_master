@@ -876,6 +876,55 @@
       CLAUDE.md dice "6 artefactos": con este son 7; queda anotado para el cambio de CLAUDE.md de T74. SUITE: `2114
       passed, 3 skipped, 511 warnings in 98.71s`; `.data/` no existe antes ni después.
 
+## K2. Correcciones de la revisión externa del 2026-11-01
+
+Una revisión de solo lectura de la rama en `d602fe2` dio 0 hallazgos bloqueantes, 2 altos, 4 medios y 4 menores. Todos
+se verificaron contra el código antes de corregirlos. Van antes de T58 porque T62 a T66 se construyen sobre el mismo
+protocolo.
+
+- [x] R1. Guarda del esquema (alto, A2): `init_db` no agrega las tablas de la spec 003 a una DB del diario que ya
+      existe; falla cerrado, con un mensaje que manda a la migración de T73, el único camino. (NFR-1)
+      Hecho cuando: tests de una DB vieja que queda igual (sin tablas ni columnas nuevas), de una DB nueva y de una ya
+      migrada que abren, y del CLI que sale con el mensaje; SUITE en verde.
+      **Hecho 2026-11-01:** `tools/database.py`: `execution_schema_pending(db_url)` lee el archivo en solo lectura
+      (`mode=ro`) antes de abrir el motor y da verdadero si ya es un diario (`unified_department`) sin `order_plan`;
+      `init_db(..., migrate_execution_schema=False)` levanta entonces `ExecutionSchemaPending` sin tocar la DB (ni
+      tablas, ni columnas, ni el modo del diario). Una DB nueva, vacía o en memoria se crea entera como siempre, y una
+      ya migrada abre como siempre. Solo la migración de T73 pasa `migrate_execution_schema=True`. En `cli/main.py`, el
+      grupo `cli()` convierte el error en un `ClickException` (sale con 1 y el mensaje, sin traceback) y cargar una
+      Flight Session vieja muestra el mensaje y no la activa ni toca `flight_sessions.json`. Con la guarda, `trading`
+      sobre `main` en el checkout principal se detiene antes de migrar. Mientras T73 no corra, también fallan cerrado el
+      resto de los usos de `init_db` sobre DBs viejas (el ensayo del backfill de la spec 002 sobre copias, los scripts
+      sueltos, Notion). 6 tests en `tests/test_execution_schema_guard.py`: diario viejo intacto byte por byte, la
+      migración que agrega el esquema, DB nueva y en memoria, qué DBs están pendientes, el CLI que sale con el mensaje y
+      la Flight Session vieja que no se carga; en `tests/test_database_spec003_schema.py` la DB "como las reales de hoy"
+      ya no tiene las tres tablas, y los casos sobre DBs existentes pasan por la migración. SUITE: `2120 passed, 3
+      skipped, 511 warnings in 93.42s`; `.data/` no existe antes ni después.
+- [ ] R2. Topes y exposición con los eventos al día (alto, A1): las reglas que leen las cuentas ingieren antes los
+      eventos del programa; la exposición cuenta un plan con posición o transacción propia aunque no tenga eventos; y
+      el estado `missing SL/TP` sale de las posiciones sin stop u objetivo (menor). (RF-23 a RF-25, RF-40)
+      Hecho cuando: tests en el estilo de T27 y T37 con eventos sin ingerir: las pérdidas del día frenan con
+      `daily_loss_cap`, y una orden enviada con posición y sin eventos cuenta como expuesta; SUITE en verde.
+- [ ] R3. `sent` antes de escribir la orden (medio, M1); `send_failed` si la escritura falla; un plan con eventos del
+      programa cuenta como operación aunque le falte `sent`. (RF-33, RF-37, RF-40)
+      Hecho cuando: tests con la DB que falla al anotar `sent` (no se escribe la orden), con la escritura que falla
+      (queda `send_failed`) y con eventos del programa sin `sent`; SUITE en verde.
+- [ ] R4. El bloqueo de `auto` (RF-60) dentro del motor (medio, M2): `plan_on_save`, `send_with_retries` y el proceso
+      de fondo usan el modo permitido por la etapa, no el configurado.
+      Hecho cuando: tests del motor y del proceso de fondo en `auto` sin la Etapa 2, que no envían; SUITE en verde.
+- [ ] R5. Todo cierre nombra su mitad (medio, M4): la ingesta rechaza un cierre sin mitad, y el resultado ya no se
+      reparte entre las dos mitades. Agregado al protocolo para T66. (RF-37, RF-44)
+      Hecho cuando: tests de un cierre sin mitad rechazado por la ingesta y de un cierre de las dos mitades con un
+      evento por mitad, conciliado sin duplicar el resultado; SUITE en verde.
+- [ ] R6. Notion (medio, M3): mientras `NOTION_ORIGIN_PROPERTY` no esté configurada, las filas `demo_auto` esperan sin
+      sincronizar y las manuales siguen como hoy; así nunca suben sin su origen (D37, plan T17). (RF-46)
+      Hecho cuando: tests con `requests_mock` con y sin la clave; SUITE en verde.
+
+Quedan como notas, sin tarea propia: T71 tiene que definir el resultado por operación después de costos (D33), porque
+la fila `demo_auto` guarda `r_multiple` sin costos y `pnl_and_cost` con costos; en la Etapa 1 conviene contar los
+`touch_unknown` (RF-6 tolera un solo minuto sin velas); y la segunda revisión del programa automático (apagado,
+vencimiento, cuenta) es la de T62, mientras que la exposición y los topes los decide blast_master (plan T23).
+
 ## L. Programa automático en MetaTrader 🖐
 
 Se valida en el probador de estrategias, que simula. Ninguna de estas tareas coloca una orden en la cuenta demo.
@@ -945,6 +994,8 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       Hecho cuando: el programa tiene su test sobre DBs de prueba en `tmp_path` (SUITE en verde); el ensayo sobre
       copias de las reales sale bien; y, con tu aprobación, las cuatro DBs tienen las tablas y columnas nuevas,
       `PRAGMA integrity_check` da `ok` y el backup queda en `.data/archives/`.
+      Desde R1, el programa es el único camino que agrega el esquema (`init_db(..., migrate_execution_schema=True)`);
+      también migra las DBs de las sesiones de prueba de `flight_sessions.json`, que si no, no se pueden cargar.
 - [ ] T73b. 🖐 Integrar la rama al checkout principal, solo después de T73 y con tu aprobación. (NFR-1)
       Hecho cuando: el checkout principal tiene la rama integrada y, al abrir `trading`, el esquema de las cuatro DBs
       no cambia (`PRAGMA table_info` igual antes y después), porque ya estaban migradas en T73.

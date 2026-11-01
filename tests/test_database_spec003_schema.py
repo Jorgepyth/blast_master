@@ -4,7 +4,8 @@ RF-46, RF-49, RF-50, NFR-1, INV-7, INV-8; plan.md §2.1, §2.2, T1 a T3, T14).
 
 `order_plan` solo acepta inserciones (dos triggers abortan UPDATE y DELETE) y no tiene clave foránea hacia
 `unified_department`: purgar un análisis no toca sus planes (RF-49). Una DB `:memory:` creada con `create_all` no
-ejercita la creación sobre una DB que ya existe, así que hay también un caso con un archivo en `tmp_path`.
+ejercita la creación sobre una DB que ya existe, así que hay también un caso con un archivo en `tmp_path`. Sobre una DB
+que ya existe, el esquema lo agrega solo la migración de T73 (`migrate_execution_schema=True`, revisión A2).
 """
 import sqlite3
 from datetime import datetime
@@ -21,6 +22,7 @@ ORDER_PLAN_COLUMNS = {
     "direction", "entry_ref", "stop", "tp_a", "tp_b", "unit", "volume_total", "volume_half", "balance_used",
     "risk_pct", "commission_per_lot", "spread_at_calc", "reason", "caps_snapshot", "shadow_limit_entry",
 }
+SPEC003_TABLES = ("order_plan", "order_event", "shadow_signal")
 SAVED = datetime(2026, 11, 2, 6, 45, 21)
 
 
@@ -117,7 +119,7 @@ def test_init_db_adds_order_plan_to_an_existing_database(tmp_path):
     assert "order_plan" not in {r[0] for r in sqlite3.connect(path).execute(
         "SELECT name FROM sqlite_master WHERE type = 'table'")}
 
-    init_db(f"sqlite:///{path}").dispose()
+    init_db(f"sqlite:///{path}", migrate_execution_schema=True).dispose()
 
     con = sqlite3.connect(path)
     triggers = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'")}
@@ -210,7 +212,8 @@ def test_init_db_adds_t5_tables_to_an_existing_database(tmp_path):
 # --- T6: origen y número de plan en tactical_audit ------------------------------------------------------------------
 
 def _account_db_with_todays_schema(path):
-    """Una DB como las reales de hoy: un análisis y una ejecución manual, sin `origin` ni `order_plan_number`."""
+    """Una DB como las reales de hoy: un análisis y una ejecución manual, sin las tablas de la spec 003 ni `origin` ni
+    `order_plan_number`. La usan también los tests de la guarda del esquema (revisión A2)."""
     engine = create_engine(f"sqlite:///{path}")
     Base.metadata.create_all(engine)
     with sessionmaker(bind=engine)() as s:
@@ -218,6 +221,8 @@ def _account_db_with_todays_schema(path):
         s.add(TacticalAudit(id="x1", trade_id="a1", entry_price=7686.0))
         s.commit()
     with engine.begin() as conn:
+        for table in SPEC003_TABLES:
+            conn.execute(text(f"DROP TABLE {table}"))
         conn.execute(text("ALTER TABLE tactical_audit DROP COLUMN origin"))
         conn.execute(text("ALTER TABLE tactical_audit DROP COLUMN order_plan_number"))
     engine.dispose()
@@ -229,7 +234,7 @@ def test_init_db_adds_origin_and_existing_rows_read_manual(tmp_path):
     columns = {r[1] for r in sqlite3.connect(path).execute("PRAGMA table_info(tactical_audit)")}
     assert "origin" not in columns and "order_plan_number" not in columns
 
-    init_db(f"sqlite:///{path}").dispose()
+    init_db(f"sqlite:///{path}", migrate_execution_schema=True).dispose()
 
     con = sqlite3.connect(path)
     assert con.execute("SELECT id, origin, order_plan_number, entry_price FROM tactical_audit").fetchall() == [
@@ -240,7 +245,7 @@ def test_init_db_adds_origin_and_existing_rows_read_manual(tmp_path):
 def test_init_db_twice_is_harmless(tmp_path):
     path = tmp_path / "account.db"
     _account_db_with_todays_schema(path)
-    init_db(f"sqlite:///{path}").dispose()
+    init_db(f"sqlite:///{path}", migrate_execution_schema=True).dispose()
     init_db(f"sqlite:///{path}").dispose()
     assert sqlite3.connect(path).execute("SELECT origin FROM tactical_audit").fetchall() == [("manual",)]
 
