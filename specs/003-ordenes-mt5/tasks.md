@@ -1011,6 +1011,15 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       RF-35)
       Hecho cuando: con el programa en un gráfico, una segunda copia no arranca y queda el motivo en el log de
       MetaTrader.
+      **Código listo 2026-11-01, falta la prueba en el gráfico (usuario):** `mt5/BlastMasterExecutor.mq5` 1.01: al
+      arrancar exige una cuenta demo (si no, no arranca: "is not a demo account", RF-22), abre sin compartir
+      `Common\Files\BlastMaster\<cuenta>\executor.lock` (una segunda copia, en otro gráfico o en otra terminal de la PC,
+      no lo puede abrir y no arranca: "another copy is already running", RF-27) y cuenta las posiciones propias por número
+      mágico, dejando las demás (RF-35). Si al arrancar la terminal todavía no sabe la cuenta, revisa en el temporizador.
+      Un cambio de cuenta vuelve a revisar todo. En el probador usa `BlastMaster\tester` sin candado (plan §2.6).
+      `mt5/include/BlastMaster/Magic.mqh` (números mágicos) y `Channel.mqh` (carpeta y candado);
+      `tests/test_mql5_constants.py` compara sus constantes con `config/execution.py`. Compilado con `python -m
+      tools.ea_deploy`: 0 errores, 0 advertencias.
 - [ ] T60. 🖐 Estado cada 10 s: activos de `symbols.txt`, sesiones, datos del contrato, precios, spread, horas en UTC
       y latido. (RF-12, RF-38, RF-57)
       Hecho cuando: `python -m tools.execution_channel status` lee el estado con edad menor a 10 s y los datos
