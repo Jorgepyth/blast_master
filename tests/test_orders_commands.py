@@ -11,7 +11,7 @@ from click.testing import CliRunner
 import cli.main as cli
 from cli.ui_manager import get_welcome_options
 from core.execution_status import STAGE2_TESTS
-from tests.test_execution_engine_plan import ANALYSIS, world  # noqa: F401 (fixture)
+from tests.test_execution_engine_plan import ANALYSIS, operator_log, world  # noqa: F401 (fixture)
 from tools.execution_engine import plan_on_save
 from tools.execution_store import CONTROL_STAGE2_TEST, append_control, read_control_log
 
@@ -57,7 +57,7 @@ def test_kill_switch_on_and_off(run, world):  # noqa: F811
     assert result.exit_code == 0 and "Kill switch on. Cancelled plans: 1000001." in flat(result)
     assert ctx.channel.kill_switch_on()
     assert run("kill-switch", "off", ctx=ctx).exit_code == 0 and not ctx.channel.kill_switch_on()
-    assert [e["state"] for e in read_control_log(ctx.data_dir)] == ["on", "off"]
+    assert [e["state"] for e in operator_log(ctx)] == ["on", "off"]
 
 
 def test_kill_switch_without_the_channel_fails(run, world):  # noqa: F811
@@ -74,7 +74,7 @@ def test_lift_without_an_active_pause_fails(run, world):  # noqa: F811
     ctx, _ = world(mode="auto")
     result = run("lift-weekly-pause", "--reason", "news", ctx=ctx)
     assert result.exit_code == 1 and "There is no active weekly pause." in result.output
-    assert read_control_log(ctx.data_dir) == []
+    assert operator_log(ctx) == []
 
 
 def test_lift_without_a_reason_fails(run, world):  # noqa: F811
@@ -89,7 +89,7 @@ def test_lift_an_active_pause(run, world, monkeypatch):  # noqa: F811
     world.clock.now = datetime(2026, 11, 5, 15, 12, tzinfo=UTC)                  # jueves 09:12 en Guatemala
     result = run("lift-weekly-pause", "--reason", "Reviewed the 4 losses", ctx=ctx)
     assert result.exit_code == 0 and "Weekly pause lifted until 2026-11-09 00:00 (Guatemala)." in flat(result)
-    assert read_control_log(ctx.data_dir)[0]["reason"] == "Reviewed the 4 losses"
+    assert operator_log(ctx)[0]["reason"] == "Reviewed the 4 losses"
 
 
 def test_record_a_stage_2_test(run):

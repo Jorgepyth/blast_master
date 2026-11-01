@@ -35,7 +35,7 @@ from tools.execution_engine import (
     send_with_retries,
     set_kill_switch,
 )
-from tools.execution_store import insert_event, read_control_log
+from tools.execution_store import append_control, insert_event, read_control_log
 
 UTC = timezone.utc
 TRADE = "4998a838-0d6a-4f7e-9b0e-6c1e2a7f3b11"
@@ -63,6 +63,11 @@ def minute_rows(start="12:34", end="12:45", low="7680", high="7700", special=Non
     return rows
 
 
+def operator_log(ctx):
+    """El registro de control sin la aprobación del golden master que el mundo de prueba agrega solo (T37b)."""
+    return [e for e in read_control_log(ctx.data_dir) if e["kind"] != "golden_master_passed"]
+
+
 ANALYSIS = SavedAnalysis(trade_id=TRADE, asset="US500", market_bias="Bearish", validation_price=Decimal("7640"),
                          invalidation_price=Decimal("7726"), created_at=datetime(2026, 11, 2, 6, 45, 21),
                          analysis_start_time=datetime(2026, 11, 2, 6, 34, 25), is_backdated=False)
@@ -79,11 +84,13 @@ def world(tmp_path):
     (bank / "status.json").write_text(json.dumps({"symbol": "US500", "clock": "verified"}), encoding="utf-8")
     clock = Clock(datetime(2026, 11, 2, 12, 45, 20, tzinfo=UTC))
 
-    def make(mode="suggest", account_key="001", db_filename=DB, channel=True, **env):
+    def make(mode="suggest", account_key="001", db_filename=DB, channel=True, golden_master=True, **env):
         cfg = load_execution_config({"EXECUTION_MODE": mode, "COMMISSION_PER_LOT": "0", "SPREAD_MAX_PRICE": "US500=1.0",
                                      "DEMO_ACCOUNT_LOGIN": "1234544", "MT5_COMMON_FILES_DIR": str(tmp_path / "common"),
                                      **env})
         account = broker_account_from_config(cfg)
+        if golden_master and not any(e["kind"] == "golden_master_passed" for e in read_control_log(str(data))):
+            append_control("golden_master_passed", at=datetime(2026, 11, 1, 10), data_dir=str(data), compared=74)
         ea = FakeEA(account.channel_dir, clock=clock)
         ea.write_status()
         ea.candles["US500"] = candles_from(minute_rows())
@@ -470,7 +477,7 @@ def test_kill_switch_cancels_waiting_plans_and_blocks_sending(world):
     assert set_kill_switch(ctx, True, by="cli") == [1000001]
     assert [e["kind"] for e in world.events()] == ["kill_switch"]
     assert ctx.channel.kill_switch_on()
-    log = read_control_log(ctx.data_dir)
+    log = operator_log(ctx)
     assert [(e["kind"], e["state"], e["by"]) for e in log] == [("kill_switch", "on", "cli")]
     later(world, ea, 50)
     out = confirm_plan(ANALYSIS, ctx, anxiety_level=1)                  # el operador igual confirma
@@ -500,14 +507,14 @@ def test_only_turning_it_off_lets_orders_through(world):
     assert not ctx.channel.kill_switch_on()
     later(world, ea, 46)
     assert plan_on_save(ANALYSIS, ctx).reason is None
-    assert [e["state"] for e in read_control_log(ctx.data_dir)] == ["on", "off"]
+    assert [e["state"] for e in operator_log(ctx)] == ["on", "off"]
 
 
 def test_lift_the_weekly_pause_with_a_reason(world):
     ctx, _ = world(mode="auto")
     world.clock.now = datetime(2026, 11, 5, 15, 12, tzinfo=UTC)          # jueves 09:12 en Guatemala
     assert lift_weekly_pause(ctx, "Reviewed the 4 losses: Fed news") == datetime(2026, 11, 9)
-    (entry,) = read_control_log(ctx.data_dir)
+    (entry,) = operator_log(ctx)
     assert entry == {"at": "2026-11-05T09:12:00", "kind": "weekly_pause_lifted",
                      "reason": "Reviewed the 4 losses: Fed news", "valid_until": "2026-11-09T00:00:00"}
 
@@ -517,7 +524,7 @@ def test_lifting_needs_a_reason(world, reason):
     ctx, _ = world(mode="auto")
     with pytest.raises(ValueError, match="reason"):
         lift_weekly_pause(ctx, reason)
-    assert read_control_log(ctx.data_dir) == []
+    assert operator_log(ctx) == []
 
 
 def test_kill_switch_needs_the_channel(world):
@@ -552,3 +559,33 @@ def test_worker_stops_following_when_the_program_does_not_answer(world):
     assert execution_worker.main(["--account", "001", "--trade-id", TRADE], context_factory=lambda k, t: ctx) == 0
     assert [e["kind"] for e in world.events()] == ["sent"]
     assert world.clock.now - datetime(2026, 11, 2, 12, 45, 24, tzinfo=UTC) < timedelta(minutes=2)
+
+
+# --- T37b: bloqueo del golden master ----------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("mode", ["confirm", "auto"])
+def test_no_order_is_sent_without_an_approved_golden_master(world, mode):
+    ctx, ea = world(mode=mode, golden_master=False)
+    out = plan_on_save(ANALYSIS, ctx)
+    assert out.reason == "golden_master_pending" and "RF-61" in out.detail
+    assert (out.entry, out.volume_total) == (Decimal("7686.00"), Decimal("2.4"))      # se calcula y se muestra
+    assert world.events() == [] and ctx.channel.read_message("instructions/1000001") is None
+
+
+def test_confirming_is_blocked_too(world):
+    ctx, ea = world(mode="confirm", golden_master=False)
+    plan_on_save(ANALYSIS, ctx)
+    later(world, ea, 50)
+    out = confirm_plan(ANALYSIS, ctx, anxiety_level=1)
+    assert out.reason == "golden_master_pending" and not [e for e in world.events() if e["kind"] == "sent"]
+
+
+def test_suggest_mode_does_not_need_it(world):
+    ctx, _ = world(mode="suggest", golden_master=False)
+    assert plan_on_save(ANALYSIS, ctx).reason == "suggest_mode"
+
+
+def test_with_the_golden_master_approved_orders_go_out(world):
+    ctx, ea = world(mode="auto")
+    assert plan_on_save(ANALYSIS, ctx).reason is None
+    assert [e["kind"] for e in world.events()] == ["sent"]

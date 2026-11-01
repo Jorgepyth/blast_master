@@ -567,9 +567,18 @@
       motivo final sin reintento, rechazo doble reintentado una vez, rechazo de una mitad no reintentado. Un test que
       esperaba con una función que no avanzaba el reloj quedó colgado y se corrigió (era el test, no el motor). SUITE:
       `1949 passed, 3 skipped, 511 warnings in 108.12s`; `.data/` no existe antes ni después.
-- [ ] T37b. Bloqueo del golden master (plan T32): `confirm` y `auto` calculan y muestran el plan pero no envían sin un
+- [x] T37b. Bloqueo del golden master (plan T32): `confirm` y `auto` calculan y muestran el plan pero no envían sin un
       `golden_master_passed` en el registro de control; motivo `golden_master_pending`. (RF-61)
       Hecho cuando: tests de envío bloqueado sin el registro y permitido con él, en los dos modos; SUITE en verde.
+      **Hecho 2026-11-01:** `tools/execution_engine.py`: `golden_master_passed(data_dir)` mira si el registro de control
+      tiene un `golden_master_passed` (lo deja T67 al aprobar la comparación); `compute_plan`, en `confirm` y `auto`,
+      sin ese registro deja el motivo `golden_master_pending` justo después de la elegibilidad: el plan se calcula y se
+      muestra entero, pero no se envía nada (tampoco al confirmar); `suggest` no lo necesita. En los tests, el mundo de
+      prueba de `tests/test_execution_engine_plan.py` agrega la aprobación salvo `golden_master=False`, y
+      `operator_log(ctx)` lee el registro de control sin ella (9 tests que miraban el registro entero lo usan ahora). 5
+      tests nuevos: bloqueado en `confirm` y en `auto` (con el plan calculado y sin orden escrita), bloqueado al
+      confirmar, `suggest` sin bloqueo, y con la aprobación sale la orden. SUITE: `2091 passed, 3 skipped, 511 warnings
+      in 112.15s`; `.data/` no existe antes ni después.
 - [x] T38. `tools/execution_worker`: proceso de fondo del modo `auto`, lanzado como el export automático. (RF-19,
       RF-21, RF-33)
       Hecho cuando: test que lanza el proceso con `Popen` reemplazado y comprueba que termina al enviar o al vencer;

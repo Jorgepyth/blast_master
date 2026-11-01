@@ -102,6 +102,7 @@ from tools.execution_channel import (
 )
 from tools.database import OrderEvent, OrderPlan, UnifiedDepartment, init_db
 from tools.execution_store import (
+    CONTROL_GOLDEN_MASTER_PASSED,
     CONTROL_KILL_SWITCH,
     CONTROL_PLAN_REVIEW,
     CONTROL_STAGE2_TEST,
@@ -196,7 +197,14 @@ def verified_mt5_symbols(assets: Optional[Iterable[str]] = None, *, bank_root: O
 # --- T35: plan al guardar (RF-1 a RF-3, RF-14) ------------------------------------------------------------------------
 
 REASON_SUGGEST_MODE = "suggest_mode"
+REASON_GOLDEN_MASTER_PENDING = "golden_master_pending"
 MODES_THAT_PLAN = ("suggest", "confirm", "auto")
+SENDING_MODES = ("confirm", "auto")
+
+
+def golden_master_passed(data_dir: Optional[str] = None) -> bool:
+    """Si el registro de control tiene un golden master aprobado (RF-61, T37b; lo deja T67)."""
+    return any(e["kind"] == CONTROL_GOLDEN_MASTER_PASSED for e in read_control_log(data_dir))
 
 
 def gt_to_utc(moment: datetime) -> datetime:
@@ -403,6 +411,8 @@ def compute_plan(analysis: SavedAnalysis, ctx: EngineContext, *, mode: str) -> P
                                                analysis.is_backdated))
     out.fail(rules.eligibility_reason(account_key=ctx.account_key, db_filename=ctx.db_filename,
                                       is_backdated=analysis.is_backdated, real_accounts=ctx.real_accounts))
+    if mode in SENDING_MODES and not golden_master_passed(ctx.data_dir):
+        out.fail(REASON_GOLDEN_MASTER_PENDING, "no approved golden master yet (RF-61, T67)")
     out.direction = order_plan.direction_for(analysis.market_bias)
     if out.direction is None:
         out.fail(order_plan.REASON_CHOPPY)
