@@ -706,8 +706,17 @@
       (manual +30.00 en 2, demo_auto +4.30 en 2), `merged` con los dos orígenes desde una DB de prueba, y una DB sin la
       columna leída como manual. SUITE: `2043 passed, 3 skipped, 511 warnings in 170.87s`; `.data/` no existe antes ni
       después.
-- [ ] T52. Notion: la propiedad de origen solo si `NOTION_ORIGIN_PROPERTY` está configurada. (RF-46)
+- [x] T52. Notion: la propiedad de origen solo si `NOTION_ORIGIN_PROPERTY` está configurada. (RF-46)
       Hecho cuando: tests con `requests_mock` con y sin la clave; SUITE en verde.
+      **Hecho 2026-11-01:** `tools/notion_sync.py`: `origin_property()` lee `NOTION_ORIGIN_PROPERTY` del entorno (el
+      sync corre como proceso aparte y no depende del resto de la configuración de órdenes; vacía o en blanco es "sin
+      propiedad"); `map_tactical_payload` agrega `{<propiedad>: {"select": {"name": origen}}}` solo si está configurada
+      (una fila sin origen va como `manual`); las dos pasadas del sync pasan el origen de cada fila
+      (`tools/database.get_tactical_audit_sync_targets` y la primera pasada). Sin la clave el payload queda como antes,
+      así una base de Notion sin esa propiedad no rechaza la página (plan T17). 6 tests con `requests_mock` (con la
+      clave, para `demo_auto` y `manual`; sin la clave, vacía y en blanco; fila sin origen);
+      `tests/test_notion_sync_two_pass.py` sigue igual. SUITE: `2049 passed, 3 skipped, 511 warnings in 664.05s`;
+      `.data/` no existe antes ni después.
 
 ## J. Registros en paralelo
 

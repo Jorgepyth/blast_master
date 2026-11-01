@@ -843,6 +843,7 @@ def get_tactical_audit_sync_targets(engine=None) -> List[dict]:
                         "order_filled": ta.order_filled,
                         "entry_time": ta.entry_time,
                         "exit_time": ta.exit_time,
+                        "origin": ta.origin,              # spec 003 (T52, RF-46)
                     },
                     "created_at": ta.created_at,
                     "eff_page_id": r.efficiency_page_id,

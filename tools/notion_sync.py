@@ -55,6 +55,15 @@ def map_efficiency_payload(trade_id: str, asset: str, eff: dict, eff_audit: dict
         "properties": props
     }
 
+def origin_property():
+    """Spec 003 (T52, RF-46, D37, plan T17): el nombre de la propiedad de Notion para el origen de la ejecución
+    (`NOTION_ORIGIN_PROPERTY`), o None. Sin ella el origen no se manda: si la propiedad no existe en la base de Notion,
+    la API rechaza la página entera. Se lee del entorno directo: este sync corre como proceso aparte y no depende del
+    resto de la configuración de órdenes."""
+    value = (os.environ.get("NOTION_ORIGIN_PROPERTY") or "").strip()
+    return value or None
+
+
 def map_tactical_payload(trade_id: str, tact: dict, tact_audit: dict, eff_page_id: str, created_at) -> dict:
     props = {
         "Trade ID": {"title": [{"text": {"content": trade_id}}]},
@@ -69,6 +78,9 @@ def map_tactical_payload(trade_id: str, tact: dict, tact_audit: dict, eff_page_i
         props["Entry Time"] = {"date": {"start": tact_audit["entry_time"].strftime('%Y-%m-%dT%H:%M:%S-06:00')}}
     if tact_audit.get("exit_time") and hasattr(tact_audit["exit_time"], 'strftime'):
         props["Exit Time"] = {"date": {"start": tact_audit["exit_time"].strftime('%Y-%m-%dT%H:%M:%S-06:00')}}
+    prop = origin_property()
+    if prop:
+        props[prop] = {"select": {"name": tact_audit.get("origin") or "manual"}}
 
     return {
         "parent": {"database_id": TACTICAL_DB_ID},
@@ -143,6 +155,7 @@ def sync_records():
                                 "order_filled": ta.order_filled,
                                 "entry_time": ta.entry_time,
                                 "exit_time": ta.exit_time,
+                                "origin": ta.origin,
                             }
                             tact_notion_payload = map_tactical_payload(r["id"], tact, tact_audit, eff_page_id, ta.created_at)
                             tact_resp = post_to_notion(tact_notion_payload)
