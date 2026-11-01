@@ -30,6 +30,7 @@ from tools.execution_engine import (
     EngineContext,
     PlanOutcome,
     SavedAnalysis,
+    allowed_mode,
     build_context,
     confirmation_deadline,
     load_saved_analysis,
@@ -104,8 +105,9 @@ def main(argv: Optional[Sequence[str]] = None, *,
         db_filename = ar_cfg.REAL_ACCOUNTS[args.account]
         context_factory = lambda key, _trade: build_context(key, db_filename)  # noqa: E731
     ctx = context_factory(args.account, args.trade_id)
-    if ctx.cfg.mode != "auto":
-        print(f"mode is {ctx.cfg.mode}, not auto: nothing to do")
+    mode, warning = allowed_mode(ctx)                 # RF-60: sin la Etapa 2, `auto` no envía (revisión M2)
+    if mode != "auto":
+        print(warning or f"mode is {ctx.cfg.mode}, not auto: nothing to do")
         return 3
     analysis = load_saved_analysis(ctx.session, args.trade_id)
     if analysis is None:

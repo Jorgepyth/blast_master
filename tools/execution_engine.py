@@ -77,7 +77,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Optional, Sequence
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -477,9 +477,24 @@ def save_plan(outcome: PlanOutcome, analysis: SavedAnalysis, ctx: EngineContext,
     return outcome
 
 
+class AutoNotAllowed(RuntimeError):
+    """`auto` sin los criterios de la Etapa 2 (RF-60): el motor no envía en ese modo."""
+
+
+def allowed_mode(ctx: EngineContext) -> Tuple[str, Optional[str]]:
+    """El modo con el que trabaja el motor y el aviso, si cambió: `auto` sin la Etapa 2 cumplida trabaja como `confirm`
+    (RF-60). Está en el motor y no solo en el CLI, así ningún camino envía en `auto` antes de tiempo (revisión M2)."""
+    if ctx.cfg.mode != "auto":
+        return ctx.cfg.mode, None
+    from core.execution_status import effective_mode
+    return effective_mode("auto", current_stage(ctx.data_dir, cfg=ctx.cfg, symbol_map=ctx.symbol_map,
+                                                real_accounts=ctx.real_accounts))
+
+
 def plan_on_save(analysis: SavedAnalysis, ctx: EngineContext) -> Optional[PlanOutcome]:
-    """El plan al guardar un análisis (RF-1). `None` en `off`: no calcula ni guarda nada (RF-14)."""
-    mode = ctx.cfg.mode
+    """El plan al guardar un análisis (RF-1). `None` en `off`: no calcula ni guarda nada (RF-14). `auto` sin la Etapa 2
+    trabaja como `confirm` (RF-60)."""
+    mode, _ = allowed_mode(ctx)
     if mode not in MODES_THAT_PLAN:
         return None
     outcome = compute_plan(analysis, ctx, mode=mode)
@@ -616,7 +631,10 @@ def _instruction_landed(ctx: EngineContext, plan_number: int) -> bool:
 
 def send_with_retries(analysis: SavedAnalysis, ctx: EngineContext, *, kind: str = "retry") -> PlanOutcome:
     """Modo `auto`: calcula y envía; ante `stale_data` o `spread_too_wide` espera un estado fresco y vuelve a
-    intentar, hasta enviar o hasta que se cierre la ventana (RF-19, RF-21)."""
+    intentar, hasta enviar o hasta que se cierre la ventana (RF-19, RF-21). Sin la Etapa 2, `AutoNotAllowed` (RF-60)."""
+    mode, warning = allowed_mode(ctx)
+    if mode != "auto":
+        raise AutoNotAllowed(warning or f"EXECUTION_MODE={ctx.cfg.mode}: only auto sends from the background")
     deadline = confirmation_deadline(analysis, ctx.cfg)
     interval = ctx.cfg.account_status_interval_s
     while True:

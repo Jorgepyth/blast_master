@@ -936,9 +936,19 @@ protocolo.
       `send_failed`, la línea dice `not sent: send_failed` y el reintento sale), el error después de escribir (cuenta
       como enviada), tres de la máquina de estados (`send_failed`, eventos sin `sent`, un rechazo sin `sent`) y la
       purga. SUITE: `2133 passed, 3 skipped, 511 warnings in 94.60s`; `.data/` no existe antes ni después.
-- [ ] R4. El bloqueo de `auto` (RF-60) dentro del motor (medio, M2): `plan_on_save`, `send_with_retries` y el proceso
+- [x] R4. El bloqueo de `auto` (RF-60) dentro del motor (medio, M2): `plan_on_save`, `send_with_retries` y el proceso
       de fondo usan el modo permitido por la etapa, no el configurado.
       Hecho cuando: tests del motor y del proceso de fondo en `auto` sin la Etapa 2, que no envían; SUITE en verde.
+      **Hecho 2026-11-01:** `tools/execution_engine.py:allowed_mode(ctx)`: el modo con el que trabaja el motor; `auto`
+      sin los criterios de la Etapa 2 (con `current_stage` sobre la carpeta, la configuración, los símbolos y las
+      cuentas del contexto) trabaja como `confirm`, con el mismo aviso del CLI. Lo usan `plan_on_save` (el plan se
+      guarda en `confirm` y no se envía), `send_with_retries` (levanta `AutoNotAllowed`, así `retry_rejected` tampoco
+      envía) y `tools/execution_worker.main` (sale con 3 y el aviso, sin calcular nada). El gancho del CLI sigue igual;
+      ahora el motor no depende de él. En los tests, el mundo de prueba de `tests/test_execution_engine_plan.py` cumple
+      la Etapa 2 salvo `stage2=False`, como el golden master (la etapa real se prueba en
+      `tests/test_execution_engine.py`). 3 tests nuevos: `auto` sin la Etapa 2 guarda un plan `confirm` sin enviar, el
+      proceso de fondo sale con 3 sin calcular, y `send_with_retries` se niega. SUITE: `2136 passed, 3 skipped, 511
+      warnings in 94.03s`; `.data/` no existe antes ni después.
 - [ ] R5. Todo cierre nombra su mitad (medio, M4): la ingesta rechaza un cierre sin mitad, y el resultado ya no se
       reparte entre las dos mitades. Agregado al protocolo para T66. (RF-37, RF-44)
       Hecho cuando: tests de un cierre sin mitad rechazado por la ingesta y de un cierre de las dos mitades con un

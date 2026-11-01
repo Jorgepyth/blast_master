@@ -15,8 +15,9 @@ import pytest
 from sqlalchemy.orm import Session
 
 from config.execution import ExecutionConfigError, broker_account_from_config, load_execution_config
+from core.execution_status import STAGE2_TESTS, stage_status
 from tests.fakes.fake_ea import IGNORE, REJECT, FakeEA, Script, candles_from
-from tools import execution_worker
+from tools import execution_engine, execution_worker
 from tools.database import UnifiedDepartment, init_db
 from tools.execution_channel import FileChannel
 from tools.execution_engine import (
@@ -73,9 +74,14 @@ ANALYSIS = SavedAnalysis(trade_id=TRADE, asset="US500", market_bias="Bearish", v
                          analysis_start_time=datetime(2026, 11, 2, 6, 34, 25), is_backdated=False)
 
 
+STAGE2_DONE = stage_status(stage0_done=True, reviewed_plans_in_a_row=10, reconciled_orders_without_diff=30,
+                           tests_done=STAGE2_TESTS)
+
+
 @pytest.fixture
-def world(tmp_path):
-    """Un mundo de prueba: la cuenta del diario, el banco, el canal y el programa falso."""
+def world(tmp_path, monkeypatch):
+    """Un mundo de prueba: la cuenta del diario, el banco, el canal y el programa falso. Cumple la Etapa 2 (así `auto`
+    envía) salvo `stage2=False`, y tiene el golden master aprobado salvo `golden_master=False`."""
     data = tmp_path / "data"
     data.mkdir()
     engine = init_db(f"sqlite:///{data / DB}")
@@ -84,13 +90,15 @@ def world(tmp_path):
     (bank / "status.json").write_text(json.dumps({"symbol": "US500", "clock": "verified"}), encoding="utf-8")
     clock = Clock(datetime(2026, 11, 2, 12, 45, 20, tzinfo=UTC))
 
-    def make(mode="suggest", account_key="001", db_filename=DB, channel=True, golden_master=True, **env):
+    def make(mode="suggest", account_key="001", db_filename=DB, channel=True, golden_master=True, stage2=True, **env):
         cfg = load_execution_config({"EXECUTION_MODE": mode, "COMMISSION_PER_LOT": "0", "SPREAD_MAX_PRICE": "US500=1.0",
                                      "DEMO_ACCOUNT_LOGIN": "1234544", "MT5_COMMON_FILES_DIR": str(tmp_path / "common"),
                                      **env})
         account = broker_account_from_config(cfg)
         if golden_master and not any(e["kind"] == "golden_master_passed" for e in read_control_log(str(data))):
             append_control("golden_master_passed", at=datetime(2026, 11, 1, 10), data_dir=str(data), compared=74)
+        if stage2:                     # la etapa real se prueba en tests/test_execution_engine.py (T32b)
+            monkeypatch.setattr(execution_engine, "current_stage", lambda *a, **k: STAGE2_DONE)
         ea = FakeEA(account.channel_dir, clock=clock)
         ea.write_status()
         ea.candles["US500"] = candles_from(minute_rows())
@@ -728,3 +736,28 @@ def test_an_error_after_the_order_landed_still_counts_as_sent(world):
     del ctx.channel.write_message
     assert out.reason is None and [e["kind"] for e in world.events()] == ["sent"]
     assert ctx.channel.read_message("instructions/1000001") is not None
+
+
+# --- R4 (revisión M2): el bloqueo de `auto` (RF-60) dentro del motor ---------------------------------------------------
+
+def test_auto_before_stage_2_saves_a_confirm_plan_and_sends_nothing(world):
+    ctx, ea = world(mode="auto", stage2=False)
+    out = plan_on_save(ANALYSIS, ctx)
+    assert (out.mode, out.reason) == ("confirm", None)
+    assert [p["mode"] for p in world.plans()] == ["confirm"]
+    assert world.events() == [] and ctx.channel.read_message("instructions/1000001") is None
+
+
+def test_the_worker_does_not_send_before_stage_2(world, capsys):
+    ctx, ea = world(mode="auto", stage2=False)
+    save_analysis(ctx.session)
+    assert execution_worker.main(["--account", "001", "--trade-id", TRADE], context_factory=lambda k, t: ctx) == 3
+    assert "stage 2 criteria are not met" in capsys.readouterr().out
+    assert world.plans() == [] and world.events() == []
+
+
+def test_sending_with_retries_refuses_before_stage_2(world):
+    ctx, ea = world(mode="auto", stage2=False)
+    with pytest.raises(execution_engine.AutoNotAllowed, match="working as confirm"):
+        send_with_retries(ANALYSIS, ctx)
+    assert world.plans() == [] and ctx.channel.read_message("instructions/1000001") is None
