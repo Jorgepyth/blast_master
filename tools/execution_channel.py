@@ -271,6 +271,15 @@ def instruction_expiry(saved_utc: datetime, written_utc: datetime, cfg: Executio
                written_utc + timedelta(seconds=cfg.instruction_max_age_s))
 
 
+def checked_expiry(instruction: Instruction, written_utc: datetime, cfg: ExecutionConfig) -> datetime:
+    """El vencimiento de la orden escrita a esa hora; `ValueError` si ya nacería vencida (no se escribe)."""
+    expires_utc = instruction_expiry(instruction.saved_utc, written_utc, cfg)
+    if expires_utc <= written_utc:
+        raise ValueError(f"plan {instruction.plan_number}: the instruction would expire at {utc_text(expires_utc)}, "
+                         f"not after it is written at {utc_text(written_utc)}")
+    return expires_utc
+
+
 def instruction_fields(instruction: Instruction, *, written_utc: datetime,
                        expires_utc: datetime) -> Dict[str, Value]:
     """Las claves de la orden, en el orden de plan.md §2.4."""
@@ -651,10 +660,7 @@ class Channel(ABC):
         """Escribe la orden en `instructions/<plan_number>` y devuelve su vencimiento. Una orden que ya nace vencida no
         se escribe (`ValueError`)."""
         utc_text(written_utc)
-        expires_utc = instruction_expiry(instruction.saved_utc, written_utc, cfg)
-        if expires_utc <= written_utc:
-            raise ValueError(f"plan {instruction.plan_number}: the instruction would expire at {utc_text(expires_utc)}, "
-                             f"not after it is written at {utc_text(written_utc)}")
+        expires_utc = checked_expiry(instruction, written_utc, cfg)
         self.write_message(f"{INSTRUCTIONS}/{instruction.plan_number}",
                            instruction_fields(instruction, written_utc=written_utc, expires_utc=expires_utc))
         return expires_utc

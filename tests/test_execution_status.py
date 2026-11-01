@@ -395,3 +395,20 @@ def test_unknown_test_names_do_not_count():
 
 def test_the_ten_stage_2_tests_of_rf_59():
     assert len(STAGE2_TESTS) == len(set(STAGE2_TESTS)) == 10
+
+
+# --- R3 (revisión M1): `send_failed` y eventos del programa sin `sent` -----------------------------------------------
+
+def test_a_write_that_did_not_land_is_not_sent():
+    result = state([ev("sent", 3), ev("send_failed", 3, error="OSError: disk full")], now=30)
+    assert (result.label, result.exposed) == ("not sent: send_failed", False)
+
+
+def test_program_events_without_sent_still_make_an_operation():
+    """Si `sent` no quedó anotado pero el programa informó, la operación existe y cuenta como expuesta."""
+    result = state([ev("placed", 5), ev("filled", 5, "A"), ev("filled", 5, "B")], now=600)
+    assert (result.label, result.exposed) == ("order filled", True)
+
+
+def test_a_rejection_without_sent_does_not_break_the_machine():
+    assert state([ev("rejected", 5, "A")], now=30).label == "order sent"

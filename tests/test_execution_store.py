@@ -30,6 +30,7 @@ from tools.execution_store import (
     plan_record,
     read_accounts,
     read_control_log,
+    sent_plan_numbers,
 )
 
 # plan.md §2.3
@@ -250,3 +251,17 @@ def test_reading_never_writes(tmp_path):
     before = {f: (tmp_path / f).read_bytes() for f in accounts.values()}
     read_accounts(accounts, data_dir=str(tmp_path))
     assert {f: (tmp_path / f).read_bytes() for f in accounts.values()} == before
+
+
+def test_a_plan_with_program_events_counts_as_sent_for_the_purge(tmp_path):
+    """Revisión M1: el bloqueo de la purga (RF-49) también ve un plan con eventos del programa sin `sent`."""
+    engine = account_db(tmp_path, "flight_account_000_us500.db")
+    with Session(engine) as session:
+        first = insert_plan(session, account_key="001", **plan_columns(US500))
+        second = insert_plan(session, account_key="001", **plan_columns(US500))
+        insert_event(session, event_uid="ea-1", plan_number=second.plan_number, trade_id=US500, source="ea",
+                     kind="filled", at_utc=at_utc(5), half="A")
+        assert sent_plan_numbers(session, US500) == [second.plan_number]
+        insert_event(session, event_uid="bm-1", plan_number=first.plan_number, trade_id=US500, source="blast_master",
+                     kind="sent", at_utc=at_utc(3))
+        assert sent_plan_numbers(session, US500) == [first.plan_number, second.plan_number]

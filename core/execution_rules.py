@@ -417,7 +417,8 @@ def duplicate_check(own_plans: Iterable[int], *, anchor_utc: datetime, events: I
         kinds = {e.kind for e in plan_events}
         if kinds & {"placed", "filled"}:
             found.append(f"plan {plan} was placed")
-        elif "sent" in kinds and {e.half for e in plan_events if e.kind == "rejected"} != {"A", "B"}:
+        elif ("sent" in kinds and "send_failed" not in kinds
+              and {e.half for e in plan_events if e.kind == "rejected"} != {"A", "B"}):
             found.append(f"plan {plan} was sent and not rejected on both halves")
     return Check(REASON_ALREADY_PROCESSED if found else None, tuple(found))
 

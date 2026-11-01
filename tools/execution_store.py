@@ -271,7 +271,7 @@ def closed_trades(accounts_rows: Mapping[str, AccountRows], *, now_utc: datetime
 
 
 def sent_plan_numbers(session: Session, trade_id: str) -> List[int]:
-    """Los planes de un análisis que llegaron a enviarse (RF-49)."""
-    rows = session.query(OrderEvent.plan_number).filter(OrderEvent.trade_id == trade_id,
-                                                        OrderEvent.kind == "sent").distinct()
+    """Los planes de un análisis que llegaron a enviarse (RF-49): con `sent` o con algún evento del programa."""
+    rows = session.query(OrderEvent.plan_number).filter(
+        OrderEvent.trade_id == trade_id, (OrderEvent.kind == "sent") | (OrderEvent.source == "ea")).distinct()
     return sorted(r[0] for r in rows)

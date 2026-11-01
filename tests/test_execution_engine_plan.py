@@ -675,3 +675,56 @@ def test_without_positions_or_events_old_orders_do_not_count(world):
     for n in (1, 2, 3):
         other_operation(ctx, n, sent_at=sent_at)
     assert plan_on_save(ANALYSIS, ctx).reason is None                  # vencieron: `instruction_expired`
+
+
+# --- R3 (revisión M1): `sent` antes de escribir la orden ---------------------------------------------------------------
+
+def test_if_sent_cannot_be_recorded_no_order_is_written(world, monkeypatch):
+    import tools.execution_engine as engine
+    from sqlalchemy.exc import OperationalError
+    ctx, ea = world(mode="auto")
+    real = engine.record_event
+
+    def locked(ctx_, plan_number, trade_id, kind, **kw):
+        if kind == "sent":
+            raise OperationalError("INSERT INTO order_event", {}, Exception("database is locked"))
+        return real(ctx_, plan_number, trade_id, kind, **kw)
+    monkeypatch.setattr(engine, "record_event", locked)
+    with pytest.raises(OperationalError):
+        plan_on_save(ANALYSIS, ctx)
+    assert ctx.channel.read_message("instructions/1000001") is None and world.events() == []
+
+
+def test_a_failed_write_is_recorded_and_does_not_block_a_new_attempt(world):
+    from tools.execution_engine import OpeningReport, opening_check
+    ctx, ea = world(mode="auto")
+    real = ctx.channel.write_message
+
+    def full_disk(address, fields):                            # los pedidos de velas y transacciones sí se escriben
+        if address.startswith("instructions/"):
+            raise OSError(28, "No space left on device")
+        real(address, fields)
+    ctx.channel.write_message = full_disk
+    with pytest.raises(OSError):
+        plan_on_save(ANALYSIS, ctx)
+    del ctx.channel.write_message
+    assert [(e["kind"], json.loads(e["payload"]).get("error", "")) for e in world.events()] == [
+        ("sent", ""), ("send_failed", "OSError: [Errno 28] No space left on device")]
+    assert opening_check(ctx, OpeningReport()).lines == ["001 US500 4998a838 plan 1000001: not sent: send_failed"]
+    out = send_with_retries(ANALYSIS, ctx)                     # el duplicado no lo frena: nunca salió
+    assert out.reason is None and ctx.channel.read_message(f"instructions/{out.plan_number}") is not None
+
+
+def test_an_error_after_the_order_landed_still_counts_as_sent(world):
+    ctx, ea = world(mode="auto")
+    real = ctx.channel.write_message
+
+    def landed_then_failed(address, fields):
+        real(address, fields)
+        if address.startswith("instructions/"):
+            raise OSError(5, "Input/output error")
+    ctx.channel.write_message = landed_then_failed
+    out = plan_on_save(ANALYSIS, ctx)
+    del ctx.channel.write_message
+    assert out.reason is None and [e["kind"] for e in world.events()] == ["sent"]
+    assert ctx.channel.read_message("instructions/1000001") is not None

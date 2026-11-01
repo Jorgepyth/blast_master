@@ -64,6 +64,7 @@ MANUAL_REASON = "manual_reason"
 CONFIRMATION_EXPIRED = "confirmation_expired"
 DECLINED = "declined_by_operator"
 KILL_SWITCH = "kill_switch"          # cancelado por el apagado de emergencia antes de enviarse (RF-53)
+SEND_FAILED = "send_failed"          # la orden no quedó escrita en el canal (revisión M1)
 
 REASON_INSTRUCTION_EXPIRED = "instruction_expired"
 REASON_BROKER_REJECTED = "broker_rejected"
@@ -95,6 +96,8 @@ LABEL_WEEKLY_CAP = "weekly loss cap: paused"
 
 HALVES = ("A", "B")
 _CLOSING = {FIRST_TARGET, FINAL_TARGET, STOP, BREAKEVEN_MISSED, STOP_OUT, PROTECTION_FAILED}
+# Los que solo escribe el programa automático: un plan con alguno es una operación aunque le falte `sent` (revisión M1).
+PROGRAM_KINDS = frozenset({PLACED, FILLED, REJECTED, NOT_PLACED, SL_TO_ENTRY, MANUAL_INTERVENTION} | _CLOSING)
 
 
 @dataclass(frozen=True)
@@ -190,7 +193,9 @@ def _operation(plan: PlanRecord, events: Sequence[StatusEvent], *, now_utc: date
             return state(LABEL_NOT_SENT.format(reason=REASON_BROKER_REJECTED), False)
         if PLACED in kinds:
             return state(LABEL_SET, True)
-        sent_at = min(e.at_utc for e in events if e.kind == SENT)
+        if SEND_FAILED in kinds and not kinds & PROGRAM_KINDS:
+            return state(LABEL_NOT_SENT.format(reason=SEND_FAILED), False)
+        sent_at = min((e.at_utc for e in events if e.kind == SENT), default=None) or min(e.at_utc for e in events)
         late = timedelta(seconds=cfg.instruction_max_age_s + cfg.account_status_interval_s)
         if now_utc - sent_at > late and not has_position_or_deal:
             return state(LABEL_NOT_SENT.format(reason=REASON_INSTRUCTION_EXPIRED), False)
@@ -222,7 +227,7 @@ def analysis_state(plans: Sequence[PlanRecord], events: Iterable[StatusEvent], *
         if e.plan_number in by_plan:
             by_plan[e.plan_number].append(e)
     latest = ordered[-1]
-    sent = [p for p in ordered if any(e.kind == SENT for e in by_plan[p.plan_number])]
+    sent = [p for p in ordered if any(e.kind == SENT or e.kind in PROGRAM_KINDS for e in by_plan[p.plan_number])]
     if sent and sent[-1] is latest:
         return _operation(latest, by_plan[latest.plan_number], now_utc=now_utc, cfg=cfg,
                           has_position_or_deal=has_position_or_deal, missing_protection=missing_protection,

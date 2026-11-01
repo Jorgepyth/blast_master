@@ -920,10 +920,22 @@ protocolo.
       rechazos en la DB mientras el programa falso llenaba la orden en el canal; con la ingesta nueva el motor veía el
       llenado. Se corrigió el test (el programa falso rechaza), no el motor. SUITE: `2126 passed, 3 skipped, 511
       warnings in 93.48s`; `.data/` no existe antes ni después.
-- [ ] R3. `sent` antes de escribir la orden (medio, M1); `send_failed` si la escritura falla; un plan con eventos del
+- [x] R3. `sent` antes de escribir la orden (medio, M1); `send_failed` si la escritura falla; un plan con eventos del
       programa cuenta como operación aunque le falte `sent`. (RF-33, RF-37, RF-40)
       Hecho cuando: tests con la DB que falla al anotar `sent` (no se escribe la orden), con la escritura que falla
       (queda `send_failed`) y con eventos del programa sin `sent`; SUITE en verde.
+      **Hecho 2026-11-01:** `tools/execution_engine.py:send_plan`: valida el vencimiento con `checked_expiry` (nuevo en
+      `tools/execution_channel.py`, el mismo chequeo que ya hacía `write_instruction`), anota `sent` y recién después
+      escribe la orden. Si anotar `sent` falla (por ejemplo, la DB ocupada), no se escribe nada. Si la escritura falla y
+      la orden no quedó en el canal, anota `send_failed` con el error y el error sigue; si quedó igual (el error vino
+      después), cuenta como enviada. `core/execution_status.py`: `send_failed` sin eventos del programa es `not sent:
+      send_failed`, no expuesta; un plan con eventos del programa (`PROGRAM_KINDS`) es una operación aunque le falte
+      `sent`. `core/execution_rules.duplicate_check`: un `sent` con `send_failed` no bloquea otro intento.
+      `tools/execution_store.sent_plan_numbers` (bloqueo de la purga) también ve los planes con eventos del programa. 7
+      tests nuevos: la DB que falla al anotar `sent` (no hay orden escrita ni eventos), la escritura que falla (queda
+      `send_failed`, la línea dice `not sent: send_failed` y el reintento sale), el error después de escribir (cuenta
+      como enviada), tres de la máquina de estados (`send_failed`, eventos sin `sent`, un rechazo sin `sent`) y la
+      purga. SUITE: `2133 passed, 3 skipped, 511 warnings in 94.60s`; `.data/` no existe antes ni después.
 - [ ] R4. El bloqueo de `auto` (RF-60) dentro del motor (medio, M2): `plan_on_save`, `send_with_retries` y el proceso
       de fondo usan el modo permitido por la etapa, no el configurado.
       Hecho cuando: tests del motor y del proceso de fondo en `auto` sin la Etapa 2, que no envían; SUITE en verde.

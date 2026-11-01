@@ -99,6 +99,7 @@ from tools.execution_channel import (
     Instruction,
     RequestFailed,
     ResponseTimeout,
+    checked_expiry,
     utc_text,
 )
 from tools.database import OrderEvent, OrderPlan, UnifiedDepartment, init_db
@@ -563,12 +564,15 @@ def confirm_plan(analysis: SavedAnalysis, ctx: EngineContext, *, anxiety_level: 
 # --- T37: envío y reintentos (RF-19, RF-21, RF-33) --------------------------------------------------------------------
 
 EVENT_SENT = "sent"
+EVENT_SEND_FAILED = "send_failed"
 RETRY_ON = frozenset({rules.REASON_STALE_DATA, rules.REASON_SPREAD_TOO_WIDE})
 
 
 def send_plan(outcome: PlanOutcome, analysis: SavedAnalysis, ctx: EngineContext) -> Optional[datetime]:
-    """Escribe la orden de un plan sin motivo y registra `sent`. Devuelve el vencimiento de la orden, o `None` si el
-    apagado de emergencia se encendió después del cálculo (y entonces `outcome.reason` pasa a `kill_switch`)."""
+    """Registra `sent` y escribe la orden de un plan sin motivo. Devuelve el vencimiento de la orden, o `None` si el
+    apagado de emergencia se encendió después del cálculo (y entonces `outcome.reason` pasa a `kill_switch`).
+    Revisión M1: `sent` va antes del archivo, así una orden escrita nunca queda sin anotar; si la escritura falla y la
+    orden no quedó en el canal, se anota `send_failed` y el error sigue."""
     if outcome.reason is not None or outcome.plan_number is None:
         raise ValueError(f"plan {outcome.plan_number} cannot be sent: {outcome.reason}")
     if ctx.channel is None or ctx.account.login is None:
@@ -585,9 +589,29 @@ def send_plan(outcome: PlanOutcome, analysis: SavedAnalysis, ctx: EngineContext)
         level_invalidation=analysis.invalidation_price, anchor_utc=outcome.anchor_utc,
         saved_utc=gt_to_utc(analysis.created_at), risk_pct=ctx.cfg.risk_pct, balance_used=outcome.balance,
         caps_checked_utc=datetime.strptime(outcome.caps["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc))
-    expires = ctx.channel.write_instruction(instruction, written_utc=now, cfg=ctx.cfg)
+    expires = checked_expiry(instruction, now, ctx.cfg)
     record_event(ctx, outcome.plan_number, analysis.trade_id, EVENT_SENT, payload={"expires_utc": utc_text(expires)})
+    try:
+        ctx.channel.write_instruction(instruction, written_utc=now, cfg=ctx.cfg)
+    except Exception as e:
+        if _instruction_landed(ctx, outcome.plan_number):
+            logging.warning("plan %s: the instruction was written although the write reported %s", outcome.plan_number, e)
+            return expires
+        try:
+            record_event(ctx, outcome.plan_number, analysis.trade_id, EVENT_SEND_FAILED,
+                         payload={"error": f"{type(e).__name__}: {e}"})
+        except Exception:  # noqa: BLE001 -- queda el `sent`: el lado seguro (cuenta como enviada hasta vencer)
+            logging.exception("plan %s: send_failed could not be recorded", outcome.plan_number)
+        raise
     return expires
+
+
+def _instruction_landed(ctx: EngineContext, plan_number: int) -> bool:
+    """Si la orden quedó en el canal pese al error (una rota también cuenta: el programa la rechaza con su motivo)."""
+    try:
+        return ctx.channel.read_message(f"instructions/{plan_number}") is not None
+    except ChannelFileError:
+        return True
 
 
 def send_with_retries(analysis: SavedAnalysis, ctx: EngineContext, *, kind: str = "retry") -> PlanOutcome:

@@ -493,6 +493,7 @@ Todo plan sin orden guarda uno de estos motivos. Ninguno bloquea el guardado del
 | `unsupported_version` | El programa automático recibió una orden con una versión del formato que no conoce |
 | `insufficient_margin` / `volume_above_max` | Sin margen libre o tamaño por encima del máximo del símbolo |
 | `broker_rejected` | El broker rechazó las dos mitades (con su motivo) |
+| `send_failed` | La orden no quedó escrita en el canal (falló la escritura del archivo): nunca salió (revisión del 2026-11-01, M1) |
 | `suggest_mode` | Modo `suggest`: el plan nunca se envía |
 | `golden_master_pending` | Todavía no hay un golden master aprobado (RF-61): `confirm` y `auto` no envían |
 
