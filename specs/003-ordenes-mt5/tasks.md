@@ -987,9 +987,26 @@ vencimiento, cuenta) es la de T62, mientras que la exposición y los topes los d
 
 Se valida en el probador de estrategias, que simula. Ninguna de estas tareas coloca una orden en la cuenta demo.
 
-- [ ] T58. 🖐 Esqueleto de `mt5/BlastMasterExecutor.mq5` y `tools/ea_deploy.py` (copia a `MQL5/Experts/BlastMaster/`
+- [x] T58. 🖐 Esqueleto de `mt5/BlastMasterExecutor.mq5` y `tools/ea_deploy.py` (copia a `MQL5/Experts/BlastMaster/`
       y compilación con `MetaEditor64.exe`). (RF-61)
       Hecho cuando: `python -m tools.ea_deploy` muestra la compilación con 0 errores.
+      **Hecho 2026-11-01:** `mt5/BlastMasterExecutor.mq5`: el esqueleto (versión 1.00, protocolo 1): pone el
+      temporizador de 1 s, avisa en el log de MetaTrader que arrancó y que no opera, y no hace nada más; ningún activo
+      ni número de cuenta en el código; ASCII a propósito (MetaEditor lee un archivo sin marca de codificación como
+      ANSI). `tools/ea_deploy.py` (`python -m tools.ea_deploy [--terminal-dir] [--metaeditor] [--dry-run]`): copia el
+      programa a `MQL5/Experts/BlastMaster/` y los `mt5/include/BlastMaster/*.mqh` a `MQL5/Include/BlastMaster/`,
+      compila con `MetaEditor64.exe /compile` lanzado directo desde WSL (sin `powershell.exe`, a diferencia del plan §1,
+      para no escapar las rutas dos veces), lee el log en UTF-16 y sale con 0 solo con 0 errores y un `.ex5` nuevo (por
+      la hora del archivo, no por los relojes). La carpeta de datos de la terminal sale de `--terminal-dir`, de
+      `MT5_TERMINAL_DATA_DIR` (clave nueva, opcional, en `.env.template`) o, al lado de `MT5_COMMON_FILES_DIR`, de la
+      única cuyo `origin.txt` dice la carpeta de MetaEditor. 11 tests en `tests/test_ea_deploy.py`, en `tmp_path` con un
+      compilador falso: rutas, búsqueda de la terminal, copia y compilación con 0 errores, errores y advertencias,
+      `.ex5` viejo, compilador que no corre, `--dry-run`, log de formato viejo, carpeta que no es de una terminal, y
+      fuentes en ASCII. Corrida real el 2026-11-01 sobre la terminal `D0E8209F…` (`C:\Program Files\MetaTrader 5`):
+      primero `--dry-run`, después la copia y la compilación: `Result: 0 errors, 0 warnings, 368 ms elapsed`, `.ex5` de
+      6704 bytes. La versión `0.1` y `0.10` daban la advertencia 68 (MQL5 Market pide `xxx.yyy`); con `1.00`, 0
+      advertencias. El `.ex5` y el log quedan solo en Windows. SUITE: `2152 passed, 3 skipped, 511 warnings in 94.25s`;
+      `.data/` no existe antes ni después.
 - [ ] T59. 🖐 Al arrancar: una sola copia, cuenta demo, número de cuenta; rango propio de números mágicos. (RF-22,
       RF-35)
       Hecho cuando: con el programa en un gráfico, una segunda copia no arranca y queda el motivo en el log de
