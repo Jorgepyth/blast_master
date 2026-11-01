@@ -18,9 +18,9 @@
 - La guarda de `tests/conftest.py` (spec 002) ya hace fallar cualquier test que abra algo bajo `.data/` o `/mnt/c/`.
 - **🖐 = tarea manual:** necesita que estés presente o tu aprobación explícita (MetaTrader abierto, datos reales o
   documentos protegidos).
-- **Ninguna tarea coloca una orden en la cuenta demo.** El comportamiento del programa automático con órdenes se
-  prueba en el probador de estrategias de MetaTrader, que simula. Las órdenes en la demo empiezan en la Etapa 2, con
-  la spec terminada (D3).
+- **Ninguna tarea coloca una orden en la cuenta demo, salvo T76.** El comportamiento del programa automático con
+  órdenes se prueba en el probador de estrategias de MetaTrader, que simula. Las órdenes en la demo empiezan en la
+  Etapa 2, con el sistema terminado (D3): T76 se hace ahí, con cada orden confirmada por el usuario en ese momento.
 - **Ninguna tarea corre el CLI en `WT`:** abrirlo crea `.data/` (CLAUDE.md). Las comprobaciones con MetaTrader usan
   programas sueltos (`python -m tools.…`), que no abren blast_master; el CLI se prueba con `CliRunner` en los tests.
 - **La rama no se integra al checkout principal antes de T73** (consistencia, K3): `init_db` migra cada DB al
@@ -30,6 +30,9 @@
 
 - **Hecho:** T1 a T57 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo. **Sigue:** de T58 en adelante son 🖐
   (MetaTrader abierto y el usuario presente).
+- **Agregadas el 2026-11-01, a pedido del usuario:** T74b (la demo en una sesión de prueba) y T76 (las pruebas a
+  propósito de la Etapa 2). La spec las pide para cerrarse ("Criterios de finalización") y no tenían tarea. T76 es lo
+  último antes de cerrar la spec.
 - **`main` ya contiene esta rama.** El 2026-11-01, a pedido del usuario para seguir en sesiones en la nube, `main`
   local se avanzó (sin merge) hasta la punta de la rama; el push lo hace el usuario. El checkout principal sigue en
   `feat/ctrl-j-p0-fib-bias-trades` y **las DBs reales no se migraron: T73 sigue pendiente.** Las decisiones de abajo
@@ -947,12 +950,29 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       no cambia (`PRAGMA table_info` igual antes y después), porque ya estaban migradas en T73.
 - [ ] T74. 🖐 Excepción de `CLAUDE.md` (§9 del documento, limitada a la cuenta demo). (RF-63)
       Hecho cuando: el usuario aprueba el texto y se comitea.
+- [ ] T74b. 🖐 Demo en una sesión de prueba con el programa automático simulado: el plan calculado y mostrado sin
+      envío, y la verificación de estado al abrir blast_master. (Criterios de finalización de la spec; NFR-3)
+      Se puede hacer en cualquier momento antes de T75, en una copia descartable del repo con su propio `.data/`
+      vacío (nunca en `WT` ni con las DBs reales), con la carpeta del canal en una carpeta temporal y el programa
+      simulado de `tests/fakes/fake_ea.py` escribiendo el estado.
+      Hecho cuando: el usuario vio en su terminal el panel del plan de un análisis guardado en `suggest`, con su
+      motivo, y el estado al abrir con una orden simulada; lo que quiera cambiar queda anotado como tarea; la copia se
+      borra.
 
 ## N. Validación
 
 - [ ] T75. Validación final: recorrido RF por RF, INV e NFR; incluye que el Efficiency Audit no cambió. (Todos;
       RF-48)
-      Hecho cuando: `validation.md` da veredicto por cada RF citando su test o su evidencia, y SUITE en verde.
+      Hecho cuando: `validation.md` da veredicto por cada RF citando su test o su evidencia, y SUITE en verde. Las
+      pruebas de la Etapa 2 (RF-59) quedan pendientes de T76, así que el veredicto final de la spec se da en T76.
+- [ ] T76. 🖐 Las 10 pruebas a propósito de la Etapa 2, en la cuenta demo y con el usuario presente (RF-59; criterios
+      de finalización de la spec): apagado de emergencia, reinicio de MetaTrader con una operación abierta, orden
+      duplicada, rechazo del broker, mitad sola, `breakeven_missed`, posición ajena en la cuenta, cambio de cuenta en
+      MetaTrader, una segunda copia del programa y una intervención manual sobre una posición del programa. Es la única
+      tarea con órdenes en la demo: se hace en la Etapa 2, con el sistema terminado (D3), en el modo `confirm`, y cada
+      orden la confirma el usuario en ese momento (NFR-3). Es lo último antes de cerrar la spec.
+      Hecho cuando: las 10 están anotadas con `orders record-test` (`orders stage` las muestra hechas), cada una con su
+      evidencia en `validation.md`, y `validation.md` tiene su veredicto final.
 
 ## Trazabilidad RF → Tarea
 
@@ -974,8 +994,11 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
 | RF-14 | T2, T35 | RF-35 | T7, T59 | RF-56 | T68 |
 | RF-15 | T36, T42 | RF-36 | T65 | RF-57 | T22, T60, T69 |
 | RF-16 | T36 | RF-37 | T5, T16, T40, T66 | RF-58 | T72 |
-| RF-17 | T41 | RF-38 | T15, T17, T60, T61 | RF-59 | T32, T32b, T45, T45b, T46 |
+| RF-17 | T41 | RF-38 | T15, T17, T60, T61 | RF-59 | T32, T32b, T45, T45b, T46, T76 |
 | RF-18 | T36, T42 | RF-39 | T65 | RF-60 | T32, T32b |
 | RF-19 | T21, T37, T38 | RF-40 | T30, T43 | RF-61 | T37b, T58, T67 |
 | RF-20 | T22 | RF-41 | T31, T43 | RF-62 | T3, T13, T56 |
 | RF-21 | T23, T37, T38 | RF-42 | T30, T43 | RF-63 | T74 |
+
+Criterios de finalización de la spec sin un RF propio: la demo en una sesión de prueba (T74b) y las pruebas a
+propósito de la Etapa 2 (T76, también en RF-59).
