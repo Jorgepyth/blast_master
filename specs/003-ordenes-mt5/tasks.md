@@ -28,8 +28,8 @@
 
 ## Estado y pendientes (actualizado 2026-11-01, para seguir en otra sesión)
 
-- **Hecho:** T1 a T55, cada una con su registro "Hecho" abajo. **Sigue:** T56 y T57, que no necesitan MetaTrader; de
-  T58 en adelante son 🖐 (MetaTrader abierto y el usuario presente).
+- **Hecho:** T1 a T57 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo. **Sigue:** de T58 en adelante son 🖐
+  (MetaTrader abierto y el usuario presente).
 - **`main` ya contiene esta rama.** El 2026-11-01, a pedido del usuario para seguir en sesiones en la nube, `main`
   local se avanzó (sin merge) hasta la punta de la rama; el push lo hace el usuario. El checkout principal sigue en
   `feat/ctrl-j-p0-fib-bias-trades` y **las DBs reales no se migraron: T73 sigue pendiente.** Las decisiones de abajo
@@ -58,6 +58,8 @@
   (T30).
 - **Antes de usar el sistema:** `COMMISSION_PER_LOT` es obligatoria fuera de `off` (T70); sin tope de spread, sin hora
   de Windows o sin horario de un activo, no se envía (lado seguro).
+- **Para el cambio de CLAUDE.md de T74 (con aprobación):** la sección del backup dice "6 artefactos en total"; desde
+  T57, con `.data/execution/` existente, son 7 (`execution.tar.gz`).
 - **Pendientes de la spec 002, aparte:** el backfill de US100, la causa de las velas incompletas, las fallas del export
   de XAU del 26-10 y el aviso de pydantic.
 
@@ -859,8 +861,17 @@
       una violación de cada regla en un repo de prueba falla (incluida una escritura disimulada con `os.path.join`), y
       no se recorren `tests/` ni las carpetas ocultas. SUITE: `2103 passed, 3 skipped, 511 warnings in 98.09s`; `.data/`
       no existe antes ni después.
-- [ ] T57. `tools/backup.py` incluye `.data/execution/`. (NFR-1)
+- [x] T57. `tools/backup.py` incluye `.data/execution/`. (NFR-1)
       Hecho cuando: test en el estilo de `tests/test_backup.py` que lista el artefacto nuevo; SUITE en verde.
+      **Hecho 2026-11-01:** `tools/backup.py`: artefacto nuevo `execution.tar.gz` (`archive_execution_dir`: solo los
+      `.jsonl` y `.log` de `.data/execution/`, con rutas `execution/<archivo>`, sin candados, temporales, enlaces ni
+      subcarpetas) en los tres medios con su verificación SHA-256 (`backup_execution`, B2 en
+      `execution/<fecha>.tar.gz`), sumado a `main_backup` después del banco de velas; `restore_execution_archive` lo
+      descomprime en `<destino>/execution/` validando cada entrada antes de escribir (todo o nada). Sin la carpeta no
+      hay artefacto. 11 tests en `tests/test_backup_execution.py`: qué entra, los tres medios con la misma huella, sin
+      carpeta, `main_backup` lo lista, restore desde local, y seis archivos adulterados rechazados sin escribir nada.
+      CLAUDE.md dice "6 artefactos": con este son 7; queda anotado para el cambio de CLAUDE.md de T74. SUITE: `2114
+      passed, 3 skipped, 511 warnings in 98.71s`; `.data/` no existe antes ni después.
 
 ## L. Programa automático en MetaTrader 🖐
 

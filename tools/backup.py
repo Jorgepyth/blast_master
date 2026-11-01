@@ -3,7 +3,8 @@
 backup.py — Backup 3-2-1 diario de las cuentas activas descubiertas vía
 .data/flight_sessions.json + el propio flight_sessions.json + el banco de velas
 (candle_bank.tar.gz: los CSV de temporalidades y el status.json de cada símbolo;
-spec 002, N48). El restore descomprime el banco en <destino>/candle_bank/.
+spec 002, N48), y `.data/execution/` (execution.tar.gz: el registro de control y el log del proceso de fondo de la
+spec 003, T57). El restore descomprime el banco en <destino>/candle_bank/ y execution en <destino>/execution/.
 
 Medio 1: snapshot local vía sqlite3 VACUUM INTO (nunca copia de archivo cruda
 -- las DBs de cuenta corren en WAL y pueden tener transacciones committeadas
@@ -65,6 +66,12 @@ CANDLE_BANK_ARCHIVE = "candle_bank.tar.gz"
 # Lo único que entra del banco: los CSV de temporalidades y el status.json de cada símbolo (sin candados ni temporales).
 _BANK_FILE = re.compile(r"^(\d+[MHDW]\.csv|status\.json)$")
 _BANK_MEMBER = re.compile(r"^candle_bank/([A-Za-z0-9_.-]+)/(\d+[MHDW]\.csv|status\.json)$")
+# Spec 003 (T57, NFR-1): `.data/execution/`, con el registro de control (apagado de emergencia, levantamientos, pruebas
+# de la Etapa 2, revisiones, golden master) y el log del proceso de fondo. Solo los `.jsonl` y `.log` de la carpeta.
+EXECUTION_DIR = os.path.join(DATA_DIR, "execution")
+EXECUTION_ARCHIVE = "execution.tar.gz"
+_EXECUTION_FILE = re.compile(r"^[A-Za-z0-9_.-]+\.(jsonl|log)$")
+_EXECUTION_MEMBER = re.compile(r"^execution/([A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:jsonl|log))$")
 
 USB_BACKUP_PATH = os.getenv("USB_BACKUP_PATH")
 B2_KEY_ID = os.getenv("B2_KEY_ID")
@@ -439,6 +446,43 @@ def backup_candle_bank(run_staging_dir: str, date_str: str, bucket) -> Optional[
     return result
 
 
+def archive_execution_dir(execution_dir: str, dest_path: str) -> int:
+    """Comprime en `dest_path` (tar.gz) los `.jsonl` y `.log` de `execution_dir`, con rutas `execution/<archivo>`.
+    Deja afuera candados, temporales, enlaces y subcarpetas. Devuelve cuántos archivos guardó (spec 003, T57)."""
+    count = 0
+    with tarfile.open(dest_path, "w:gz") as tar:
+        for name in sorted(os.listdir(execution_dir)):
+            path = os.path.join(execution_dir, name)
+            if _EXECUTION_FILE.match(name) and not os.path.islink(path) and os.path.isfile(path):
+                tar.add(path, arcname=f"execution/{name}")
+                count += 1
+    return count
+
+
+def backup_execution(run_staging_dir: str, date_str: str, bucket) -> Optional[ArtifactResult]:
+    """`.data/execution/` como un artefacto más (spec 003, T57). `None` si la carpeta no existe."""
+    if not os.path.isdir(EXECUTION_DIR):
+        logging.info(f"[execution] no existe {EXECUTION_DIR}: no se respalda")
+        return None
+    result = ArtifactResult(label="execution")
+    try:
+        local_snapshot = os.path.join(run_staging_dir, EXECUTION_ARCHIVE)
+        files = archive_execution_dir(EXECUTION_DIR, local_snapshot)
+        result.local_sha256 = sha256_of_file(local_snapshot)
+        result.local_ok = True
+        result.local_path = local_snapshot
+        logging.info(f"[execution] {files} archivos en {EXECUTION_ARCHIVE}")
+    except Exception as exc:
+        result.errors.append(f"archivo local: {exc}")
+        logging.exception("[execution] el archivo local falló")
+        return result
+
+    object_key = f"execution/{date_str}.tar.gz"
+    _finish_backup_media(result, local_snapshot, os.path.join(date_str, EXECUTION_ARCHIVE), object_key,
+                         run_staging_dir, bucket)
+    return result
+
+
 # --------------------------------------------------------------------------
 # Logging, resumen, orquestación
 # --------------------------------------------------------------------------
@@ -582,6 +626,28 @@ def restore_candle_bank_archive(archive_path: str, target_dir: str, result: Rest
         result.errors.append(f"archivo del banco: {exc}")
 
 
+def restore_execution_archive(archive_path: str, target_dir: str, result: RestoreResult) -> None:
+    """Descomprime `.data/execution/` en `<target_dir>/execution/` (spec 003, T57). Valida cada entrada antes de
+    escribir (un archivo común `execution/<nombre>.jsonl|.log`); con una sola distinta no escribe nada."""
+    try:
+        with tarfile.open(archive_path, "r:gz") as tar:
+            members = tar.getmembers()
+            bad = [m.name for m in members if not m.isreg() or not _EXECUTION_MEMBER.match(m.name)]
+            if bad or not members:
+                result.errors.append(f"archivo de execution inválido: {', '.join(bad) or 'vacío'}")
+                return
+            dest_dir = os.path.join(target_dir, "execution")
+            os.makedirs(dest_dir, exist_ok=True)
+            for member in members:
+                name = _EXECUTION_MEMBER.match(member.name).group(1)
+                with tar.extractfile(member) as source, open(os.path.join(dest_dir, name), "wb") as dest:
+                    shutil.copyfileobj(source, dest)
+        result.integrity_ok = True
+        result.row_counts = {"files": len(members)}
+    except Exception as exc:
+        result.errors.append(f"archivo de execution: {exc}")
+
+
 def _check_restored_file(result: RestoreResult, dest: str, target_dir: str) -> None:
     """La verificación de un artefacto restaurado según su tipo: DB, JSON o el banco de velas."""
     name = os.path.basename(dest)
@@ -600,6 +666,8 @@ def _check_restored_file(result: RestoreResult, dest: str, target_dir: str) -> N
             result.errors.append(f"JSON inválido: {exc}")
     elif name == CANDLE_BANK_ARCHIVE:
         restore_candle_bank_archive(dest, target_dir, result)
+    elif name == EXECUTION_ARCHIVE:
+        restore_execution_archive(dest, target_dir, result)
 
 
 def list_local_backups() -> list[dict]:
@@ -956,6 +1024,9 @@ def main_backup(dry_run: bool = False):
         bank = backup_candle_bank(run_staging_dir, date_str, bucket)
         if bank is not None:
             results.append(bank)
+        execution = backup_execution(run_staging_dir, date_str, bucket)
+        if execution is not None:
+            results.append(execution)
 
         print_summary(results, log_path)
 
