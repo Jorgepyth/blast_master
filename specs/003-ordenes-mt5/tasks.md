@@ -32,7 +32,8 @@
   T58 en adelante son 🖐 (MetaTrader abierto y el usuario presente).
 - **`main` ya contiene esta rama.** El 2026-11-01, a pedido del usuario para seguir en sesiones en la nube, `main`
   local se avanzó (sin merge) hasta la punta de la rama; el push lo hace el usuario. El checkout principal sigue en
-  `feat/ctrl-j-p0-fib-bias-trades` y **las DBs reales no se migraron: T73 sigue pendiente.** No pasar el checkout
+  `feat/ctrl-j-p0-fib-bias-trades` y **las DBs reales no se migraron: T73 sigue pendiente.** Las decisiones de abajo
+  ya están implementadas (T32b, T37b, T45b). No pasar el checkout
   principal a `main` ni abrir ahí el CLI con este código antes de T73: `init_db` agregaría las tablas y columnas
   nuevas al abrir cada cuenta.
 - **Decisiones del usuario del 2026-11-01** (aprobó las tres recomendaciones):
@@ -47,8 +48,8 @@
      `golden_master_passed`, que deja T67 al aprobar la comparación; hasta entonces el motivo es
      `golden_master_pending`. Tarea T37b.
   4. **Cambio de horario del broker (spec 002):** `BROKER_DST_RULE=us` quedó confirmada por los exports de XAUUSD,
-     BTCUSD, US500 y USTEC fusionados el 28 y el 29 de octubre, dentro de la ventana. Se anota en
-     `specs/002-auto-resolucion-velas/spike.md` y se borra el recordatorio de CLAUDE.md, con su aprobación.
+     BTCUSD, US500 y USTEC fusionados el 28 y el 29 de octubre, dentro de la ventana. **Hecho:** anotado en
+     `specs/002-auto-resolucion-velas/spike.md` y borrado el recordatorio de CLAUDE.md, con su aprobación.
 - **Agregados al protocolo del canal** (los tiene que respetar el programa de MetaTrader, T58 a T66): el evento
   `not_placed` con `reason` (distinto de `rejected`, el rechazo del broker); `server_utc_offset_s` en el estado (hora
   del servidor − UTC, en vivo; las sesiones van en hora del servidor); las posiciones propias como

@@ -88,6 +88,12 @@ conda run -n blast_master python cli/main.py candles export --symbol XAUUSD --wa
   fills tuyos en las ventanas que distinguen `us` de `eu` (25 oct – 1 nov y 8 – 29 mar), y desde MT5 no se puede leer el
   calendario de cambios del servidor. **La confirmación definitiva:** correr `calibrate_clock_offset` con fills de la semana del
   25 de octubre al 1 de noviembre de 2026 (ver la lista de tareas manuales).
+- **Confirmada el 2026-10-29 (anotado el 2026-11-01, con la aprobación del usuario):** dentro de la ventana en que
+  Europa ya estaba en invierno (desde el 25-10) y EE.UU. seguía en verano (hasta el 1-11), los exports de XAUUSD,
+  BTCUSD, US500 y USTEC del 28 y el 29 de octubre se fusionaron con `clock verified by overlap` (además, US500 y
+  BTCUSD el 26-10, y XAU, BTC y US500 el 27-10), según `.data/candle_export.log` leído en solo lectura. Con la regla
+  `eu`, el exportador habría deducido mal el offset base y la fusión se habría rechazado con `clock_misaligned`.
+  **`BROKER_DST_RULE=us` queda confirmada**; no hace falta rehacer velas. El recordatorio de CLAUDE.md se borró.
 - **`DST_TRANSITION_HOUR = 2`:** para XAUUSD es irrelevante: en el 1H exportado hay 60 velas en domingo UTC y **ninguna**
   antes de las 21:00 UTC (las 30 semanas abren a las 22:00 UTC), o sea que la hora del cambio cae con el mercado cerrado y no
   se descarta ninguna vela. Para BTCUSD (24/7) sí importaría: 1 hora, dos veces al año.
