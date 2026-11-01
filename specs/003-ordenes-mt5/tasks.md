@@ -964,9 +964,18 @@ protocolo.
       duplicar); un cierre sin mitad que no reparte nada; y en la máquina de estados, el `stop_out` y el cierre a mano
       por mitad, y el cierre sin mitad que no cierra ninguna. SUITE: `2139 passed, 3 skipped, 511 warnings in 98.54s`;
       `.data/` no existe antes ni después.
-- [ ] R6. Notion (medio, M3): mientras `NOTION_ORIGIN_PROPERTY` no esté configurada, las filas `demo_auto` esperan sin
+- [x] R6. Notion (medio, M3): mientras `NOTION_ORIGIN_PROPERTY` no esté configurada, las filas `demo_auto` esperan sin
       sincronizar y las manuales siguen como hoy; así nunca suben sin su origen (D37, plan T17). (RF-46)
       Hecho cuando: tests con `requests_mock` con y sin la clave; SUITE en verde.
+      **Hecho 2026-11-01:** `tools/notion_sync.py:waits_for_origin(origin)`: una ejecución `demo_auto` espera sin
+      sincronizar mientras `NOTION_ORIGIN_PROPERTY` no esté configurada (D37 pide el origen en Notion; plan T17 no lo
+      manda sin la propiedad, porque la API rechazaría la página). En la primera pasada la fila se saltea sin error y el
+      análisis no pasa a SYNCED ni a FAILED si solo quedan filas esperando; la segunda pasada tampoco la toma. Cuando se
+      configura la clave, la sube la pasada que corresponda, con su origen. Las manuales siguen como siempre. Tests:
+      `test_without_the_property_nothing_is_sent` ahora usa una fila manual (sube sin la propiedad); 2 nuevos (análisis
+      SYNCED y READY_FOR_NOTION): sin la clave la fila automática no sube, no hay error y el estado no cambia; con la
+      clave, sube con `demo_auto`. SUITE: `2141 passed, 3 skipped, 511 warnings in 94.16s`; `.data/` no existe antes ni
+      después.
 
 Quedan como notas, sin tarea propia: T71 tiene que definir el resultado por operación después de costos (D33), porque
 la fila `demo_auto` guarda `r_multiple` sin costos y `pnl_and_cost` con costos; en la Etapa 1 conviene contar los

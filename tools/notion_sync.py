@@ -64,6 +64,13 @@ def origin_property():
     return value or None
 
 
+def waits_for_origin(origin) -> bool:
+    """Spec 003 (revisión M3, D37): una ejecución `demo_auto` no sube a Notion sin su origen. Mientras
+    `NOTION_ORIGIN_PROPERTY` no esté configurada, espera sin sincronizar (sin error); cuando se configure, la sube la
+    pasada que corresponda. Las ejecuciones manuales siguen como siempre."""
+    return origin == "demo_auto" and origin_property() is None
+
+
 def map_tactical_payload(trade_id: str, tact: dict, tact_audit: dict, eff_page_id: str, created_at) -> dict:
     props = {
         "Trade ID": {"title": [{"text": {"content": trade_id}}]},
@@ -147,8 +154,13 @@ def sync_records():
                         print(f"Skipping Efficiency page creation, reusing ID: {eff_page_id}")
 
                     all_synced = True
+                    failed = False
                     for ta in db_record.tactical_audits:
                         if ta.notion_page_id:
+                            continue
+                        if waits_for_origin(ta.origin):
+                            all_synced = False
+                            print(f"Waiting for NOTION_ORIGIN_PROPERTY: automatic execution {ta.id} not synced yet")
                             continue
                         try:
                             tact_audit = {
@@ -165,6 +177,7 @@ def sync_records():
                         except Exception as e:
                             session.rollback()
                             all_synced = False
+                            failed = True
                             _log_sync_error(f"Failed to sync tactical_audit {ta.id} of trade {r['id']}: {e}")
 
                     if not db_record.tactical_audits:
@@ -176,9 +189,10 @@ def sync_records():
                         db_record.state = LifecycleState.SYNCED.value
                         session.commit()
                         print(f"Successfully synced trade {r['id']}")
-                    else:
+                    elif failed:
                         db_record.state = LifecycleState.FAILED.value
                         session.commit()
+                    # si solo quedan ejecuciones automáticas esperando el origen, el estado no cambia
 
                 except Exception as e:
                     session.rollback()
@@ -193,7 +207,8 @@ def sync_records():
                         print(f"Failed to set state to FAILED: {db_err}")
 
     # --- Pass 2: new executions added to analyses that are already SYNCED ---
-    late_targets = [t for t in get_tactical_audit_sync_targets(engine=engine) if t["eff_page_id"]]
+    late_targets = [t for t in get_tactical_audit_sync_targets(engine=engine)
+                    if t["eff_page_id"] and not waits_for_origin(t["audit_tactical"].get("origin"))]
     if not late_targets:
         print("No late tactical executions to sync.")
         return
