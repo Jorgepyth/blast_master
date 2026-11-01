@@ -154,3 +154,50 @@ def test_main_menu_o_opens_orders_and_comes_back(monkeypatch):
     monkeypatch.setattr(cli, "flow_orders_menu", orders_menu)
     cli.start.callback()
     orders_menu.assert_called_once()
+
+
+# --- T45b: orders review-plan -----------------------------------------------------------------------------------------
+
+@pytest.fixture
+def plan_saved(run, world, monkeypatch):  # noqa: F811
+    """Un plan guardado (1000001) en la cuenta del mundo de prueba; el registro de control va a la misma carpeta."""
+    ctx, _ = world(mode="suggest")
+    plan_on_save(ANALYSIS, ctx)
+    monkeypatch.setattr("tools.execution_store.ACCOUNTS_DATA_DIR", ctx.data_dir)
+    return ctx
+
+
+def reviews(ctx):
+    return [(e["plan_number"], e["matches"], e["note"]) for e in operator_log(ctx) if e["kind"] == "plan_review"]
+
+
+def test_review_that_matches(run, plan_saved):
+    result = run("review-plan", "1000001", "--matches")
+    assert result.exit_code == 0 and "Plan 1000001 reviewed: matches." in result.output
+    assert reviews(plan_saved) == [(1000001, True, None)]
+
+
+def test_review_that_differs_needs_a_note(run, plan_saved):
+    result = run("review-plan", "1000001", "--differs", "size 2.2 by hand, the plan says 2.4")
+    assert result.exit_code == 0 and reviews(plan_saved) == [(1000001, False, "size 2.2 by hand, the plan says 2.4")]
+    assert run("review-plan", "1000001", "--differs", "  ").exit_code == 1
+
+
+def test_review_of_a_plan_that_does_not_exist(run, plan_saved):
+    result = run("review-plan", "1000099", "--matches")
+    assert result.exit_code == 1 and "is not in the real accounts" in result.output
+    assert reviews(plan_saved) == []
+
+
+@pytest.mark.parametrize("args", [["1000001"], ["1000001", "--matches", "--differs", "x"]])
+def test_review_needs_exactly_one_verdict(run, plan_saved, args):
+    assert run("review-plan", *args).exit_code == 2
+
+
+def test_review_from_the_orders_menu(plan_saved, monkeypatch):
+    with patch("InquirerPy.inquirer.select") as select, patch("builtins.input", return_value=""), \
+            patch("cli.main.get_mandatory_int", return_value=1000001), \
+            patch("cli.main.get_mandatory_text", return_value="the stop was 1 point off"):
+        select.return_value.execute.side_effect = ["review", False, "back"]
+        cli.flow_orders_menu()
+    assert reviews(plan_saved) == [(1000001, False, "the stop was 1 point off")]

@@ -1538,6 +1538,21 @@ def orders_stage_text():
     return "\n".join(lines)
 
 
+def orders_review_plan(plan_number, matches, note=None):
+    """Spec 003 (T45b, RF-59, plan T31): anota un plan revisado a mano en la Etapa 1. Si difiere, la nota es
+    obligatoria. El plan tiene que existir en alguna cuenta real."""
+    from config.auto_resolution import REAL_ACCOUNTS
+    from tools.execution_store import CONTROL_PLAN_REVIEW, append_control, read_accounts
+    note = (note or "").strip() or None
+    if not matches and note is None:
+        return False, "[danger]A note is required when the plan differs from your calculation.[/danger]"
+    plans = {p["plan_number"] for rows in read_accounts(REAL_ACCOUNTS).values() for p in rows.plans}
+    if plan_number not in plans:
+        return False, f"[danger]Plan {plan_number} is not in the real accounts.[/danger]"
+    append_control(CONTROL_PLAN_REVIEW, at=_now_gt(), plan_number=plan_number, matches=matches, note=note)
+    return True, f"Plan {plan_number} reviewed: {'matches' if matches else 'differs'}."
+
+
 def _finish(ok_message):
     ok, message = ok_message
     console.print(message)
@@ -1571,6 +1586,17 @@ def orders_lift_weekly_pause_command(reason):
 def orders_record_test_command(name, notes):
     """Record one of the deliberate stage 2 tests of RF-59."""
     _finish(orders_record_test(name, notes))
+
+
+@orders.command("review-plan")
+@click.argument("plan_number", type=int)
+@click.option("--matches", is_flag=True, help="The plan matches your own calculation.")
+@click.option("--differs", "note", default=None, help="The plan differs; say how (recorded).")
+def orders_review_plan_command(plan_number, matches, note):
+    """Record a plan reviewed by hand against your own calculation (stage 1, RF-59)."""
+    if matches == (note is not None):
+        raise click.UsageError("use exactly one of --matches or --differs NOTE")
+    _finish(orders_review_plan(plan_number, matches, note))
 
 
 @orders.command("stage")
@@ -1622,7 +1648,8 @@ def flow_orders_menu():
                      Choice("lift", name="[4] Lift the weekly pause"),
                      Choice("test", name="[5] Record a stage 2 test"), Choice("stage", name="[6] Stage"),
                      Choice("judge", name="[7] Lesson and emotions of an automatic operation"),
-                     Choice("back", name="[8] Back to Main Menu")],
+                     Choice("review", name="[8] Record a plan reviewed by hand (stage 1)"),
+                     Choice("back", name="[9] Back to Main Menu")],
             pointer=">", qmark="", style=INQUIRER_STYLE).execute()
         if action == "back":
             return
@@ -1640,6 +1667,13 @@ def flow_orders_menu():
             console.print(orders_stage_text())
         elif action == "judge":
             flow_judge_automatic_operation()
+        elif action == "review":
+            plan_number = get_mandatory_int("Plan number")
+            verdict = inquirer.select(message="Against your own calculation, the plan...",
+                                      choices=[Choice(True, name="matches"), Choice(False, name="differs")],
+                                      pointer=">", qmark="", style=INQUIRER_STYLE).execute()
+            note = None if verdict else get_mandatory_text("How does it differ? (recorded)")
+            console.print(orders_review_plan(plan_number, verdict, note)[1])
         input("Press Enter to continue...")
 
 

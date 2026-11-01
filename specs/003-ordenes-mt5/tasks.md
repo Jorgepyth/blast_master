@@ -694,9 +694,16 @@
       las líneas que comparten la apertura (T43) y `orders status`; `_orders_context()` da el contexto de la cuenta
       activa. 11 tests con `CliRunner`, el programa falso y el registro de control en `tmp_path` (nunca el `.data/`
       real). SUITE: `2016 passed, 3 skipped, 511 warnings in 115.20s`; `.data/` no existe antes ni después.
-- [ ] T45b. Comando `orders review-plan PLAN --matches | --differs NOTA` y la misma acción en el menú Orders. (RF-59)
+- [x] T45b. Comando `orders review-plan PLAN --matches | --differs NOTA` y la misma acción en el menú Orders. (RF-59)
       Hecho cuando: tests con `CliRunner` de una revisión que coincide, una que difiere (con nota obligatoria) y un
       plan que no existe (salida 1); SUITE en verde.
+      **Hecho 2026-11-01:** `cli/main.py`: `orders review-plan PLAN --matches | --differs NOTA` y la opción [8] del menú
+      Orders anotan en el registro de control un `plan_review` (`plan_number`, `matches`, `note`) con
+      `orders_review_plan`, que comparten. Si difiere, la nota es obligatoria (salida 1 sin ella); el plan tiene que
+      existir en alguna cuenta de `REAL_ACCOUNTS` (salida 1 si no); exactamente una de las dos opciones (salida 2 si
+      no). `current_stage` (T32b) cuenta los seguidos sin diferencias. 6 tests con `CliRunner` y con el menú: coincide,
+      difiere con nota y sin nota, plan inexistente, sin veredicto o con los dos, y desde el menú. SUITE: `2097 passed,
+      3 skipped, 511 warnings in 107.04s`; `.data/` no existe antes ni después.
 - [x] T46. Opción "[O] Orders" en el menú principal, con las mismas acciones. (RF-53, RF-59)
       Hecho cuando: test de navegación del menú hasta el estado y vuelta; SUITE en verde.
       **Hecho 2026-10-30:** `cli/ui_manager.py`: opción `("o", "Orders (demo account)")` en el menú principal;
