@@ -428,6 +428,8 @@ ahí):
 | T28 | Protocolo versionado (`version=1`), y el programa automático rechaza una versión que no conoce | Formato implícito | Permite evolucionar el formato sin que una versión vieja del programa ejecute una orden que no entiende |
 | T29 | Los datos de la cuenta del broker en un objeto `BrokerAccount` | Claves sueltas en todo el código | La cuenta real será otro objeto con su propia carpeta, modo y verificación; el código que calcula y envía no cambia |
 | T30 | Las DBs reales se migran con un programa suelto y las tres puertas, y la rama se integra al checkout principal recién después | Dejar que `init_db` migre las DBs la primera vez que se abre `trading` con el código nuevo | Eso saltearía la copia de prueba, el backup y la aprobación del principio 5 (consistencia, K3); es la misma solución que N41 en la spec 002 |
+| T31 | Etapa 0 derivada de la configuración y de los dos documentos; Etapa 1 con `orders review-plan` en el registro de control (`plan_review`); órdenes conciliadas contadas desde las DBs (decisión del usuario, 2026-11-01) | Marcar cada etapa a mano con un comando | La Etapa 0 se comprueba sola y no hay que acordarse de marcarla; los planes revisados quedan como evidencia y el sistema cuenta los 10 seguidos |
+| T32 | `confirm` y `auto` no envían sin un `golden_master_passed` en el registro de control, que deja `tools/golden_master.py` al aprobar la comparación (RF-61; decisión del usuario, 2026-11-01) | Confiar en que el golden master se corre antes de la primera orden | RF-61 lo pide antes de la primera orden en `confirm`, y el código es el que lo puede garantizar |
 
 ## 6. Estrategia de tests
 

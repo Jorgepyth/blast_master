@@ -446,10 +446,16 @@ las reglas funcionan fuera de muestra. La cuenta real queda para una spec futura
   | 3 | `auto` (cuenta demo) | Fase de validación: cerca de 100 operaciones, con los criterios del pre-registro |
 
 - **RF-60:** EL SISTEMA no permitirá el modo `auto` mientras no se cumplan los criterios de la Etapa 2 (D34).
+- **Cómo se registra cada etapa (decisión del usuario del 2026-11-01):** la Etapa 0 se da por terminada sola, cuando
+  la comisión, el tope de spread y el horario de cada activo están configurados y existen el pre-registro y la adenda
+  de RF-58. Cada plan revisado a mano en la Etapa 1 se anota con un comando (`orders review-plan`). Las órdenes
+  conciliadas y las pruebas de la Etapa 2 se cuentan solas, desde las DBs y el registro de control.
 - **RF-61:** Antes de la primera orden en el modo `confirm`, el programa automático reproducirá en el probador de
   estrategias de MetaTrader el resultado de la simulación del sistema sobre los análisis históricos. Pasa si la
   diferencia por análisis es 0 en todos los análisis donde ningún toque de nivel cae dentro del spread; cada caso
-  restante se lista con su explicación.
+  restante se lista con su explicación. Mientras no haya un golden master aprobado en el registro de control, los
+  modos `confirm` y `auto` calculan y muestran el plan pero no envían: motivo `golden_master_pending` (decisión del
+  usuario del 2026-11-01).
 
 ### Regla de acceso al broker
 
@@ -488,6 +494,7 @@ Todo plan sin orden guarda uno de estos motivos. Ninguno bloquea el guardado del
 | `insufficient_margin` / `volume_above_max` | Sin margen libre o tamaño por encima del máximo del símbolo |
 | `broker_rejected` | El broker rechazó las dos mitades (con su motivo) |
 | `suggest_mode` | Modo `suggest`: el plan nunca se envía |
+| `golden_master_pending` | Todavía no hay un golden master aprobado (RF-61): `confirm` y `auto` no envían |
 
 ## Casos límite
 

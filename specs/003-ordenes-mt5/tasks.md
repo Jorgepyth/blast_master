@@ -471,6 +471,11 @@
       pide la spec: `suggest` y `confirm` no se tocan. 12 tests (Etapa 0, 1, 2 incompleta por una prueba o por 29
       órdenes, completa, otros modos, nombres desconocidos). SUITE: `1898 passed, 3 skipped, 511 warnings in 121.58s`;
       `.data/` no existe antes ni después.
+- [ ] T32b. Registro de las etapas (plan T31): la Etapa 0 derivada de la configuración y de los dos documentos, los
+      planes revisados de la Etapa 1 (`plan_review` en el registro de control) y las órdenes conciliadas sin
+      diferencias contadas desde las DBs, en `current_stage`. (RF-59, RF-60)
+      Hecho cuando: tests con la Etapa 0 incompleta por cada requisito y completa, con 10 revisiones seguidas y con una
+      que difiere en el medio, y con órdenes conciliadas; SUITE en verde.
 - [x] T33. `core/execution_results`: resultado combinado en unidades y en % del balance, conciliación con diferencias
       y `unreconciled` a las 24 h. (RF-44, RF-45)
       Hecho cuando: tests de §3.8 del plan (dos mitades, una sola en su primer objetivo = +0.5, deslizamiento, una
@@ -551,6 +556,9 @@
       motivo final sin reintento, rechazo doble reintentado una vez, rechazo de una mitad no reintentado. Un test que
       esperaba con una función que no avanzaba el reloj quedó colgado y se corrigió (era el test, no el motor). SUITE:
       `1949 passed, 3 skipped, 511 warnings in 108.12s`; `.data/` no existe antes ni después.
+- [ ] T37b. Bloqueo del golden master (plan T32): `confirm` y `auto` calculan y muestran el plan pero no envían sin un
+      `golden_master_passed` en el registro de control; motivo `golden_master_pending`. (RF-61)
+      Hecho cuando: tests de envío bloqueado sin el registro y permitido con él, en los dos modos; SUITE en verde.
 - [x] T38. `tools/execution_worker`: proceso de fondo del modo `auto`, lanzado como el export automático. (RF-19,
       RF-21, RF-33)
       Hecho cuando: test que lanza el proceso con `Popen` reemplazado y comprueba que termina al enviar o al vencer;
@@ -666,6 +674,9 @@
       las líneas que comparten la apertura (T43) y `orders status`; `_orders_context()` da el contexto de la cuenta
       activa. 11 tests con `CliRunner`, el programa falso y el registro de control en `tmp_path` (nunca el `.data/`
       real). SUITE: `2016 passed, 3 skipped, 511 warnings in 115.20s`; `.data/` no existe antes ni después.
+- [ ] T45b. Comando `orders review-plan PLAN --matches | --differs NOTA` y la misma acción en el menú Orders. (RF-59)
+      Hecho cuando: tests con `CliRunner` de una revisión que coincide, una que difiere (con nota obligatoria) y un
+      plan que no existe (salida 1); SUITE en verde.
 - [x] T46. Opción "[O] Orders" en el menú principal, con las mismas acciones. (RF-53, RF-59)
       Hecho cuando: test de navegación del menú hasta el estado y vuelta; SUITE en verde.
       **Hecho 2026-10-30:** `cli/ui_manager.py`: opción `("o", "Orders (demo account)")` en el menú principal;
@@ -913,8 +924,8 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
 | RF-14 | T2, T35 | RF-35 | T7, T59 | RF-56 | T68 |
 | RF-15 | T36, T42 | RF-36 | T65 | RF-57 | T22, T60, T69 |
 | RF-16 | T36 | RF-37 | T5, T16, T40, T66 | RF-58 | T72 |
-| RF-17 | T41 | RF-38 | T15, T17, T60, T61 | RF-59 | T32, T45, T46 |
-| RF-18 | T36, T42 | RF-39 | T65 | RF-60 | T32 |
-| RF-19 | T21, T37, T38 | RF-40 | T30, T43 | RF-61 | T58, T67 |
+| RF-17 | T41 | RF-38 | T15, T17, T60, T61 | RF-59 | T32, T32b, T45, T45b, T46 |
+| RF-18 | T36, T42 | RF-39 | T65 | RF-60 | T32, T32b |
+| RF-19 | T21, T37, T38 | RF-40 | T30, T43 | RF-61 | T37b, T58, T67 |
 | RF-20 | T22 | RF-41 | T31, T43 | RF-62 | T3, T13, T56 |
 | RF-21 | T23, T37, T38 | RF-42 | T30, T43 | RF-63 | T74 |
