@@ -900,11 +900,26 @@ protocolo.
       la Flight Session vieja que no se carga; en `tests/test_database_spec003_schema.py` la DB "como las reales de hoy"
       ya no tiene las tres tablas, y los casos sobre DBs existentes pasan por la migración. SUITE: `2120 passed, 3
       skipped, 511 warnings in 93.42s`; `.data/` no existe antes ni después.
-- [ ] R2. Topes y exposición con los eventos al día (alto, A1): las reglas que leen las cuentas ingieren antes los
+- [x] R2. Topes y exposición con los eventos al día (alto, A1): las reglas que leen las cuentas ingieren antes los
       eventos del programa; la exposición cuenta un plan con posición o transacción propia aunque no tenga eventos; y
       el estado `missing SL/TP` sale de las posiciones sin stop u objetivo (menor). (RF-23 a RF-25, RF-40)
       Hecho cuando: tests en el estilo de T27 y T37 con eventos sin ingerir: las pérdidas del día frenan con
       `daily_loss_cap`, y una orden enviada con posición y sin eventos cuenta como expuesta; SUITE en verde.
+      **Hecho 2026-11-01:** `tools/execution_engine.py`: `fresh_rows(ctx)` ingiere los eventos del programa de todas las
+      cuentas (con `ingest_events`, reusando la sesión activa) antes de leerlas; la usan las reglas que leen las cuentas
+      (`_ask_the_program`: exposición, topes y duplicados) y `live_caps` (`orders lift-weekly-pause`).
+      `live_plan_numbers(positions, deals)` da los planes con posición o transacción propia por número mágico;
+      `tools/execution_store.exposed_analyses` ganó `live_plans` y se lo pasa a la máquina de estados como
+      `has_position_or_deal`, así una orden enviada con posición no vence por falta de eventos. La verificación al abrir
+      pasa `has_position_or_deal` y `missing_protection` (posiciones sin stop u objetivo) desde el estado, y la línea de
+      RF-40 ahora dice `missing SL/TP` (menor de la revisión). 6 tests nuevos: tres operaciones cerradas en el stop con
+      los eventos solo en el canal frenan con `daily_loss_cap` (día −3.30%) y los seis stops quedan ingeridos;
+      `live_caps` también; tres órdenes enviadas hace 10 min sin eventos pero con posición dan `max_exposure`, y sin
+      posición vencen (control); en la verificación al abrir, `missing SL/TP` y la orden con posición que sigue `order
+      sent` hasta que la posición desaparece. Un test viejo (`test_broker_rejected_both_halves_is_retried_once`) anotaba
+      rechazos en la DB mientras el programa falso llenaba la orden en el canal; con la ingesta nueva el motor veía el
+      llenado. Se corrigió el test (el programa falso rechaza), no el motor. SUITE: `2126 passed, 3 skipped, 511
+      warnings in 93.48s`; `.data/` no existe antes ni después.
 - [ ] R3. `sent` antes de escribir la orden (medio, M1); `send_failed` si la escritura falla; un plan con eventos del
       programa cuenta como operación aunque le falte `sent`. (RF-33, RF-37, RF-40)
       Hecho cuando: tests con la DB que falla al anotar `sent` (no se escribe la orden), con la escritura que falla

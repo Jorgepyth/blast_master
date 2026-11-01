@@ -385,6 +385,9 @@ def ingest(ctx, plan_number, kind, half, uid):
 
 def test_broker_rejected_both_halves_is_retried_once(world):
     ctx, ea = world(mode="auto")
+    # El programa falso rechaza de verdad la primera orden: desde R2 el motor lee el canal antes de calcular, así que
+    # un programa que la llenara (el guion por defecto) contradiría los rechazos anotados abajo.
+    ea.scripts[1000001] = Script(outcome=REJECT)
     first = plan_on_save(ANALYSIS, ctx)
     ingest(ctx, first.plan_number, "rejected", "A", "ea-1")
     ingest(ctx, first.plan_number, "rejected", "B", "ea-2")
@@ -589,3 +592,86 @@ def test_with_the_golden_master_approved_orders_go_out(world):
     ctx, ea = world(mode="auto")
     assert plan_on_save(ANALYSIS, ctx).reason is None
     assert [e["kind"] for e in world.events()] == ["sent"]
+
+
+# --- R2 (revisión A1): topes y exposición con los eventos del programa al día -----------------------------------------
+
+def other_operation(ctx, n, *, sent_at):
+    """Una orden enviada de otro análisis de la misma cuenta: su plan y su `sent` en la DB, nada del programa."""
+    from tools.execution_store import insert_plan
+    gt = (sent_at - timedelta(hours=6)).replace(tzinfo=None)
+    plan = insert_plan(ctx.session, account_key="001", trade_id=f"other-{n}", kind="on_save", mode="auto",
+                       created_at=gt, anchor_at=gt, saved_at=gt, symbol="US500", direction="sell",
+                       volume_half=Decimal("1.2"))
+    insert_event(ctx.session, event_uid=f"bm-other-{n}", plan_number=plan.plan_number, trade_id=f"other-{n}",
+                 source="blast_master", kind="sent", at_utc=sent_at)
+    return plan.plan_number
+
+
+def positions_status(plans):
+    """Las claves `position.<n>.<dato>` del estado para las dos mitades de cada plan, con stop y objetivo."""
+    from config.execution import magic_for
+    fields, n = {}, 0
+    for plan in plans:
+        for half in ("A", "B"):
+            n += 1
+            fields.update({f"position__{n}__ticket": str(5000 + n), f"position__{n}__magic": str(magic_for(plan, half)),
+                           f"position__{n}__symbol": "US500", f"position__{n}__side": "sell",
+                           f"position__{n}__volume": "1.2", f"position__{n}__price_open": "7700.00",
+                           f"position__{n}__sl": "7726", f"position__{n}__tp": "7646"})
+    return fields
+
+
+def test_the_day_cap_sees_losses_the_program_reported_but_blast_master_had_not_read(world):
+    """Tres operaciones cerraron en el stop esta mañana (−110 cada una); sus eventos están en el canal y no en la DB.
+    Antes de calcular, el motor los ingiere: el día da −3.30% y la orden no sale."""
+    ctx, ea = world(mode="confirm")
+    now = world.clock.now
+    for n, (hour, minute) in enumerate(((10, 0), (10, 30), (11, 0)), start=1):
+        start = datetime(2026, 11, 2, hour, minute, tzinfo=UTC)
+        plan = other_operation(ctx, n, sent_at=start)
+        world.clock.now = start + timedelta(minutes=1)
+        for half in ("A", "B"):
+            ea.emit("filled", plan=plan, half=half, price="7700.00", volume="1.2")
+        world.clock.now = start + timedelta(minutes=20)
+        for half in ("A", "B"):
+            ea.emit("stop", plan=plan, half=half, price="7745.83", profit="-55.00")
+    world.clock.now = now
+    assert [e["kind"] for e in world.events()] == ["sent", "sent", "sent"]       # nada ingerido todavía
+    out = plan_on_save(ANALYSIS, ctx)
+    assert (out.reason, out.caps["day_pct"]) == ("daily_loss_cap", "-3.30")
+    assert sum(e["kind"] == "stop" for e in world.events()) == 6
+    assert ctx.channel.read_message(f"instructions/{out.plan_number}") is None
+
+
+def test_live_caps_also_read_the_events_first(world):
+    ctx, ea = world(mode="confirm")
+    now = world.clock.now
+    for n in (1, 2, 3):
+        start = datetime(2026, 11, 2, 9 + n, 0, tzinfo=UTC)
+        plan = other_operation(ctx, n, sent_at=start)
+        world.clock.now = start + timedelta(minutes=5)
+        for half in ("A", "B"):
+            ea.emit("filled", plan=plan, half=half, price="7700.00", volume="1.2")
+            ea.emit("stop", plan=plan, half=half, price="7745.83", profit="-55.00")
+    world.clock.now = now
+    assert live_caps(ctx).reason == "daily_loss_cap"
+
+
+def test_a_sent_order_with_a_position_counts_as_exposed_without_events(world):
+    """Tres órdenes enviadas hace 10 min, sin ningún evento del programa, con sus posiciones abiertas en el estado:
+    siguen expuestas (no vencen por falta de eventos) y la cuarta no sale con `max_exposure`."""
+    ctx, ea = world(mode="confirm")
+    sent_at = world.clock.now - timedelta(minutes=10)
+    plans = [other_operation(ctx, n, sent_at=sent_at) for n in (1, 2, 3)]
+    ea.write_status(**positions_status(plans))
+    out = plan_on_save(ANALYSIS, ctx)
+    assert (out.reason, out.detail) == ("max_exposure", "001:other-1, 001:other-2, 001:other-3")
+
+
+def test_without_positions_or_events_old_orders_do_not_count(world):
+    ctx, ea = world(mode="confirm")
+    sent_at = world.clock.now - timedelta(minutes=10)
+    for n in (1, 2, 3):
+        other_operation(ctx, n, sent_at=sent_at)
+    assert plan_on_save(ANALYSIS, ctx).reason is None                  # vencieron: `instruction_expired`

@@ -77,13 +77,14 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Any, Callable, Dict, Iterable, List, Mapping, NamedTuple, Optional, Sequence
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
 from config import auto_resolution as ar_cfg
 from config.contract_specs import CONTRACT_SPECS, SYMBOL_ALIASES
-from config.execution import BrokerAccount, ChannelNotConfigured, ExecutionConfig, ExecutionConfigError
+from config.execution import (BrokerAccount, ChannelNotConfigured, ExecutionConfig, ExecutionConfigError, decode_magic,
+                              is_own_magic)
 from tools.execution_channel import FileChannel
 from core import execution_rules as rules
 from core import order_plan
@@ -353,6 +354,30 @@ def _weekly_lift_until(ctx: EngineContext) -> Optional[datetime]:
     return gt_to_utc(datetime.fromisoformat(lifts[-1]["valid_until"])) if lifts else None
 
 
+def fresh_rows(ctx: EngineContext) -> Dict[str, Any]:
+    """Las filas de las cuentas de `REAL_ACCOUNTS` después de ingerir los eventos del programa (revisión A1): la
+    exposición, los topes y los duplicados nunca se calculan sin los eventos que el programa ya escribió."""
+    from tools.execution_reconcile import ingest_events
+    if ctx.channel is not None:
+        accounts = dict(ctx.real_accounts)
+        accounts.setdefault(ctx.account_key, ctx.db_filename)
+        ingest_events(ctx.channel, accounts, data_dir=ctx.data_dir, sessions={ctx.account_key: ctx.session})
+    return read_accounts(ctx.real_accounts, data_dir=ctx.data_dir)
+
+
+def live_plan_numbers(positions: Sequence[Any], deals: Sequence[Any] = ()) -> FrozenSet[int]:
+    """Los planes con una posición abierta o una transacción propia, por su número mágico, tengan eventos o no
+    (revisión A1). Los números ajenos o mal formados no cuentan."""
+    plans = set()
+    for magic in [p.magic for p in positions] + [d.magic for d in deals]:
+        if magic and is_own_magic(magic):
+            try:
+                plans.add(decode_magic(magic)[0])
+            except ExecutionConfigError:
+                continue
+    return frozenset(plans)
+
+
 def _caps(ctx: EngineContext, balance: Decimal, deals: Sequence[Any], rows: Mapping[str, Any],
           now: datetime) -> rules.CapsCheck:
     week_start = rules.week_start_utc(now)
@@ -381,8 +406,9 @@ def _ask_the_program(ctx: EngineContext, status: AccountStatus, symbol: str, ana
                                       out.anchor_utc, now, candles, is_open=is_open))
     if out.reason is not None:
         return
-    rows = read_accounts(ctx.real_accounts, data_dir=ctx.data_dir)
-    exposure = rules.exposure_check(exposed_analyses(rows, now_utc=now, cfg=ctx.cfg),
+    rows = fresh_rows(ctx)
+    exposure = rules.exposure_check(exposed_analyses(rows, now_utc=now, cfg=ctx.cfg,
+                                                     live_plans=live_plan_numbers(status.positions, deals)),
                                     max_exposed=ctx.cfg.max_exposed_analyses)
     out.fail(exposure.reason, ", ".join(exposure.differences))
     caps = _caps(ctx, status.balance, deals, rows, now)
@@ -686,7 +712,7 @@ def live_caps(ctx: EngineContext) -> rules.CapsCheck:
     now = ctx.clock()
     deals = ctx.channel.request_deals(rules.week_start_utc(now), timeout_s=ctx.request_timeout_s, clock=ctx.clock,
                                       sleep=ctx.sleep)
-    return _caps(ctx, status.balance, deals, read_accounts(ctx.real_accounts, data_dir=ctx.data_dir), now)
+    return _caps(ctx, status.balance, deals, fresh_rows(ctx), now)
 
 
 def lift_weekly_pause(ctx: EngineContext, reason: str) -> datetime:
@@ -815,6 +841,9 @@ def opening_check(ctx: EngineContext, report: OpeningReport) -> OpeningReport:
     sessions = None
     facts = {}
     recent = now - timedelta(hours=ctx.cfg.unreconciled_after_h)
+    positions = status.positions if status is not None else ()
+    live = live_plan_numbers(positions)
+    unprotected = live_plan_numbers([p for p in positions if p.sl is None or p.tp is None])
     for key, account_rows in sorted(rows.items()):
         by_trade: Dict[str, List[Dict[str, Any]]] = {}
         for row in account_rows.plans:
@@ -823,7 +852,10 @@ def opening_check(ctx: EngineContext, report: OpeningReport) -> OpeningReport:
             plans = [plan_record(r) for r in plan_rows]
             events = [e for e in account_rows.events if e.trade_id == trade_id]
             reconciled = any(e.kind == "reconciled" for e in events)
-            state = analysis_state(plans, events, now_utc=now, cfg=ctx.cfg, reconciled=reconciled)
+            numbers = {p.plan_number for p in plans}
+            state = analysis_state(plans, events, now_utc=now, cfg=ctx.cfg, reconciled=reconciled,
+                                   has_position_or_deal=bool(numbers & live),
+                                   missing_protection=bool(numbers & unprotected))
             if state.label == "not sent: confirmation_expired" and not any(
                     e.kind == EVENT_CONFIRMATION_EXPIRED for e in events):
                 sessions = sessions or _account_sessions(ctx)

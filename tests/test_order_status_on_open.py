@@ -75,6 +75,31 @@ def test_alerts_on_the_open_positions(world):  # noqa: F811
     assert [(a.kind, a.plan_number) for a in report.alerts] == [("missing_sl_tp", 1000001)]
 
 
+def test_a_position_without_stop_shows_missing_sl_tp(world):  # noqa: F811
+    """Revisión (menor): el estado `missing SL/TP` de RF-40 sale de las posiciones sin stop u objetivo."""
+    ctx, ea = world(mode="auto")
+    plan_on_save(ANALYSIS, ctx)
+    ea.process_instructions()
+    ea.write_status(position__1__ticket="1", position__1__magic=str(magic_for(1000001, "A")), position__1__symbol="US500",
+                    position__1__side="sell", position__1__volume="1.2", position__1__price_open="7686.00",
+                    position__1__sl="7726", position__1__tp="0")
+    assert check(ctx).lines == ["001 US500 4998a838 plan 1000001: missing SL/TP"]
+
+
+def test_a_sent_order_with_a_position_does_not_expire_without_events(world):  # noqa: F811
+    """Revisión A1: la orden enviada sin respuesta del programa, pero con su posición en el estado, sigue `order sent`
+    (y expuesta) en vez de pasar a `instruction_expired`."""
+    ctx, ea = world(mode="auto")
+    plan_on_save(ANALYSIS, ctx)
+    world.clock.now = datetime(2026, 11, 2, 12, 50, tzinfo=UTC)
+    ea.write_status(position__1__ticket="1", position__1__magic=str(magic_for(1000001, "A")), position__1__symbol="US500",
+                    position__1__side="sell", position__1__volume="1.2", position__1__price_open="7686.00",
+                    position__1__sl="7726", position__1__tp="7646")
+    assert check(ctx).lines == ["001 US500 4998a838 plan 1000001: order sent"]
+    ea.write_status()                                                    # sin la posición: vence como siempre
+    assert check(ctx).lines == ["001 US500 4998a838 plan 1000001: not sent: instruction_expired"]
+
+
 def test_brakes_are_listed(world):  # noqa: F811
     ctx, ea = world(mode="auto")
     set_kill_switch(ctx, True, by="cli")

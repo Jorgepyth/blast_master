@@ -35,7 +35,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import AbstractSet, Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -235,13 +235,16 @@ def _by_analysis(rows: AccountRows) -> Dict[str, Tuple[List[PlanRecord], List[St
     return grouped
 
 
-def exposed_analyses(accounts_rows: Mapping[str, AccountRows], *, now_utc: datetime,
-                     cfg: ExecutionConfig) -> List[Tuple[str, str]]:
-    """Los análisis expuestos de todas las cuentas, como pares (cuenta, análisis), para `exposure_check` (RF-23)."""
+def exposed_analyses(accounts_rows: Mapping[str, AccountRows], *, now_utc: datetime, cfg: ExecutionConfig,
+                     live_plans: AbstractSet[int] = frozenset()) -> List[Tuple[str, str]]:
+    """Los análisis expuestos de todas las cuentas, como pares (cuenta, análisis), para `exposure_check` (RF-23).
+    `live_plans`: los planes con posición o transacción propia en la cuenta; una orden enviada de esos planes no vence
+    por falta de eventos (revisión A1)."""
     exposed = []
     for key, rows in sorted(accounts_rows.items()):
         for trade_id, (plans, events) in sorted(_by_analysis(rows).items()):
-            if analysis_state(plans, events, now_utc=now_utc, cfg=cfg).exposed:
+            live = any(p.plan_number in live_plans for p in plans)
+            if analysis_state(plans, events, now_utc=now_utc, cfg=cfg, has_position_or_deal=live).exposed:
                 exposed.append((key, trade_id))
     return exposed
 
