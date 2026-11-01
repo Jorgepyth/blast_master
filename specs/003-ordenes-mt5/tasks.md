@@ -3,8 +3,8 @@
 - **Fecha:** 2026-10-28.
 - **Fase:** F5. **Aprobada por el usuario el 2026-10-28.**
 - **Base:** `spec.md` (aprobada en `1bf527c`) y `plan.md` (aprobado en `3808271`).
-- **Ritmo:** una tarea por turno, con la suite en verde y la salida mostrada (F7). El usuario revisa el cambio de cada
-  tarea antes de la siguiente.
+- **Ritmo:** una tarea por turno, con la suite en verde y la salida mostrada (F7). Desde el 2026-10-29, a pedido del
+  usuario, por lotes: tarea tras tarea, un commit por tarea, parando solo donde hace falta el usuario.
 
 **Convenciones**
 - `WT` = `/home/jorgecg/projects/trading/blast_master/.claude/worktrees/spec-003-ordenes-mt5-b048db`, sin `.data/` ni
@@ -25,6 +25,40 @@
   programas sueltos (`python -m tools.…`), que no abren blast_master; el CLI se prueba con `CliRunner` en los tests.
 - **La rama no se integra al checkout principal antes de T73** (consistencia, K3): `init_db` migra cada DB al
   abrirla, y la migración de las DBs reales tiene que pasar antes por las tres puertas.
+
+## Estado y pendientes (actualizado 2026-11-01, para seguir en otra sesión)
+
+- **Hecho:** T1 a T55, cada una con su registro "Hecho" abajo. **Sigue:** T56 y T57, que no necesitan MetaTrader; de
+  T58 en adelante son 🖐 (MetaTrader abierto y el usuario presente).
+- **`main` ya contiene esta rama.** El 2026-11-01, a pedido del usuario para seguir en sesiones en la nube, `main`
+  local se avanzó (sin merge) hasta la punta de la rama; el push lo hace el usuario. El checkout principal sigue en
+  `feat/ctrl-j-p0-fib-bias-trades` y **las DBs reales no se migraron: T73 sigue pendiente.** No pasar el checkout
+  principal a `main` ni abrir ahí el CLI con este código antes de T73: `init_db` agregaría las tablas y columnas
+  nuevas al abrir cada cuenta.
+- **Decisiones del usuario del 2026-11-01** (aprobó las tres recomendaciones):
+  1. **Etapa 0, automática:** se da por terminada cuando `COMMISSION_PER_LOT` está configurada, cada símbolo de
+     `MT5_SYMBOL_MAP` tiene su tope en `SPREAD_MAX_PRICE` y su horario en `MARKET_HOURS`, existe
+     `docs/preregistro-ordenes-demo.md` (T71) y `docs/p0-reglas-opcion2.md` tiene la adenda de RF-58 (T72; la adenda
+     cita `RF-58`). Tarea T32b.
+  2. **Etapa 1, con un comando:** `orders review-plan PLAN --matches` o `--differs NOTA` anota en el registro de
+     control cada plan revisado a mano; cuentan los seguidos sin diferencias desde el último que difirió. Las órdenes
+     conciliadas de la Etapa 2 se cuentan solas, desde las DBs (T49). Tareas T32b y T45b.
+  3. **Golden master (RF-61):** `confirm` y `auto` no envían nada hasta que haya en el registro de control un
+     `golden_master_passed`, que deja T67 al aprobar la comparación; hasta entonces el motivo es
+     `golden_master_pending`. Tarea T37b.
+  4. **Cambio de horario del broker (spec 002):** `BROKER_DST_RULE=us` quedó confirmada por los exports de XAUUSD,
+     BTCUSD, US500 y USTEC fusionados el 28 y el 29 de octubre, dentro de la ventana. Se anota en
+     `specs/002-auto-resolucion-velas/spike.md` y se borra el recordatorio de CLAUDE.md, con su aprobación.
+- **Agregados al protocolo del canal** (los tiene que respetar el programa de MetaTrader, T58 a T66): el evento
+  `not_placed` con `reason` (distinto de `rejected`, el rechazo del broker); `server_utc_offset_s` en el estado (hora
+  del servidor − UTC, en vivo; las sesiones van en hora del servidor); las posiciones propias como
+  `position.<n>.<dato>`. Detalle en los registros de T15, T19, T22 y T31.
+- **Estados agregados a los de RF-40:** `awaiting send (N min left)`, `closed: manual` y `closed: protection failed`
+  (T30).
+- **Antes de usar el sistema:** `COMMISSION_PER_LOT` es obligatoria fuera de `off` (T70); sin tope de spread, sin hora
+  de Windows o sin horario de un activo, no se envía (lado seguro).
+- **Pendientes de la spec 002, aparte:** el backfill de US100, la causa de las velas incompletas, las fallas del export
+  de XAU del 26-10 y el aviso de pydantic.
 
 ## A. Punto de partida
 

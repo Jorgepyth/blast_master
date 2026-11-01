@@ -95,7 +95,7 @@ el `trade_id` aunque el análisis se purgue (RF-49).
 | `balance_used` / `risk_pct` / `commission_per_lot` / `spread_at_calc` | NUMERIC | `10000` / `1.0` / `0` / `0.5` |
 | `reason` | TEXT NULL | `NULL` si se puede enviar; si no, un código de la tabla de motivos |
 | `caps_snapshot` | TEXT (JSON) | `{"day_pct": -1.2, "week_pct": -2.0, "exposed": 1, "at": "2026-11-02T12:45:20Z"}` |
-| `shadow_limit_entry` | NUMERIC | `7701.6` |
+| `shadow_limit_entry` | NUMERIC | `7692.56` (mitad de camino entre 7686.0 y la entrada estructural 7699.125, T11) |
 
 **`order_event`** — cada evento del programa automático y de blast_master, en orden.
 

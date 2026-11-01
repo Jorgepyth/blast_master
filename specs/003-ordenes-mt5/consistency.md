@@ -80,7 +80,9 @@ reglas distintas: la primera la ven todas las instalaciones de MetaTrader, la se
 - **O6:** INV-3 (no cambiar `calc_edge`, bias, tier ni gates) e INV-6 (`MetaTrader5` fuera de `requirements.txt`) no
   tienen una tarea propia; solo los cubre la validación final (T75).
 - **O7 (herramienta):** `sdd_state.py` considera cerrada una spec solo con `verdict: SPEC_CUMPLIDA`, y la spec 002
-  usa `verdict: pass`. Por eso informa la 002 como activa. No afecta a esta spec.
+  usa `verdict: pass`. Por eso informa la 002 como activa. **Actualización 2026-10-28:** sí afectó: la compuerta de
+  F7 no dejaba empezar esta spec. Con la aprobación del usuario se parcheó `sdd_state.py` (fuera del repo) para
+  aceptar también `pass`.
 
 ## Veredicto
 
