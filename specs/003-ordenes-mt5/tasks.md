@@ -28,17 +28,18 @@
 
 ## Estado y pendientes (actualizado 2026-11-01, para seguir en otra sesión)
 
-- **Hecho:** T1 a T57 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo. **Sigue:** de T58 en adelante son 🖐
-  (MetaTrader abierto y el usuario presente).
+- **Hecho:** T1 a T57 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
+  revisión externa del 2026-11-01 (sección K2). **Sigue:** de T58 en adelante son 🖐 (MetaTrader abierto y el usuario
+  presente).
 - **Agregadas el 2026-11-01, a pedido del usuario:** T74b (la demo en una sesión de prueba) y T76 (las pruebas a
   propósito de la Etapa 2). La spec las pide para cerrarse ("Criterios de finalización") y no tenían tarea. T76 es lo
   último antes de cerrar la spec.
 - **`main` ya contiene esta rama.** El 2026-11-01, a pedido del usuario para seguir en sesiones en la nube, `main`
   local se avanzó (sin merge) hasta la punta de la rama; el push lo hace el usuario. El checkout principal sigue en
   `feat/ctrl-j-p0-fib-bias-trades` y **las DBs reales no se migraron: T73 sigue pendiente.** Las decisiones de abajo
-  ya están implementadas (T32b, T37b, T45b). No pasar el checkout
-  principal a `main` ni abrir ahí el CLI con este código antes de T73: `init_db` agregaría las tablas y columnas
-  nuevas al abrir cada cuenta.
+  ya están implementadas (T32b, T37b, T45b). Desde R1, abrir el CLI con este código sobre una DB sin migrar no la
+  toca: sale con un mensaje que manda a la migración de T73. Igual, no pasar el checkout principal a `main` antes de
+  T73b: `trading` no abriría hasta migrar.
 - **Decisiones del usuario del 2026-11-01** (aprobó las tres recomendaciones):
   1. **Etapa 0, automática:** se da por terminada cuando `COMMISSION_PER_LOT` está configurada, cada símbolo de
      `MT5_SYMBOL_MAP` tiene su tope en `SPREAD_MAX_PRICE` y su horario en `MARKET_HOURS`, existe
