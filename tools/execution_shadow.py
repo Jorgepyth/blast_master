@@ -22,6 +22,17 @@ fijada antes de tener datos. Se importa dentro de la función porque trae `cli.m
 viven ahí). Solo hay señales para los análisis con una línea válida de O2: los registros solo tienen análisis
 posteriores a la fecha de alta de cada modelo. Se guardan en `shadow_signal` (`row_type=signal`), una vez por análisis
 y tipo, y nunca se muestran: ningún módulo de `cli/` los lee.
+
+T55: `catch_up(symbol, ...)` corre después de cada export fusionado de `symbol` (`tools/candle_sync.py`, junto al del
+P0 y el P2) sobre las cuentas de `REAL_ACCOUNTS`. Por cada análisis con un plan de ese símbolo, desde el guardado y con
+las velas del banco (`forward_path`, hasta `horizon_end` del análisis), registra con `row_type=result`:
+- `plan_outcome` (RF-52): "siempre a mercado al guardar" con la Regla 2, se haya enviado o no; entrada = la del plan
+  (precio de compra o venta al guardar) o, si el plan no la tiene, el cierre del banco al guardar;
+- `limit_midpoint_4h` y `limit_midpoint_noexp` (RF-50): la orden límite en paralelo;
+- `o2` y `mixed_edge` (RF-51): las señales (T54) y lo que habrían hecho con las mismas reglas, entrando al cierre del
+  banco al guardar, con los niveles del análisis orientados a esa dirección (como `sim_lib.normalized`).
+Solo registra lo resuelto, o lo que el banco ya cubre hasta el fin del horizonte; lo demás espera otro catch-up. Cada
+registro queda una vez por análisis y tipo. Los retroactivos y los planes sin dirección no tienen resultado.
 """
 import json
 from dataclasses import dataclass, field
@@ -37,6 +48,7 @@ OPEN = "open"                        # llenada y sin resolver al final del camin
 CANCELLED_TARGET = "cancelled_target"
 EXPIRED = "expired"
 PENDING = "pending"                  # el camino termina antes de llenarse o de vencer
+NO_ORDER = "no_order"                # a mercado: al guardar el precio ya había pasado un nivel (sin orden)
 
 
 class Bar(Protocol):
@@ -167,4 +179,128 @@ def record_signals(session: Any, trade_id: str, signals: Sequence[Signal], *, cr
                                  payload=json.dumps(dict(signal.detail, direction=signal.direction), sort_keys=True)))
         added += 1
     session.commit()
+    return added
+
+
+# --- T55: resultado medido y catch-up (RF-50 a RF-52) -----------------------------------------------------------------
+
+KIND_PLAN_OUTCOME = "plan_outcome"
+KIND_LIMIT_4H = "limit_midpoint_4h"
+KIND_LIMIT_NOEXP = "limit_midpoint_noexp"
+ROW_RESULT = "result"
+_SIDE = {1: BUY, -1: SELL}
+
+
+def market_outcome(direction: str, entry: float, stop: float, target: float, path: Sequence[Bar], *,
+                   start: datetime) -> ShadowLimitResult:
+    """Entrar a mercado en `start` y gestionar con la Regla 2 (el resultado medido, RF-52)."""
+    (e, sl, tp), _ = _normalized(direction, (entry, stop, target), [])
+    bars = [b for b in path if b.time >= start]
+    _, hl = _normalized(direction, (), bars)
+    if not sl < e < tp:
+        return ShadowLimitResult(NO_ORDER)
+    R, k = manage(e, sl, tp, hl)
+    if R is None:
+        return ShadowLimitResult(OPEN, None, start)
+    return ShadowLimitResult(FILLED, R, start, bars[k].time)
+
+
+def _resolved(result: ShadowLimitResult, covered: bool) -> bool:
+    return result.status in (FILLED, CANCELLED_TARGET, EXPIRED, NO_ORDER) or covered
+
+
+def _payload(result: ShadowLimitResult, **extra: Any) -> Dict[str, Any]:
+    out = {"status": result.status, "R": result.R, **extra}
+    for name in ("fill_time", "exit_time"):
+        value = getattr(result, name)
+        out[name] = None if value is None else value.isoformat(timespec="seconds")
+    return out
+
+
+def catch_up(symbol: str, accounts_data_dir: Optional[str] = None, bank_root: Optional[str] = None,
+             real_accounts: Optional[Mapping[str, str]] = None, symbol_map: Optional[Mapping[str, str]] = None) -> int:
+    """Los registros en paralelo y los resultados medidos de los planes de `symbol`. Devuelve cuántas filas agregó."""
+    import os
+    import sqlite3
+    from sqlalchemy.orm import Session
+    import config.auto_resolution as cfg
+    from config.execution import CONFIG
+    from core.candle_resolution import forward_path, horizon_end, start_price
+    from tools import p0_prospectivo as frozen
+    from tools import p0_sistematico as ps
+    from tools.candle_bank import bank_csv_path
+    from tools.database import ShadowSignal, init_db
+    from tools.execution_store import read_accounts
+    from tools.p2_model_feedback import latest_lines, read_log
+
+    data_dir = cfg.ACCOUNTS_DATA_DIR if accounts_data_dir is None else accounts_data_dir
+    bank_root = cfg.CANDLE_BANK_DIR if bank_root is None else bank_root
+    real_accounts = cfg.REAL_ACCOUNTS if real_accounts is None else real_accounts
+    bank_dir = os.path.join(bank_root, symbol)
+    candles = {tf: ps.read_candles(bank_csv_path(bank_dir, tf)) for tf in ps.ALL_TFS
+               if os.path.exists(bank_csv_path(bank_dir, tf))}
+    ladder = {tf: candles[tf] for tf in ps.LADDER if candles.get(tf)}
+    if not ladder:
+        return 0
+    latest_p0 = latest_lines(read_log(os.path.join(data_dir, cfg.P0_MODEL_LOG_NAME)))
+    latest_p2 = latest_lines(read_log(os.path.join(data_dir, cfg.P2_MODEL_LOG_NAME)))
+    added = 0
+    for key, rows in read_accounts(real_accounts, data_dir=data_dir).items():
+        plans = [p for p in rows.plans if p["symbol"] == symbol and p["reason"] not in ("backdated", "test_session")]
+        if not plans:
+            continue
+        db_path = os.path.join(data_dir, real_accounts[key])
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        levels = {r[0]: (r[1], r[2]) for r in con.execute(
+            "SELECT id, edge_validation_price, structural_invalidation FROM unified_department")}
+        con.close()
+        layers = frozen.read_layers(db_path)
+        session = Session(init_db(f"sqlite:///{db_path}"))
+        done = {(r.trade_id, r.kind, r.row_type) for r in session.query(ShadowSignal)}
+        by_trade: Dict[str, Dict[str, Any]] = {}
+        for plan in plans:
+            by_trade.setdefault(plan["trade_id"], plan)              # el primer plan: el del guardado
+        for trade_id, plan in by_trade.items():
+            saved = plan["saved_at"]
+            saved = datetime.fromisoformat(saved) if isinstance(saved, str) else saved
+            end = horizon_end(saved, candles.get("1H", []), cfg.MAX_HORIZON)
+            path = [b for b in forward_path(saved, ladder) if end is None or b.time < end]
+            covered = end is not None and bool(path) and path[-1].end >= end
+            bank_entry = start_price(saved, ladder)
+            new: List[Tuple[str, str, Dict[str, Any]]] = []
+            if plan["direction"] and plan["stop"] is not None and plan["tp_b"] is not None:
+                stop, target = float(plan["stop"]), float(plan["tp_b"])
+                entry = float(plan["entry_ref"]) if plan["entry_ref"] is not None else (
+                    bank_entry.price if bank_entry else None)
+                if entry is not None:
+                    outcome = market_outcome(plan["direction"], entry, stop, target, path, start=saved)
+                    if _resolved(outcome, covered):
+                        new.append((KIND_PLAN_OUTCOME, ROW_RESULT, _payload(outcome, entry=entry)))
+                if plan["shadow_limit_entry"] is not None:
+                    for kind, expiry in ((KIND_LIMIT_4H, CONFIG.shadow_limit_expiry_h), (KIND_LIMIT_NOEXP, None)):
+                        limit = simulate_limit(plan["direction"], float(plan["shadow_limit_entry"]), stop, target,
+                                               path, start=saved, expiry_h=expiry)
+                        if _resolved(limit, covered):
+                            new.append((kind, ROW_RESULT, _payload(limit, entry=float(plan["shadow_limit_entry"]))))
+            signals = signals_for_analysis(trade_id, layers.get(trade_id, {}), latest_p0, latest_p2)
+            new += [(sig.kind, ROW_SIGNAL, dict(sig.detail, direction=sig.direction)) for sig in signals]
+            evp, si = levels.get(trade_id, (None, None))
+            for sig in signals:
+                if sig.direction == 0 or evp is None or si is None or bank_entry is None:
+                    continue
+                upper, lower = max(float(evp), float(si)), min(float(evp), float(si))
+                target, stop = (upper, lower) if sig.direction > 0 else (lower, upper)
+                outcome = market_outcome(_SIDE[sig.direction], bank_entry.price, stop, target, path, start=saved)
+                if _resolved(outcome, covered):
+                    new.append((sig.kind, ROW_RESULT, _payload(outcome, entry=bank_entry.price,
+                                                               direction=sig.direction)))
+            for kind, row_type, payload in new:
+                if (trade_id, kind, row_type) in done:
+                    continue
+                session.add(ShadowSignal(trade_id=trade_id, kind=kind, row_type=row_type, created_at=datetime.now(),
+                                         payload=json.dumps(payload, sort_keys=True, default=str)))
+                done.add((trade_id, kind, row_type))
+                added += 1
+        session.commit()
+        session.close()
     return added

@@ -750,9 +750,24 @@
       vieja y pendiente, registro una sola vez, ningún módulo de `cli/` los lee, y `orders status`, `orders stage` y el
       panel del plan no muestran `mixed_edge`, `o2` ni `shadow` con señales guardadas. SUITE: `2070 passed, 3 skipped,
       511 warnings in 675.70s`; `.data/` no existe antes ni después.
-- [ ] T55. Resultado medido de cada plan y gancho en el catch-up de `tools/candle_sync.py`. (RF-52)
+- [x] T55. Resultado medido de cada plan y gancho en el catch-up de `tools/candle_sync.py`. (RF-52)
       Hecho cuando: test del catch-up con un export fusionado falso que agrega los registros una sola vez; SUITE en
       verde.
+      **Hecho 2026-11-01:** `tools/execution_shadow.py:catch_up(symbol, accounts_data_dir, bank_root, real_accounts,
+      symbol_map)`: por cada análisis con plan de `symbol` en las cuentas de `REAL_ACCOUNTS` (sin retroactivos ni
+      sesiones de prueba), desde el guardado y con las velas del banco (`forward_path` hasta `horizon_end`), registra en
+      `shadow_signal` con `row_type=result`: `plan_outcome` ("siempre a mercado al guardar" con la Regla 2,
+      `market_outcome`; entrada la del plan o, si falta, el cierre del banco; `no_order` si al guardar ya había pasado
+      un nivel), `limit_midpoint_4h` y `limit_midpoint_noexp` (T53), y para `o2` y `mixed_edge` la señal (T54) y su
+      resultado entrando al cierre del banco con los niveles del análisis orientados a esa dirección. Solo registra lo
+      resuelto o lo que el banco cubre hasta el fin del horizonte; lo demás espera. Una fila por análisis, tipo y
+      `row_type`. Gancho en `tools/candle_sync.py` después de cada export fusionado, junto a los del P2 y el P0, que
+      nunca cambia el resultado del export (`SyncResult.shadow_logged` / `shadow_error` en `tools/candle_bank.py`; el
+      log dice solo cuántas filas: `order records: N new rows`, sin valores, INV-4). 6 tests: el catch-up con banco y
+      registros de prueba agrega 7 filas y un segundo no repite, lo no resuelto espera al siguiente catch-up, sin banco
+      no hay filas, `no_order`; y en `tests/test_p0_model_feedback.py` el gancho con un export fusionado falso y uno que
+      falla sin tocar la fusión. SUITE: `2076 passed, 3 skipped, 511 warnings in 137.78s`; `.data/` no existe antes ni
+      después.
 
 ## K. Guarda y backup
 

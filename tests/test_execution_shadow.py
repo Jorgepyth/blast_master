@@ -2,9 +2,11 @@
 tests/test_execution_shadow.py — registros en paralelo (spec 003, T53 a T55; RF-50 a RF-52).
 
 T54: el edge mixto y O2, y que ninguna salida del CLI los muestre (INV-4).
+T55: el resultado medido y el catch-up sobre una cuenta y un banco de prueba en `tmp_path`.
 T53: la orden límite en paralelo con velas de prueba. Compra de ejemplo: entrada límite 100, stop 90, precio de
 validación 130 (unidad 10, primer objetivo 110); velas de 1 hora desde el guardado a las 12:00.
 """
+import json as _json
 import re
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -16,7 +18,9 @@ import pytest
 from click.testing import CliRunner
 from sqlalchemy.orm import Session
 
-from tools.database import ShadowSignal, init_db
+import tools.execution_shadow as shadow
+from tools.database import AnalysisLayer, ShadowSignal, UnifiedDepartment, init_db
+from tools.execution_store import insert_plan
 from tools.execution_shadow import (
     CANCELLED_TARGET,
     EXPIRED,
@@ -207,3 +211,87 @@ def test_cli_outputs_never_show_them(tmp_path, monkeypatch):
     outputs.append(captured.get())
     for out in outputs:
         assert not HIDDEN.search(out), out
+
+
+# --- T55: resultado medido y catch-up ---------------------------------------------------------------------------------
+
+TRADE = "4998a838-0d6a-4f7e-9b0e-6c1e2a7f3b11"
+SAVED_GT = datetime(2026, 11, 2, 6, 45, 21)
+DB = "flight_account_000_us500.db"
+
+
+def write_bank(root, rows):
+    """Velas de 1 minuto (hora de Guatemala) en el banco de prueba de US500."""
+    folder = root / "US500"
+    folder.mkdir(parents=True, exist_ok=True)
+    lines = ["time,open,high,low,close"] + [f"{t:%Y-%m-%d %H:%M:%S},{l},{h},{l},{l}" for t, h, l in rows]
+    (folder / "1M.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def minute_path():
+    """Desde 06:46: sube a 7693 (llena la límite), baja a 7646 (primer objetivo) y a 7640 (validación)."""
+    start = datetime(2026, 11, 2, 6, 40)
+    prices = [(7687, 7684)] * 6 + [(7693, 7688), (7690, 7680), (7670, 7650), (7660, 7645), (7650, 7639)]
+    return [(start + timedelta(minutes=i), h, l) for i, (h, l) in enumerate(prices)]
+
+
+@pytest.fixture
+def world_t55(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    session = Session(init_db(f"sqlite:///{data / DB}"))
+    session.add(UnifiedDepartment(
+        id=TRADE, asset="US500", market_bias="Bearish", calc_edge=-0.3, p4_hierarchy="x", p1_timeframe="x",
+        p1_type="x", nodes_l1=0, nodes_l2=0, tactical_classification="x", long_prob=0.2, short_prob=0.6,
+        no_trade_prob=0.2, edge_validation_price=7640, structural_invalidation=7726, created_at=SAVED_GT))
+    for layer in ("P1", "P3", "P4"):
+        session.add(AnalysisLayer(trade_id=TRADE, department="TACTICAL", layer_name=layer, direction="Short",
+                                  strength="Strong"))
+    session.commit()
+    insert_plan(session, account_key="001", trade_id=TRADE, kind="on_save", mode="suggest", created_at=SAVED_GT,
+                anchor_at=SAVED_GT, saved_at=SAVED_GT, symbol="US500", direction="sell", entry_ref=7686.0, stop=7726.0,
+                tp_a=7646.0, tp_b=7640.0, unit=40.0, volume_total=2.4, volume_half=1.2, balance_used=10000,
+                reason="suggest_mode", shadow_limit_entry=7692.56)
+    (data / "p0_model_log.jsonl").write_text(_json.dumps(
+        {"trade_id": TRADE, "model": "O2-v1.0", "status": "ok", "model_hash": "0265dd400d07", "direction": -1,
+         "strength": "Strong"}) + "\n", encoding="utf-8")
+    write_bank(tmp_path / "bank", minute_path())
+
+    def run():
+        return shadow.catch_up("US500", str(data), str(tmp_path / "bank"), {"001": DB})
+
+    def rows():
+        return {(r.kind, r.row_type): _json.loads(r.payload) for r in Session(init_db(f"sqlite:///{data / DB}"))
+                .query(ShadowSignal)}
+    run.rows = rows
+    run.tmp = tmp_path
+    return run
+
+
+def test_catch_up_records_the_measured_results_once(world_t55):
+    assert world_t55() == 7
+    rows = world_t55.rows()
+    assert set(rows) == {("plan_outcome", "result"), ("limit_midpoint_4h", "result"), ("limit_midpoint_noexp", "result"),
+                         ("o2", "signal"), ("mixed_edge", "signal"), ("o2", "result"), ("mixed_edge", "result")}
+    assert (rows[("plan_outcome", "result")]["status"], rows[("plan_outcome", "result")]["R"]) == ("filled", 1.075)
+    limit = rows[("limit_midpoint_4h", "result")]
+    assert limit["status"] == "filled" and limit["R"] == pytest.approx(0.5 + 0.5 * 52.56 / 33.44)
+    assert rows[("o2", "signal")]["direction"] == -1 and rows[("o2", "result")]["status"] == "filled"
+    assert world_t55() == 0                                              # un segundo catch-up no repite nada
+    assert len(world_t55.rows()) == 7
+
+
+def test_unresolved_results_wait_for_a_later_catch_up(world_t55):
+    write_bank(world_t55.tmp / "bank", minute_path()[:8])                # el banco todavía no llega a los niveles
+    assert world_t55() == 2                                               # solo las dos señales
+    assert set(world_t55.rows()) == {("o2", "signal"), ("mixed_edge", "signal")}
+    write_bank(world_t55.tmp / "bank", minute_path())
+    assert world_t55() == 5
+
+
+def test_no_bank_no_records(tmp_path):
+    assert shadow.catch_up("US500", str(tmp_path), str(tmp_path / "bank"), {"001": DB}) == 0
+
+
+def test_market_outcome_without_an_order_when_a_level_was_already_passed():
+    assert shadow.market_outcome("sell", 7639.0, 7726.0, 7640.0, [], start=START).status == shadow.NO_ORDER

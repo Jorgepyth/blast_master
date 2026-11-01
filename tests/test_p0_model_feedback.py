@@ -215,3 +215,34 @@ def test_a_failing_catch_up_keeps_the_merge(tmp_path, monkeypatch):
     assert result.result == "merged" and result.bars_added == {"1H": 3}
     from tools.candle_sync import format_result_line
     assert "P0 model log failed (ValueError: log unreadable)" in format_result_line(result)
+
+
+# --- spec 003, T55: el catch-up de los registros en paralelo, después de una fusión ----------------------------------
+
+def test_the_order_records_catch_up_runs_after_a_merge(tmp_path, monkeypatch):
+    import tools.execution_shadow as shadow
+    calls = []
+    monkeypatch.setattr(shadow, "catch_up", lambda symbol, *args: calls.append(symbol) or 3)
+    env = Env(tmp_path)
+    env.seed_bank(12)
+    env.seed_payload(15)
+    result = env.sync("ok")
+    assert result.result == "merged" and calls == ["XAUUSD"] and result.shadow_logged == 3
+    from tools.candle_sync import format_result_line
+    assert format_result_line(result).endswith("; order records: 3 new rows")
+    assert env.sync("mt5_down").result == "export_failed" and calls == ["XAUUSD"]
+
+
+def test_a_failing_order_records_catch_up_keeps_the_merge(tmp_path, monkeypatch):
+    import tools.execution_shadow as shadow
+
+    def broken(*args):
+        raise ValueError("bank unreadable")
+    monkeypatch.setattr(shadow, "catch_up", broken)
+    env = Env(tmp_path)
+    env.seed_bank(12)
+    env.seed_payload(15)
+    result = env.sync("ok")
+    assert result.result == "merged"
+    from tools.candle_sync import format_result_line
+    assert "order records failed (ValueError: bank unreadable)" in format_result_line(result)

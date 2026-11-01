@@ -964,6 +964,9 @@ class SyncResult:
     p0_logged: int = 0
     p0_warnings: List[str] = field(default_factory=list)
     p0_error: Optional[str] = None
+    # Spec 003 (T55): los registros en paralelo y los resultados medidos de los planes; nunca cambia `result`.
+    shadow_logged: int = 0
+    shadow_error: Optional[str] = None
 
 
 def merge_incoming_run(

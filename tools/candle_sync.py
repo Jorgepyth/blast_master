@@ -524,6 +524,13 @@ def sync_symbol(
                     result.p0_logged, result.p0_warnings = len(logged.written), logged.warnings
                 except Exception as exc:  # noqa: BLE001
                     result.p0_error = f"{type(exc).__name__}: {exc}"
+                # Spec 003 (T55): registros en paralelo y resultados medidos de los planes, igual que los de arriba.
+                try:
+                    from tools.execution_shadow import catch_up as shadow_catch_up
+                    result.shadow_logged = shadow_catch_up(mt5_symbol, accounts_data_dir, bank_root, real_accounts,
+                                                           symbol_map)
+                except Exception as exc:  # noqa: BLE001
+                    result.shadow_error = f"{type(exc).__name__}: {exc}"
             try:  # N47: con el candado del símbolo tomado; nunca cambia el resultado del export
                 pruned = prune_incoming_runs(incoming_root, mt5_symbol, protect=result.run_id)
                 result.pruned_runs, result.prune_skipped = pruned.removed, pruned.skipped
@@ -569,6 +576,10 @@ def format_result_line(result: SyncResult) -> str:
         line += f"; P0 model log skipped: {', '.join(result.p0_warnings)}"
     if result.p0_error:
         line += f"; P0 model log failed ({result.p0_error})"
+    if result.shadow_logged:
+        line += f"; order records: {result.shadow_logged} new row{'s' if result.shadow_logged != 1 else ''}"
+    if result.shadow_error:
+        line += f"; order records failed ({result.shadow_error})"
     return line
 
 
