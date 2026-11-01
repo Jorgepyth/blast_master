@@ -844,10 +844,21 @@
 
 ## K. Guarda y backup
 
-- [ ] T56. `tests/test_broker_write_guard.py`: falla si algún archivo fuera del módulo de esta spec escribe órdenes
+- [x] T56. `tests/test_broker_write_guard.py`: falla si algún archivo fuera del módulo de esta spec escribe órdenes
       del canal o contiene una función de envío de órdenes, o si `MetaTrader5` aparece en `requirements.txt`. (RF-62,
       INV-6)
       Hecho cuando: el test pasa sobre el repo y falla sobre un archivo de prueba que viola cada regla; SUITE en verde.
+      **Hecho 2026-11-01:** `tests/test_broker_write_guard.py`: `violations(root)` recorre el código Python del repo
+      (menos `tests/` y las carpetas ocultas) y marca: escribir órdenes (`write_instruction`, la carpeta `instructions`
+      del canal o `INSTRUCTIONS`) fuera de `WRITERS` (`tools/execution_channel.py`, `tools/execution_engine.py`); llamar
+      a una función de envío (`plan_on_save`, `confirm_plan`, `send_plan`, `send_with_retries`, `retry_rejected`) fuera
+      de `SENDERS` (el motor, el proceso de fondo y `cli/main.py`); usar la API de órdenes de MetaTrader (`order_send`,
+      `order_check`, `OrderSend`, `TRADE_ACTION_*`) en cualquier archivo, también en `specs/` y `windows_export/` (leer,
+      como `copy_rates_range`, está permitido); y `MetaTrader5` en `requirements.txt` (en `requirements-windows.txt`
+      sí). Cambiar quién puede escribir o enviar es cambiar esas listas, a la vista en el diff. 6 tests: el repo pasa, y
+      una violación de cada regla en un repo de prueba falla (incluida una escritura disimulada con `os.path.join`), y
+      no se recorren `tests/` ni las carpetas ocultas. SUITE: `2103 passed, 3 skipped, 511 warnings in 98.09s`; `.data/`
+      no existe antes ni después.
 - [ ] T57. `tools/backup.py` incluye `.data/execution/`. (NFR-1)
       Hecho cuando: test en el estilo de `tests/test_backup.py` que lista el artefacto nuevo; SUITE en verde.
 
