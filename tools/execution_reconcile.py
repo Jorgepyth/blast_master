@@ -16,6 +16,11 @@ compara con las transacciones (`core.execution_results.reconcile`): conciliada, 
 operación (`order_plan_number`) con la tabla de §2.2 y el nivel de ansiedad y la justificación de la confirmación (T36),
 y anota `reconciled`; con diferencias, anota `reconcile_mismatch` con el detalle, una sola vez. Los campos de juicio
 quedan vacíos (RF-47).
+
+T50: el juicio de una operación automática (RF-47). `update_demo_auto_judgement` edita solo los campos de juicio
+(`JUDGEMENT_FIELDS`: lección, imagen de la lección, emociones, niveles, errores de conducta y patrones, si siguió el
+plan) de una fila `demo_auto` existente: sin gates de entrada y sin crear filas. Los campos de ejecución los escribe
+solo la conciliación, así que pedir otro campo es un error, igual que editar una fila manual.
 """
 import os
 import uuid
@@ -171,3 +176,30 @@ def reconcile_operation(session: Session, plan: Any, events: Sequence[Any], deal
     elif result.status == RECONCILE_MISMATCH:
         _record_once(session, plan, EVENT_RECONCILE_MISMATCH, now_utc, {"differences": list(result.differences)})
     return result
+
+
+# --- T50: juicio de una operación automática (RF-47) ------------------------------------------------------------------
+
+JUDGEMENT_FIELDS = ("lesson_learned", "visual_lesson_path", "primary_emotion", "emotions", "pre_trade_emotions",
+                    "mid_trade_emotions", "post_trade_emotions", "impatience_level", "mental_clarity_level",
+                    "behavioral_errors", "cognitive_patterns", "followed_plan")
+
+
+def demo_auto_rows(session: Session) -> List[TacticalAudit]:
+    """Las filas de las operaciones automáticas de la cuenta, la más reciente primero."""
+    return (session.query(TacticalAudit).filter(TacticalAudit.origin == ORIGIN_DEMO_AUTO)
+            .order_by(TacticalAudit.exit_time.desc()).all())
+
+
+def update_demo_auto_judgement(session: Session, tactical_id: str, **fields: Any) -> TacticalAudit:
+    """Edita el juicio de una fila `demo_auto`. Nunca crea filas ni toca los campos de ejecución."""
+    unknown = sorted(set(fields) - set(JUDGEMENT_FIELDS))
+    if unknown:
+        raise ValueError(f"only judgement fields can be edited on an automatic operation, not {', '.join(unknown)}")
+    row = session.get(TacticalAudit, tactical_id)
+    if row is None or row.origin != ORIGIN_DEMO_AUTO:
+        raise ValueError(f"tactical audit {tactical_id} is not an automatic (demo_auto) operation")
+    for name, value in fields.items():
+        setattr(row, name, value)
+    session.commit()
+    return row

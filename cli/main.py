@@ -1579,6 +1579,38 @@ def orders_stage():
     console.print(orders_stage_text())
 
 
+def flow_judge_automatic_operation():
+    """Spec 003 (T50, RF-47): la lección y las emociones de una operación automática, sobre su propia fila
+    `demo_auto`. Sin gates de entrada y sin crear filas; todo es opcional."""
+    from sqlalchemy.orm import Session
+    from tools.execution_reconcile import demo_auto_rows, update_demo_auto_judgement
+    with Session(get_active_engine()) as db_session:
+        rows = demo_auto_rows(db_session)
+        if not rows:
+            console.print("No automatic operations in this account yet.")
+            return None
+        choices = [Choice(r.id, name=f"{r.trade_id[:8]} plan {r.order_plan_number} | closed "
+                                     f"{to_local_display(r.exit_time) if r.exit_time else '?'} | "
+                                     f"{float(r.r_multiple or 0):+.2f} R") for r in rows]
+        chosen = inquirer.select(message="Which automatic operation?", choices=choices + [Choice("back", name="Back")],
+                                 pointer=">", qmark="", style=INQUIRER_STYLE).execute()
+        if chosen == "back":
+            return None
+        row = next(r for r in rows if r.id == chosen)
+        lesson = inquirer.text(message="Lesson learned (optional):", default=row.lesson_learned or "",
+                               qmark="").execute()
+        primary = inquirer.select(message="Primary emotion (optional):",
+                                  choices=[Choice(None, name="(none)")] + [Choice(e.value, name=e.value)
+                                                                           for e in PrimaryEmotion],
+                                  pointer=">", qmark="", style=INQUIRER_STYLE).execute()
+        emotions = inquirer.checkbox(message="Emotions (optional, space to mark):",
+                                     choices=[Choice(e.value, name=e.value) for e in Emotions], qmark="").execute()
+        update_demo_auto_judgement(db_session, row.id, lesson_learned=lesson.strip() or None, primary_emotion=primary,
+                                   emotions=list(emotions) or None)
+    console.print("[success]Judgement saved on the automatic operation.[/success]")
+    return chosen
+
+
 def flow_orders_menu():
     """Spec 003 (T46): la opción "[O] Orders" del menú principal, con las mismas acciones que `orders`."""
     from core.execution_status import STAGE2_TESTS
@@ -1589,7 +1621,8 @@ def flow_orders_menu():
                      Choice("kill_off", name="[3] Kill switch OFF"),
                      Choice("lift", name="[4] Lift the weekly pause"),
                      Choice("test", name="[5] Record a stage 2 test"), Choice("stage", name="[6] Stage"),
-                     Choice("back", name="[7] Back to Main Menu")],
+                     Choice("judge", name="[7] Lesson and emotions of an automatic operation"),
+                     Choice("back", name="[8] Back to Main Menu")],
             pointer=">", qmark="", style=INQUIRER_STYLE).execute()
         if action == "back":
             return
@@ -1605,6 +1638,8 @@ def flow_orders_menu():
             console.print(orders_record_test(name, get_mandatory_text("What happened? (recorded)"))[1])
         elif action == "stage":
             console.print(orders_stage_text())
+        elif action == "judge":
+            flow_judge_automatic_operation()
         input("Press Enter to continue...")
 
 

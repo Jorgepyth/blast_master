@@ -9,15 +9,17 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Mapping, NamedTuple, Optional
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy.orm import Session
 
+import cli.main as cli
 from config.execution import magic_for
 from tests.fakes.fake_ea import FakeEA
 from tools.database import OrderEvent, TacticalAudit, UnifiedDepartment, init_db
 from tools.execution_channel import FileChannel
-from tools.execution_reconcile import half_results, ingest_events, reconcile_operation
+from tools.execution_reconcile import half_results, ingest_events, reconcile_operation, update_demo_auto_judgement
 from tools.execution_store import insert_plan
 
 UTC = timezone.utc
@@ -228,3 +230,60 @@ def test_stop_out_closes_both_halves(account):
                                                                           "commission": "0", "swap": "0"})]
     halves = half_results(events)
     assert [(h.half, h.exit) for h in halves] == [("A", Decimal("7740.00")), ("B", Decimal("7740.00"))]
+
+
+# --- T50: juicio de una operación automática --------------------------------------------------------------------------
+
+
+def reconciled_row(session):
+    run(session, BOTH, BOTH_DEALS)
+    (row,) = demo_rows(session)
+    return row
+
+
+def test_edit_the_lesson_of_an_automatic_operation_without_new_rows(account):
+    row = reconciled_row(account)
+    before = account.query(TacticalAudit).count()
+    update_demo_auto_judgement(account, row.id, lesson_learned="Took the full target; B ran to 7640 as planned",
+                               primary_emotion="Equanimity", emotions=["consistency"])
+    assert account.query(TacticalAudit).count() == before
+    edited = account.get(TacticalAudit, row.id)
+    assert (edited.lesson_learned, edited.primary_emotion, edited.emotions) == (
+        "Took the full target; B ran to 7640 as planned", "Equanimity", ["consistency"])
+    assert float(edited.r_multiple) == 1.075                             # la ejecución no cambia
+
+
+@pytest.mark.parametrize("fields", [dict(entry_price=1.0), dict(r_multiple=2.0), dict(g1_trend_15m=True)])
+def test_execution_fields_are_written_only_by_reconciliation(account, fields):
+    row = reconciled_row(account)
+    with pytest.raises(ValueError, match="only judgement fields"):
+        update_demo_auto_judgement(account, row.id, **fields)
+
+
+def test_manual_rows_are_not_edited_here(account):
+    account.add(TacticalAudit(id="manual-1", trade_id=US500, order_filled=True))
+    account.commit()
+    with pytest.raises(ValueError, match="not an automatic"):
+        update_demo_auto_judgement(account, "manual-1", lesson_learned="x")
+
+
+def test_the_judgement_screen(account, monkeypatch):
+    row = reconciled_row(account)
+    monkeypatch.setattr(cli, "get_active_engine", lambda: account.get_bind())
+    with patch("InquirerPy.inquirer.select") as select, patch("InquirerPy.inquirer.text") as text, \
+            patch("InquirerPy.inquirer.checkbox") as checkbox:
+        select.return_value.execute.side_effect = [row.id, "Grounded Confidence"]
+        text.return_value.execute.return_value = "Let the program manage it; no interference"
+        checkbox.return_value.execute.return_value = ["consistency", "statistical thinking"]
+        assert cli.flow_judge_automatic_operation() == row.id
+    account.expire_all()
+    edited = account.get(TacticalAudit, row.id)
+    assert (edited.lesson_learned, edited.primary_emotion, edited.emotions) == (
+        "Let the program manage it; no interference", "Grounded Confidence", ["consistency", "statistical thinking"])
+    assert account.query(TacticalAudit).count() == 1
+
+
+def test_the_judgement_screen_without_automatic_operations(account, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "get_active_engine", lambda: account.get_bind())
+    assert cli.flow_judge_automatic_operation() is None
+    assert "No automatic operations" in capsys.readouterr().out

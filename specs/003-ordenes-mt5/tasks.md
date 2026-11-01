@@ -683,10 +683,19 @@
       una vez, sin fila), conciliación repetida (no duplica), operación abierta, sin transacciones a las 26 h, ansiedad
       de la confirmación, `stop_out`, y en la apertura: conciliada fuera de la lista con su fila, y `unreconciled` a las
       25 h. SUITE: `2033 passed, 3 skipped, 511 warnings in 107.71s`; `.data/` no existe antes ni después.
-- [ ] T50. Flujo de juicio de una operación automática: lección y emociones sobre su propia fila, sin gates de
+- [x] T50. Flujo de juicio de una operación automática: lección y emociones sobre su propia fila, sin gates de
       entrada y sin crear filas. (RF-47)
       Hecho cuando: test que edita la lección de una fila `demo_auto` y comprueba que no hay filas nuevas; SUITE en
       verde.
+      **Hecho 2026-11-01:** `tools/execution_reconcile.py`: `update_demo_auto_judgement(session, tactical_id, **campos)`
+      edita solo los campos de juicio (`JUDGEMENT_FIELDS`: lección, imagen de la lección, emoción principal, emociones
+      antes, durante y después, niveles de impaciencia y claridad, errores de conducta, patrones cognitivos, si siguió
+      el plan) de una fila `demo_auto` existente; un campo de ejecución o de gates, o una fila manual, es error; nunca
+      crea filas. `demo_auto_rows(session)`. `cli/main.py:flow_judge_automatic_operation()`, opción [7] del menú Orders:
+      elige la operación (análisis, plan, cierre, resultado en R) y pide lección, emoción principal y emociones, todo
+      opcional y sin gates. 7 tests: editar la lección sin filas nuevas y sin tocar la ejecución, campos de ejecución y
+      de gates rechazados, fila manual rechazada, la pantalla con `inquirer` simulado y sin operaciones. SUITE: `2040
+      passed, 3 skipped, 511 warnings in 137.97s`; `.data/` no existe antes ni después.
 - [ ] T51. Reportes: `origin` en `tools/report_data.py` y en las columnas de segmento de `core/analytics_engine.py`.
       (RF-46)
       Hecho cuando: test con filas manuales y `demo_auto` que muestra los totales en dinero por origen; SUITE en verde.
