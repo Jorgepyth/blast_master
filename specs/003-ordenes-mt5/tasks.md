@@ -56,7 +56,8 @@
 - **Agregados al protocolo del canal** (los tiene que respetar el programa de MetaTrader, T58 a T66): el evento
   `not_placed` con `reason` (distinto de `rejected`, el rechazo del broker); `server_utc_offset_s` en el estado (hora
   del servidor − UTC, en vivo; las sesiones van en hora del servidor); las posiciones propias como
-  `position.<n>.<dato>`. Detalle en los registros de T15, T19, T22 y T31.
+  `position.<n>.<dato>`; y todo evento de cierre nombra su mitad, con su propio resultado (un `stop_out` de las dos
+  mitades son dos eventos; la ingesta rechaza uno sin mitad, R5). Detalle en los registros de T15, T19, T22, T31 y R5.
 - **Estados agregados a los de RF-40:** `awaiting send (N min left)`, `closed: manual` y `closed: protection failed`
   (T30).
 - **Antes de usar el sistema:** `COMMISSION_PER_LOT` es obligatoria fuera de `off` (T70); sin tope de spread, sin hora
@@ -949,10 +950,20 @@ protocolo.
       `tests/test_execution_engine.py`). 3 tests nuevos: `auto` sin la Etapa 2 guarda un plan `confirm` sin enviar, el
       proceso de fondo sale con 3 sin calcular, y `send_with_retries` se niega. SUITE: `2136 passed, 3 skipped, 511
       warnings in 94.03s`; `.data/` no existe antes ni después.
-- [ ] R5. Todo cierre nombra su mitad (medio, M4): la ingesta rechaza un cierre sin mitad, y el resultado ya no se
+- [x] R5. Todo cierre nombra su mitad (medio, M4): la ingesta rechaza un cierre sin mitad, y el resultado ya no se
       reparte entre las dos mitades. Agregado al protocolo para T66. (RF-37, RF-44)
       Hecho cuando: tests de un cierre sin mitad rechazado por la ingesta y de un cierre de las dos mitades con un
       evento por mitad, conciliado sin duplicar el resultado; SUITE en verde.
+      **Hecho 2026-11-01:** `tools/execution_reconcile.py`: `ingest_events` rechaza un evento de cierre sin mitad
+      (`first_target`, `final_target`, `stop`, `breakeven_missed`, `protection_failed`, `stop_out`, o
+      `manual_intervention` con `action=close`) y lo informa en `problems`; `half_results` asigna cada cierre solo a su
+      mitad, así un resultado nunca se reparte ni se repite. `core/execution_status._closes` hace lo mismo. Regla
+      anotada en el protocolo de plan.md §2.4 (para T66): un `stop_out` de las dos mitades son dos eventos, cada uno con
+      su resultado. Tests: la ingesta que rechaza dos cierres sin mitad y deja entrar el de la mitad B y una
+      intervención que no cierra; el `stop_out` de las dos mitades con un evento por mitad (−8.40 cada una, sin
+      duplicar); un cierre sin mitad que no reparte nada; y en la máquina de estados, el `stop_out` y el cierre a mano
+      por mitad, y el cierre sin mitad que no cierra ninguna. SUITE: `2139 passed, 3 skipped, 511 warnings in 98.54s`;
+      `.data/` no existe antes ni después.
 - [ ] R6. Notion (medio, M3): mientras `NOTION_ORIGIN_PROPERTY` no esté configurada, las filas `demo_auto` esperan sin
       sincronizar y las manuales siguen como hoy; así nunca suben sin su origen (D37, plan T17). (RF-46)
       Hecho cuando: tests con `requests_mock` con y sin la clave; SUITE en verde.

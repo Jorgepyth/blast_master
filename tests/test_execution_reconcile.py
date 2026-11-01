@@ -91,6 +91,20 @@ def test_events_that_cannot_be_placed_are_reported(setup):
     assert events_in(data, ACCOUNTS["000"]) == [] and events_in(data, ACCOUNTS["001"]) == []
 
 
+def test_a_close_without_its_half_is_rejected(setup):
+    """Revisión M4: un cierre sin mitad no entra (su resultado no se puede asignar); el de su mitad, sí."""
+    ea, channel, data, (_, us_plan) = setup
+    ea.emit("stop_out", plan=us_plan, price="7740.00", profit="-16.80")
+    ea.emit("manual_intervention", plan=us_plan, action="close", price="7741.00")
+    ea.emit("manual_intervention", plan=us_plan, half="A", action="modify")   # no es un cierre: entra
+    ea.emit("stop_out", plan=us_plan, half="B", price="7740.00", profit="-8.40")
+    result = ingest_events(channel, ACCOUNTS, data_dir=str(data))
+    assert result.inserted == 2
+    assert [p.split(": ", 1)[1] for p in result.problems] == [
+        "stop_out without its half (plan 1000001)", "manual_intervention without its half (plan 1000001)"]
+    assert [(r[3], r[4]) for r in events_in(data, ACCOUNTS["001"])] == [("manual_intervention", "A"), ("stop_out", "B")]
+
+
 def test_unreadable_lines_are_reported(setup, tmp_path):
     ea, channel, data, _ = setup
     folder = tmp_path / "channel" / "events"
@@ -226,10 +240,18 @@ def test_the_confirmation_anxiety_goes_to_the_row(account):
 
 
 def test_stop_out_closes_both_halves(account):
-    events = [fill("A"), fill("B"), Ev(1000001, "stop_out", at(30), None, {"price": "7740.00", "profit": "-16.80",
-                                                                          "commission": "0", "swap": "0"})]
+    """Revisión M4: un `stop_out` de las dos mitades son dos eventos, cada uno con su resultado; no se duplica."""
+    stop_out = {"price": "7740.00", "profit": "-8.40", "commission": "0", "swap": "0"}
+    events = [fill("A"), fill("B"), Ev(1000001, "stop_out", at(30), "A", stop_out),
+              Ev(1000001, "stop_out", at(30), "B", stop_out)]
     halves = half_results(events)
-    assert [(h.half, h.exit) for h in halves] == [("A", Decimal("7740.00")), ("B", Decimal("7740.00"))]
+    assert [(h.half, h.exit, h.profit) for h in halves] == [("A", Decimal("7740.00"), Decimal("-8.40")),
+                                                           ("B", Decimal("7740.00"), Decimal("-8.40"))]
+
+
+def test_a_close_without_its_half_is_never_spread_over_both(account):
+    events = [fill("A"), fill("B"), Ev(1000001, "stop_out", at(30), None, {"price": "7740.00", "profit": "-16.80"})]
+    assert half_results(events) is None                       # las dos siguen abiertas: nada que conciliar
 
 
 # --- T50: juicio de una operación automática --------------------------------------------------------------------------

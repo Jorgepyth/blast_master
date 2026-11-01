@@ -222,6 +222,9 @@ checksum=…
 ```
 
 Evento (una línea): `at=2026-11-02T12:46:01.123Z|uid=ea-…-000123|plan=1000042|half=A|kind=filled|ticket=9876543|price=7685.80|volume=0.1|deal_reason=expert`.
+Todo evento de cierre (`first_target`, `final_target`, `stop`, `breakeven_missed`, `protection_failed`, `stop_out` y
+`manual_intervention` con `action=close`) nombra la mitad que cierra, con su propio resultado: un `stop_out` de las dos
+mitades son dos eventos. La ingesta rechaza un cierre sin mitad (revisión del 2026-11-01, M4).
 
 ### 2.5 Identificación de las posiciones
 

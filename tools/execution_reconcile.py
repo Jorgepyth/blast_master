@@ -6,12 +6,14 @@ T40: `ingest_events` lleva los eventos completos del programa (`Channel.read_eve
 del diario que corresponde: la cuenta sale del número de plan (`config.execution.account_key_of`) y el análisis, del
 plan guardado en esa cuenta. El resto de las claves de la línea queda en el `payload`. Un `event_uid` ya ingerido no se
 repite (la tabla lo tiene único). Un evento sin plan, o de un plan que no está en su cuenta, no se descarta en silencio:
-va a `problems`, junto con las líneas ilegibles que informa el canal.
+va a `problems`, junto con las líneas ilegibles que informa el canal. Tampoco entra un cierre sin su mitad: cada evento
+de cierre nombra la mitad que cierra (`half=A` o `half=B`; un `stop_out` de las dos son dos eventos), porque el
+resultado de cada mitad sale de su propio evento (revisión M4).
 
 T49: la conciliación y la fila `demo_auto` (RF-44 a RF-46; plan §2.2, §3.8). `half_results` arma cada mitad con sus
 eventos: entrada y volumen del `filled`; salida, resultado, comisión y swap del evento de cierre (`first_target`,
-`final_target`, `stop`, `breakeven_missed`, `protection_failed`, `stop_out` sin mitad = todas, o `manual_intervention`
-con `action=close`). Si alguna mitad llenada sigue abierta, todavía no hay nada que conciliar. `reconcile_operation`
+`final_target`, `stop`, `breakeven_missed`, `protection_failed`, `stop_out`, o `manual_intervention` con
+`action=close`), siempre de su mitad. Si alguna mitad llenada sigue abierta, todavía no hay nada que conciliar. `reconcile_operation`
 compara con las transacciones (`core.execution_results.reconcile`): conciliada, crea una sola fila `demo_auto` por
 operación (`order_plan_number`) con la tabla de §2.2 y el nivel de ansiedad y la justificación de la confirmación (T36),
 y anota `reconciled`; con diferencias, anota `reconcile_mismatch` con el detalle, una sola vez. Los campos de juicio
@@ -64,6 +66,9 @@ def ingest_events(channel: Channel, accounts: Mapping[str, str], *, data_dir: st
         if event.plan_number is None:
             result.problems.append(f"{event.uid}: event without plan ({event.kind})")
             continue
+        if _is_close(event.kind, event.fields) and event.half not in ("A", "B"):
+            result.problems.append(f"{event.uid}: {event.kind} without its half (plan {event.plan_number})")
+            continue
         key = account_key_of(event.plan_number)
         trade_id = trade_of.get(event.plan_number)
         if key not in accounts or trade_id is None:
@@ -94,16 +99,18 @@ def _number(payload: Mapping[str, Any], key: str) -> Decimal:
     return ZERO if value in (None, "") else Decimal(str(value))
 
 
+def _is_close(kind: str, fields: Mapping[str, Any]) -> bool:
+    return kind in _CLOSING or (kind == "manual_intervention" and fields.get("action") == "close")
+
+
 def half_results(events: Sequence[Any]) -> Optional[List[HalfResult]]:
-    """Las mitades cerradas de una operación, desde sus eventos; `None` si alguna mitad llenada sigue abierta."""
+    """Las mitades cerradas de una operación, desde sus eventos; `None` si alguna mitad llenada sigue abierta. Cada
+    cierre cuenta solo para su mitad: un resultado nunca se reparte ni se repite (revisión M4)."""
     fills = {e.half: e for e in events if e.kind == "filled" and e.half in ("A", "B")}
     closes: Dict[str, Any] = {}
     for e in sorted(events, key=lambda e: e.at_utc):
-        closing = e.kind in _CLOSING or (e.kind == "manual_intervention" and e.payload.get("action") == "close")
-        if not closing:
-            continue
-        for half in ([e.half] if e.half else sorted(fills)):
-            closes.setdefault(half, e)
+        if _is_close(e.kind, e.payload) and e.half in fills:
+            closes.setdefault(e.half, e)
     if not fills or set(fills) - set(closes):
         return None
     halves = []

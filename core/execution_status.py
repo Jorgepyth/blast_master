@@ -134,7 +134,7 @@ def _minutes_left(deadline: datetime, now_utc: datetime) -> int:
 
 
 def _closes(events: Sequence[StatusEvent], filled: set) -> Dict[str, Tuple[str, datetime]]:
-    """Cómo y cuándo cerró cada mitad llenada."""
+    """Cómo y cuándo cerró cada mitad llenada. Cada cierre nombra su mitad (revisión M4; la ingesta rechaza uno sin)."""
     closes: Dict[str, Tuple[str, datetime]] = {}
     for e in events:
         kind = e.kind
@@ -142,9 +142,8 @@ def _closes(events: Sequence[StatusEvent], filled: set) -> Dict[str, Tuple[str, 
             kind = "manual"
         elif kind not in _CLOSING:
             continue
-        for half in ([e.half] if e.half else sorted(filled)):
-            if half in filled and half not in closes:
-                closes[half] = (kind, e.at_utc)
+        if e.half in filled and e.half not in closes:
+            closes[e.half] = (kind, e.at_utc)
     return closes
 
 

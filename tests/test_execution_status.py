@@ -222,12 +222,19 @@ def test_breakeven_missed():
 
 
 def test_stop_out_closes_every_half():
-    result = state(FILLED_BOTH + [ev("stop_out", 500)], now=1000)
+    result = state(FILLED_BOTH + [ev("stop_out", 500, "A"), ev("stop_out", 500, "B")], now=1000)
     assert (result.label, result.closed) == (LABEL_STOP_OUT, True)
 
 
+def test_a_close_without_its_half_closes_nothing():
+    """Revisión M4: la ingesta ya no deja entrar un cierre sin mitad; si llegara, no cierra ninguna."""
+    result = state(FILLED_BOTH + [ev("stop_out", 500)], now=1000)
+    assert (result.label, result.closed) == ("order filled", False)
+
+
 def test_closed_by_hand_after_the_reason():
-    events = FILLED_BOTH + [ev("manual_intervention", 500, action="close"), ev("manual_reason", 520, reason="news")]
+    events = FILLED_BOTH + [ev("manual_intervention", 500, "A", action="close"),
+                            ev("manual_intervention", 500, "B", action="close"), ev("manual_reason", 520, reason="news")]
     assert state(events, now=1000).label == LABEL_CLOSED_MANUAL
 
 
