@@ -9,9 +9,9 @@
 //| motivo y el archivo se borra. Una que pasa todas se marca         |
 //| procesada (se mueve a processing\) antes de cualquier colocacion. |
 //|                                                                   |
-//| Hasta T63 la colocacion esta apagada en el codigo                 |
-//| (BM_PLACEMENT_ENABLED): una orden que pasa todo deja not_placed   |
-//| con el motivo placement_disabled.                                 |
+//| La colocacion esta en Trade.mqh (T63). En la demo sigue apagada   |
+//| hasta T76: una orden que pasa todo deja not_placed con el motivo  |
+//| placement_disabled.                                               |
 //+------------------------------------------------------------------+
 #ifndef BLASTMASTER_ORDERS_MQH
 #define BLASTMASTER_ORDERS_MQH
@@ -19,10 +19,9 @@
 #include "Channel.mqh"
 #include "Events.mqh"
 #include "Checks.mqh"
+#include "Trade.mqh"
 
 const string BM_INSTRUCTIONS_DIR = "instructions";
-const string BM_PROCESSING_DIR   = "processing";
-const bool   BM_PLACEMENT_ENABLED = false;   // T63 la enciende
 
 //+------------------------------------------------------------------+
 //| No coloca: deja el evento not_placed y borra la orden.            |
@@ -42,7 +41,7 @@ void BmRefuse(const string dir, const string name, const long plan, const string
 //+------------------------------------------------------------------+
 //| Atiende las ordenes pendientes. Devuelve cuantas miro.            |
 //+------------------------------------------------------------------+
-int BmProcessInstructions(const string dir, const long login, const bool tester)
+int BmProcessInstructions(const string dir, const long login, const bool tester, const bool attach)
   {
    string folder = dir + "\\" + BM_INSTRUCTIONS_DIR;
    string name;
@@ -97,15 +96,18 @@ int BmProcessInstructions(const string dir, const long login, const bool tester)
                      GetLastError());
          continue;
         }
-      if(!BM_PLACEMENT_ENABLED)
+      if(!BmTradingAllowed(tester))
         {
          BmFields extra;
          BmFieldsReset(extra);
          BmAdd(extra, "reason", "placement_disabled");
+         BmAdd(extra, "detail", "placement on the demo account starts at T76");
          BmEmit(dir, "not_placed", plan, "", extra);
-         PrintFormat("BlastMasterExecutor: plan %I64d passed every check (RF-28); placement is off until T63", plan);
+         PrintFormat("BlastMasterExecutor: plan %I64d passed every check (RF-28); placement on the demo account "
+                     "starts at T76", plan);
          continue;
         }
+      BmPlace(dir, order, attach);
      }
    return(found);
   }

@@ -261,6 +261,8 @@ class Instruction:
     contract_size: Decimal         # datos del contrato que tiene que informar MetaTrader (RF-12)
     volume_min: Decimal
     volume_step: Decimal
+    # T63: segundos para que cada mitad quede con stop y objetivo en el servidor; si no, se cierra (RF-29)
+    protection_timeout_s: int
 
     def __post_init__(self):
         if isinstance(self.plan_number, bool) or not isinstance(self.plan_number, int) or self.plan_number <= 0:
@@ -275,9 +277,10 @@ class Instruction:
                      "contract_size", "volume_min", "volume_step"):
             if not isinstance(getattr(self, name), Decimal) or getattr(self, name) < 0:
                 raise ValueError(f"{name} must be a Decimal of 0 or more, not {getattr(self, name)!r}")
-        if isinstance(self.max_exposed_analyses, bool) or not isinstance(self.max_exposed_analyses, int) \
-                or self.max_exposed_analyses < 1:
-            raise ValueError(f"max_exposed_analyses {self.max_exposed_analyses!r} must be a positive integer")
+        for name in ("max_exposed_analyses", "protection_timeout_s"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"{name} {value!r} must be a positive integer")
         for moment in (self.anchor_utc, self.saved_utc, self.caps_checked_utc):
             utc_text(moment)
 
@@ -328,6 +331,7 @@ def instruction_fields(instruction: Instruction, *, written_utc: datetime,
         "contract_size": i.contract_size,
         "volume_min": i.volume_min,
         "volume_step": i.volume_step,
+        "protection_timeout_s": i.protection_timeout_s,
     }
 
 

@@ -196,13 +196,15 @@ commission_per_lot=0
 contract_size=1
 volume_min=0.1
 volume_step=0.1
+protection_timeout_s=10
 checksum=5f0c…
 ```
 
 `expires_utc` = el menor entre `saved_utc` + 15 min y `written_utc` + 60 s (RF-28). Desde T62 la orden trae también
 los límites con que el programa la verifica antes de colocar (RF-28): el tope del spread del activo y en % de la unidad,
-el máximo de análisis expuestos, la tolerancia del riesgo, la comisión por lote y los datos del contrato. El programa no
-tiene configuración propia (T23, T26).
+el máximo de análisis expuestos, la tolerancia del riesgo, la comisión por lote y los datos del contrato. Desde T63
+trae también `protection_timeout_s`, los segundos que tiene cada mitad para quedar con stop y objetivo en el servidor
+antes de cerrarse (RF-29). El programa no tiene configuración propia (T23, T26).
 
 Estado (fragmento):
 
@@ -236,6 +238,14 @@ Evento (una línea): `at=2026-11-02T12:46:01.123Z|uid=ea-…-000123|plan=1000042
 Todo evento de cierre (`first_target`, `final_target`, `stop`, `breakeven_missed`, `protection_failed`, `stop_out` y
 `manual_intervention` con `action=close`) nombra la mitad que cierra, con su propio resultado: un `stop_out` de las dos
 mitades son dos eventos. La ingesta rechaza un cierre sin mitad (revisión del 2026-11-01, M4).
+
+Datos de los eventos de la colocación (T63): `placed` una vez, si se llenó alguna mitad; `filled` por mitad, con
+`ticket` (la posición), `deal`, `price`, `volume`, `commission` (de la transacción) y el `sl` y el `tp` que tiene la
+posición en el servidor; `rejected` por mitad, con `reason` (el código del broker, `TRADE_RETCODE_…`) y `detail`; y
+`protection_failed` por mitad, con `ticket`, `deal`, `price`, `volume`, `profit`, `commission`, `swap` y `detail`. Si
+la transacción todavía no aparece en el historial, `deal` lo dice y faltan sus datos: la conciliación (RF-44) lo marca.
+En la cuenta demo el programa no coloca ni cierra nada hasta T76 (`BM_DEMO_PLACEMENT_ENABLED`): una orden que pasa las
+verificaciones deja `not_placed` con `placement_disabled`.
 
 ### 2.5 Identificación de las posiciones
 

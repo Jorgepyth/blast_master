@@ -14,6 +14,9 @@ prueba no dependa del segundo exacto en que el programa las lee.
 - sin `--kill-switch`, cuatro órdenes de compra de XAUUSD: una válida (999000001), una vencida (999000002), una ya
   procesada (999000003) y una de otra cuenta (999000004);
 - con `--kill-switch`, la bandera del apagado de emergencia y una orden válida (999000005).
+`python -m tools.ea_scenarios t63 --start ... --price ... --login <cuenta>`: una sola orden válida (999000011), la que el
+programa coloca. Con la entrada `InpTesterNoProtection` del programa apagada, las dos mitades quedan con stop y
+objetivo; encendida, quedan sin ellos y el programa las cierra a los 10 s con `protection_failed`.
 `python -m tools.ea_scenarios results` muestra los eventos que dejó el programa en esa carpeta.
 """
 import argparse
@@ -59,7 +62,7 @@ def _order(plan: int, start: datetime, price: Decimal, login: str) -> Instructio
         balance_used=Decimal("10000.00"), caps_checked_utc=start - timedelta(minutes=1),
         spread_max_price=Decimal("1.0"), spread_max_pct_of_risk=Decimal("10"), max_exposed_analyses=3,
         risk_cap_tolerance=Decimal("0.05"), commission_per_lot=Decimal("0"), contract_size=Decimal("100"),
-        volume_min=Decimal("0.01"), volume_step=Decimal("0.01"))
+        volume_min=Decimal("0.01"), volume_step=Decimal("0.01"), protection_timeout_s=10)
 
 
 def _write(channel: FileChannel, order: Instruction, *, written: datetime, expires: datetime,
@@ -90,6 +93,16 @@ def write_t62(common_files_dir: str, *, start: datetime, price: Decimal, login: 
     return written
 
 
+def write_t63(common_files_dir: str, *, start: datetime, price: Decimal, login: str) -> List[str]:
+    """La orden de la prueba de T63: válida, para que el programa la coloque. Devuelve qué escribió."""
+    channel = tester_channel(common_files_dir)
+    clear(channel)
+    order = _order(11, start, price, login)
+    _write(channel, order, written=start, expires=start + timedelta(days=1))
+    return [f"{order.plan_number} valid: {order.side} {order.volume_half} + {order.volume_half}, stop {order.stop}, "
+            f"targets {order.tp_a} / {order.tp_b}"]
+
+
 def results(common_files_dir: str) -> List[str]:
     events = tester_channel(common_files_dir).read_events()
     lines = [f"{e.plan_number} {e.kind} {e.fields.get('reason', '')} {e.fields.get('detail', '')}".rstrip()
@@ -107,6 +120,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                           "01:00 is 16:00 of the day before in the bank while the server runs at UTC+3")
     t62.add_argument("--login", required=True, help="the account number the tester runs with")
     t62.add_argument("--kill-switch", action="store_true")
+    t63 = sub.add_parser("t63", help="the order for the T63 placement checks in the strategy tester")
+    for name in ("--start", "--price", "--login"):
+        t63.add_argument(name, required=True, type=Decimal if name == "--price" else str)
     sub.add_parser("results", help="the events the program left in the tester folder")
     args = parser.parse_args(argv)
     from config.execution import CONFIG
@@ -117,8 +133,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("\n".join(results(CONFIG.mt5_common_files_dir)) or "no events yet")
         return 0
     start = datetime.strptime(args.start, "%Y-%m-%dT%H:%M").replace(tzinfo=timezone.utc)
-    for line in write_t62(CONFIG.mt5_common_files_dir, start=start, price=args.price, login=args.login,
-                          kill_switch=args.kill_switch):
+    if args.command == "t63":
+        lines = write_t63(CONFIG.mt5_common_files_dir, start=start, price=args.price, login=args.login)
+    else:
+        lines = write_t62(CONFIG.mt5_common_files_dir, start=start, price=args.price, login=args.login,
+                          kill_switch=args.kill_switch)
+    for line in lines:
         print(line)
     return 0
 

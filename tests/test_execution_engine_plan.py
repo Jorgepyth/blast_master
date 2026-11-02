@@ -763,15 +763,15 @@ def test_sending_with_retries_refuses_before_stage_2(world):
     assert world.plans() == [] and ctx.channel.read_message("instructions/1000001") is None
 
 
-# --- T62: la orden trae los límites con que el programa la verifica (RF-28) ------------------------------------------
+# --- T62 y T63: la orden trae los límites con que el programa la verifica (RF-28) y el plazo para protegerla (RF-29) --
 
 def test_the_order_carries_the_limits_the_program_checks(world):
-    ctx, ea = world(mode="auto", COMMISSION_PER_LOT="7")
+    ctx, ea = world(mode="auto", COMMISSION_PER_LOT="7", PROTECTION_TIMEOUT_S="12")
     out = plan_on_save(ANALYSIS, ctx)
     order = ctx.channel.read_message(f"instructions/{out.plan_number}")
     assert {k: order[k] for k in ("spread_max_price", "spread_max_pct_of_risk", "max_exposed_analyses",
                                   "risk_cap_tolerance", "commission_per_lot", "contract_size", "volume_min",
-                                  "volume_step")} == {
+                                  "volume_step", "protection_timeout_s")} == {
         "spread_max_price": "1.0", "spread_max_pct_of_risk": "10", "max_exposed_analyses": "3",
         "risk_cap_tolerance": "0.05", "commission_per_lot": "7", "contract_size": "1", "volume_min": "0.1",
-        "volume_step": "0.1"}
+        "volume_step": "0.1", "protection_timeout_s": "12"}

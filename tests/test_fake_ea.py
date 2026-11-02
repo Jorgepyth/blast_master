@@ -42,7 +42,7 @@ def instruction(plan=1000042, **change):
                   caps_checked_utc=at("2026-11-02 12:45:23"), spread_max_price=Decimal("1.0"),
                   spread_max_pct_of_risk=Decimal("10"), max_exposed_analyses=3, risk_cap_tolerance=Decimal("0.05"),
                   commission_per_lot=Decimal("0"), contract_size=Decimal("1"), volume_min=Decimal("0.1"),
-                  volume_step=Decimal("0.1"))
+                  volume_step=Decimal("0.1"), protection_timeout_s=10)
     fields.update(change)
     return Instruction(**fields)
 

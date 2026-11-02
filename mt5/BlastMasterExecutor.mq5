@@ -2,14 +2,16 @@
 //| BlastMasterExecutor.mq5 - programa automatico de blast_master     |
 //| (spec 003: ordenes automaticas en la cuenta demo).                |
 //|                                                                   |
-//| Hasta T62 no coloca, modifica ni cancela ordenes. Al arrancar     |
-//| (T59) revisa que la cuenta sea demo y que no corra otra copia     |
-//| para la misma cuenta; si algo falla, no arranca y deja el motivo  |
-//| en el log. Despues escribe el estado cada 10 s (T60), responde    |
-//| cada segundo los pedidos de velas y transacciones (T61) y lee las |
-//| ordenes con sus verificaciones (T62), con la colocacion apagada   |
-//| en el codigo. Las tareas siguientes agregan la colocacion (T63) y |
-//| la gestion (T64 a T66).                                           |
+//| Al arrancar (T59) revisa que la cuenta sea demo y que no corra    |
+//| otra copia para la misma cuenta; si algo falla, no arranca y deja |
+//| el motivo en el log. Despues escribe el estado cada 10 s (T60),   |
+//| responde cada segundo los pedidos de velas y transacciones (T61), |
+//| lee las ordenes con sus verificaciones (T62), coloca las dos      |
+//| mitades y cierra la que no quede con stop y objetivo (T63). En la |
+//| cuenta demo no coloca ni cierra nada hasta T76                    |
+//| (BM_DEMO_PLACEMENT_ENABLED en Trade.mqh): por ahora opera solo en |
+//| el probador. Las tareas siguientes agregan la gestion (T64 a      |
+//| T66).                                                             |
 //|                                                                   |
 //| El protocolo con blast_master (archivos key=value en              |
 //| Common\Files\BlastMaster\<cuenta>\) esta en                       |
@@ -20,8 +22,8 @@
 //| archivo sin marca de codificacion como ANSI.                      |
 //+------------------------------------------------------------------+
 #property copyright   "blast_master"
-#property version     "1.04"
-#property description "blast_master: ordenes de la cuenta demo (spec 003). Todavia no opera."
+#property version     "1.05"
+#property description "blast_master: ordenes de la cuenta demo (spec 003). En la demo todavia no opera."
 
 #include <BlastMaster/Magic.mqh>
 #include <BlastMaster/Channel.mqh>
@@ -31,6 +33,10 @@
 
 // Cada cuanto corre OnTimer, en segundos (plan 1: temporizador de 1 s).
 #define BM_TIMER_SECONDS    1
+
+// Solo para la prueba de T63 en el probador: las mitades salen sin stop ni objetivo y no se les ponen, para ver el
+// cierre con protection_failed. Fuera del probador no hace nada.
+input bool InpTesterNoProtection = false;   // Probador: colocar sin stop ni objetivo (prueba de T63)
 
 int    g_lock    = INVALID_HANDLE;  // candado de una sola copia por cuenta (RF-27)
 long   g_login   = 0;               // la cuenta con la que arranco
@@ -78,9 +84,13 @@ bool BmStart(string &reason)
          others++;
      }
    PrintFormat("BlastMasterExecutor started for account %I64d (%s, %s), channel Common\\Files\\%s, protocol %d. "
-               "Own magic numbers %I64d to %I64d: %d own positions, %d others left alone (RF-35). It does not trade "
-               "yet.", g_login, tester ? "tester" : "demo", AccountInfoString(ACCOUNT_SERVER), g_channel,
-               BM_PROTOCOL_VERSION, BM_MAGIC_BASE, BM_MAGIC_BASE + BM_MAGIC_SPAN - 1, own, others);
+               "Own magic numbers %I64d to %I64d: %d own positions, %d others left alone (RF-35). %s",
+               g_login, tester ? "tester" : "demo", AccountInfoString(ACCOUNT_SERVER), g_channel,
+               BM_PROTOCOL_VERSION, BM_MAGIC_BASE, BM_MAGIC_BASE + BM_MAGIC_SPAN - 1, own, others,
+               BmTradingAllowed(tester) ? "It places orders." : "It does not trade on the demo account yet (T76).");
+   if(InpTesterNoProtection)
+      Print(tester ? "BlastMasterExecutor: InpTesterNoProtection is on: orders go out without stop and target (T63 "
+                     "test)" : "BlastMasterExecutor: InpTesterNoProtection only works in the tester: ignored");
    g_started = true;
    g_status_ms = 0;                 // el primer estado sale en la proxima vuelta del temporizador
    return(true);
@@ -154,8 +164,12 @@ void OnTimer()
       PrintFormat("BlastMasterExecutor: request not answered: %s", request_problem);
      }
    bool tester = (bool)MQLInfoInteger(MQL_TESTER);
-   if(!tester || g_had_tick)        // en el probador el tiempo corre con los ticks: antes, el mercado figura cerrado
-      BmProcessInstructions(g_channel, g_login, tester);
+   if(tester && !g_had_tick)        // en el probador el tiempo corre con los ticks: antes, el mercado figura cerrado
+      return;
+   bool no_protection = tester && InpTesterNoProtection;
+   BmProcessInstructions(g_channel, g_login, tester, !no_protection);
+   if(BmTradingAllowed(tester))
+      BmGuardProtection(g_channel, no_protection);
   }
 
 //+------------------------------------------------------------------+

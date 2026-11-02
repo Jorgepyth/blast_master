@@ -321,7 +321,7 @@ PLAN_EXAMPLE = Instruction(
     saved_utc=at("2026-11-02 12:45:21"), risk_pct=Decimal("1.0"), balance_used=Decimal("10000.00"),
     caps_checked_utc=at("2026-11-02 12:45:23"), spread_max_price=Decimal("1.0"), spread_max_pct_of_risk=Decimal("10"),
     max_exposed_analyses=3, risk_cap_tolerance=Decimal("0.05"), commission_per_lot=Decimal("0"),
-    contract_size=Decimal("1"), volume_min=Decimal("0.1"), volume_step=Decimal("0.1"))
+    contract_size=Decimal("1"), volume_min=Decimal("0.1"), volume_step=Decimal("0.1"), protection_timeout_s=10)
 
 # plan.md §2.4, con un número de cuenta de prueba en lugar de XXXXXX544
 PLAN_EXAMPLE_LINES = """version=1
@@ -350,7 +350,8 @@ risk_cap_tolerance=0.05
 commission_per_lot=0
 contract_size=1
 volume_min=0.1
-volume_step=0.1""".split("\n")
+volume_step=0.1
+protection_timeout_s=10""".split("\n")
 
 
 def test_instruction_file_is_the_plan_example(tmp_path):
@@ -525,7 +526,8 @@ def account_in(tmp_path, login="1234544"):
 
 
 @pytest.mark.parametrize("change", [dict(spread_max_price=None), dict(commission_per_lot=Decimal("-1")),
-                                    dict(max_exposed_analyses=0), dict(max_exposed_analyses=True)])
+                                    dict(max_exposed_analyses=0), dict(max_exposed_analyses=True),
+                                    dict(protection_timeout_s=0), dict(protection_timeout_s=True)])
 def test_an_order_without_valid_limits_is_refused(change):
     """T62: el programa verifica con los límites que trae la orden; sin ellos no se arma."""
     with pytest.raises(ValueError):

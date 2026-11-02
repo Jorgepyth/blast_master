@@ -42,6 +42,7 @@ struct BmOrder
    double            contract_size;
    double            volume_min;
    double            volume_step;
+   int               protection_timeout_s;   // T63: segundos para quedar con stop y objetivo (RF-29)
   };
 
 //+------------------------------------------------------------------+
@@ -115,6 +116,10 @@ bool BmParseOrder(const BmFields &fields, BmOrder &order, string &detail)
       missing += " volume_min";
    if(!BmNumberField(fields, "volume_step", order.volume_step))
       missing += " volume_step";
+   double timeout = 0;
+   if(!BmNumberField(fields, "protection_timeout_s", timeout) || timeout < 1)
+      missing += " protection_timeout_s";
+   order.protection_timeout_s = (int)timeout;
    if(missing != "")
      {
       detail = "missing or bad:" + missing;

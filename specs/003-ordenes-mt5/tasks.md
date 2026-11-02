@@ -28,8 +28,8 @@
 
 ## Estado y pendientes (actualizado 2026-11-02, para seguir en otra sesión)
 
-- **Hecho:** T1 a T62 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
-  revisión externa del 2026-11-01 (sección K2). **Sigue:** T63 (colocación, en el probador); de T63 en adelante son
+- **Hecho:** T1 a T63 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
+  revisión externa del 2026-11-01 (sección K2). **Sigue:** T64 (gestión de la mitad B, en el probador); de T64 en adelante son
   🖐 (MetaTrader abierto y el usuario presente).
 - **MetaTrader:** el programa (`mt5/BlastMasterExecutor.mq5`) se instala y compila con `python -m tools.ea_deploy`
   (T58). Un programa ya puesto en un gráfico sigue con la versión vieja hasta quitarlo y volver a ponerlo. En la demo
@@ -1092,9 +1092,27 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       `already_processed`, 999000004 `not_demo_account`; (3) con la bandera, 999000005 `kill_switch`. El registro del
       probador no tiene errores. SUITE: `2166 passed, 3 skipped, 511 warnings in 101.61s`; `.data/` no existe antes ni
       después.
-- [ ] T63. 🖐 Colocación de las dos mitades con stop y objetivo, y cierre si no quedan protegidas en 10 s. (RF-29)
+- [x] T63. 🖐 Colocación de las dos mitades con stop y objetivo, y cierre si no quedan protegidas en 10 s. (RF-29)
       Hecho cuando: en el probador, las dos posiciones aparecen con stop y objetivo; con stop forzado a fallar, la
       posición se cierra y queda `protection_failed`.
+      **Hecho 2026-11-02:** `mt5/include/BlastMaster/Trade.mqh` (nuevo): una orden que pasa las verificaciones abre las
+      dos mitades a mercado, con su número mágico y con stop y objetivo adjuntos al envío (A: `tp_a`, B: `tp_b`),
+      redondeados al tick; llenado IOC si el activo lo admite (RF-32). Eventos: `placed` si se llenó alguna; por mitad
+      `filled` (posición, transacción, precio, volumen, comisión y el stop y objetivo que quedaron en el servidor) o
+      `rejected` (código del broker). Cada segundo `BmGuardProtection` revisa las posiciones propias: a una sin stop u
+      objetivo se los pone desde `processing/<plan>.txt`, y si a los `protection_timeout_s` sigue sin ellos la cierra a
+      mercado y deja `protection_failed` con su mitad y su resultado (sin orden legible, la cierra ya). La orden trae
+      `protection_timeout_s` (`PROTECTION_TIMEOUT_S`; el programa no tiene configuración propia), anotado en plan §2.4
+      con los datos de los eventos. **En la demo la colocación y el cierre siguen apagados hasta T76**
+      (`BM_DEMO_PLACEMENT_ENABLED = false`, con un test que lo exige y la nota en T76). La entrada
+      `InpTesterNoProtection` (solo en el probador) envía sin stop ni objetivo y no los repone. Programa 1.05, 0 errores
+      y 0 avisos. Probador del 2026-11-02, XAUUSD M1 del 28-10 al 29-10, orden 999000011 (compra 0.01 + 0.01, stop 4022,
+      objetivos 4102 / 4162): (1) con la entrada apagada, a las 01:02 las dos mitades a 4061.75 con `sl=4022.00` y
+      `tp=4102.00` / `4162.00`, igual en el registro del probador (`market buy 0.01 XAUUSD sl: 4022.00 tp: 4102.00`);
+      cerradas por fin de la prueba a 4067.14 (saldo 10 010.78); (2) con la entrada encendida, las dos a 4061.75 con
+      `sl=0.00 tp=0.00` y, a las 01:02:10, cerradas a 4061.66 con `protection_failed` por mitad (`no stop and target
+      after 10 s`, resultado −0.09 cada una; saldo 9 999.82). SUITE: `2170 passed, 3 skipped, 511 warnings in 118.86s`;
+      `.data/` no existe antes ni después.
 - [ ] T64. 🖐 Gestión de la mitad B: stop a la entrada o `breakeven_missed`. (RF-30)
       Hecho cuando: en el probador, un caso con el precio del lado bueno mueve el stop y uno con el precio pasado de la
       entrada cierra la mitad B.
@@ -1166,7 +1184,10 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       duplicada, rechazo del broker, mitad sola, `breakeven_missed`, posición ajena en la cuenta, cambio de cuenta en
       MetaTrader, una segunda copia del programa y una intervención manual sobre una posición del programa. Es la única
       tarea con órdenes en la demo: se hace en la Etapa 2, con el sistema terminado (D3), en el modo `confirm`, y cada
-      orden la confirma el usuario en ese momento (NFR-3). Es lo último antes de cerrar la spec.
+      orden la confirma el usuario en ese momento (NFR-3). Es lo último antes de cerrar la spec. Antes de la primera
+      prueba enciende la colocación en la demo: `BM_DEMO_PLACEMENT_ENABLED = true` en
+      `mt5/include/BlastMaster/Trade.mqh` y el test `test_the_program_does_not_place_on_the_demo_before_t76`, que lo
+      impide hasta entonces (T63).
       Hecho cuando: las 10 están anotadas con `orders record-test` (`orders stage` las muestra hechas), cada una con su
       evidencia en `validation.md`, y `validation.md` tiene su veredicto final.
 

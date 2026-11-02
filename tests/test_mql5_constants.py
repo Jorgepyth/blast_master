@@ -19,8 +19,14 @@ def constants(name):
     with open(os.path.join(INCLUDE, name), encoding="ascii") as f:
         text = f.read()
     found = {}
-    for kind, key, value in re.findall(r"const\s+(long|int|string)\s+(BM_\w+)\s*=\s*([^;]+);", text):
-        found[key] = value.strip().strip('"') if kind == "string" else int(value)
+    for kind, key, value in re.findall(r"const\s+(long|int|string|bool)\s+(BM_\w+)\s*=\s*([^;]+);", text):
+        value = value.strip()
+        if kind == "string":
+            found[key] = value.strip('"')
+        elif kind == "bool":
+            found[key] = {"true": True, "false": False}[value]
+        else:
+            found[key] = int(value)
     return found
 
 
@@ -46,3 +52,9 @@ def test_message_names_and_version_match_python():
                                                                            execution_channel.RESPONSES)
     assert (requests["BM_REQUEST_CANDLES"], requests["BM_REQUEST_DEALS"]) == (execution_channel.REQUEST_CANDLES,
                                                                               execution_channel.REQUEST_DEALS)
+
+
+def test_the_program_does_not_place_on_the_demo_before_t76():
+    """T63: el programa coloca en el probador; en la demo, recién desde T76 (convención de tasks.md: ninguna tarea
+    coloca una orden en la demo salvo T76). T76 cambia este test junto con la constante."""
+    assert constants("Trade.mqh")["BM_DEMO_PLACEMENT_ENABLED"] is False

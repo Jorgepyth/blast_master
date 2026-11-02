@@ -1,13 +1,13 @@
 """
-tests/test_ea_scenarios.py — las órdenes de prueba del probador de estrategias (spec 003, T62): solo en la carpeta del
-probador, nunca en la de una cuenta.
+tests/test_ea_scenarios.py — las órdenes de prueba del probador de estrategias (spec 003, T62 y T63): solo en la carpeta
+del probador, nunca en la de una cuenta.
 """
 import os
 from datetime import datetime, timezone
 from decimal import Decimal
 
 from tests.fakes.fake_ea import FakeEA
-from tools.ea_scenarios import results, write_t62
+from tools.ea_scenarios import results, write_t62, write_t63
 from tools.ea_scenarios import tester_channel as channel_in  # pytest no lo toma por un test
 from tools.execution_channel import FileChannel
 
@@ -27,8 +27,8 @@ def test_writes_the_four_orders_only_in_the_tester_folder(tmp_path):
         "BlastMaster/tester/processing/999000003.txt"]
     channel = channel_in(str(tmp_path))
     valid, expired = channel.read_message("instructions/999000001"), channel.read_message("instructions/999000002")
-    assert (valid["account_login"], valid["stop"], valid["level_validation"], valid["expires_utc"]) == (
-        "53056544", "4003", "4143", "2026-10-29T01:00:00Z")
+    assert (valid["account_login"], valid["stop"], valid["level_validation"], valid["expires_utc"],
+            valid["protection_timeout_s"]) == ("53056544", "4003", "4143", "2026-10-29T01:00:00Z", "10")
     assert expired["expires_utc"] == "2026-10-27T01:01:00Z"
     assert channel.read_message("instructions/999000004")["account_login"] == "12345678"
 
@@ -54,3 +54,14 @@ def test_results_lists_the_events_of_the_program(tmp_path):
 def test_an_account_folder_is_never_used(tmp_path):
     assert channel_in(str(tmp_path)).root.endswith(os.path.join("BlastMaster", "tester"))
     assert not FileChannel(channel_in(str(tmp_path)).root).kill_switch_on()
+
+
+def test_the_t63_order_replaces_the_previous_run(tmp_path):
+    """T63: una sola orden válida, la que el programa coloca en el probador; la corrida anterior se borra."""
+    write_t62(str(tmp_path), start=START, price=Decimal("4062"), login="53056544", kill_switch=True)
+    assert write_t63(str(tmp_path), start=START, price=Decimal("4062"), login="53056544") == [
+        "999000011 valid: buy 0.01 + 0.01, stop 4022, targets 4102 / 4162"]
+    assert files_under(tmp_path) == ["BlastMaster/tester/instructions/999000011.txt"]
+    order = channel_in(str(tmp_path)).read_message("instructions/999000011")
+    assert (order["side"], order["volume_half"], order["stop"], order["tp_a"], order["tp_b"]) == (
+        "buy", "0.01", "4022", "4102", "4162")

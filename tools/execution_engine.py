@@ -617,7 +617,8 @@ def send_plan(outcome: PlanOutcome, analysis: SavedAnalysis, ctx: EngineContext)
         spread_max_price=ctx.cfg.spread_max_price[outcome.symbol],
         spread_max_pct_of_risk=ctx.cfg.spread_max_pct_of_risk, max_exposed_analyses=ctx.cfg.max_exposed_analyses,
         risk_cap_tolerance=ctx.cfg.risk_cap_tolerance, commission_per_lot=ctx.cfg.commission_per_lot,
-        contract_size=spec["contract_size"], volume_min=spec["min_volume"], volume_step=spec["volume_step"])
+        contract_size=spec["contract_size"], volume_min=spec["min_volume"], volume_step=spec["volume_step"],
+        protection_timeout_s=ctx.cfg.protection_timeout_s)
     expires = checked_expiry(instruction, now, ctx.cfg)
     record_event(ctx, outcome.plan_number, analysis.trade_id, EVENT_SENT, payload={"expires_utc": utc_text(expires)})
     try:
