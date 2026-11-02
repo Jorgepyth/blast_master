@@ -39,7 +39,10 @@ def instruction(plan=1000042, **change):
                   tp_a=Decimal("7646.00"), tp_b=Decimal("7640.00"), level_validation=Decimal("7640.00"),
                   level_invalidation=Decimal("7726.00"), anchor_utc=at("2026-11-02 12:34:25"),
                   saved_utc=at("2026-11-02 12:45:21"), risk_pct=Decimal("1.0"), balance_used=Decimal("10000.00"),
-                  caps_checked_utc=at("2026-11-02 12:45:23"))
+                  caps_checked_utc=at("2026-11-02 12:45:23"), spread_max_price=Decimal("1.0"),
+                  spread_max_pct_of_risk=Decimal("10"), max_exposed_analyses=3, risk_cap_tolerance=Decimal("0.05"),
+                  commission_per_lot=Decimal("0"), contract_size=Decimal("1"), volume_min=Decimal("0.1"),
+                  volume_step=Decimal("0.1"))
     fields.update(change)
     return Instruction(**fields)
 

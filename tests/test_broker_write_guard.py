@@ -16,7 +16,9 @@ from pathlib import Path
 from typing import List
 
 ROOT = Path(__file__).resolve().parent.parent
-WRITERS = {"tools/execution_channel.py", "tools/execution_engine.py"}
+# tools/ea_scenarios.py escribe órdenes de prueba solo en la carpeta del probador (BlastMaster/tester), nunca en la de
+# una cuenta (T62; lo comprueba tests/test_ea_scenarios.py).
+WRITERS = {"tools/execution_channel.py", "tools/execution_engine.py", "tools/ea_scenarios.py"}
 SENDERS = {"tools/execution_engine.py", "tools/execution_worker.py", "cli/main.py"}
 WRITES_ORDERS = re.compile(r"\bwrite_instruction\s*\(|['\"]instructions['\"/]|\bINSTRUCTIONS\b")
 SENDS_ORDERS = re.compile(r"\b(plan_on_save|confirm_plan|send_plan|send_with_retries|retry_rejected)\s*\(")

@@ -251,6 +251,16 @@ class Instruction:
     risk_pct: Decimal
     balance_used: Decimal
     caps_checked_utc: datetime    # cuándo se verificaron los topes (caps_state=ok@...)
+    # T62: los límites con que el programa verifica la orden antes de colocar (RF-28). Llegan acá porque el programa no
+    # tiene configuración propia (plan T23, T26): una sola copia de cada valor, la del `.env` y `config/contract_specs.py`.
+    spread_max_price: Decimal      # tope fijo del spread del activo (D39)
+    spread_max_pct_of_risk: Decimal  # tope del spread en % de la unidad de riesgo (RF-21)
+    max_exposed_analyses: int      # análisis con exposición (RF-23)
+    risk_cap_tolerance: Decimal    # margen sobre el riesgo del balance en vivo (D38)
+    commission_per_lot: Decimal    # comisión de ida y vuelta por lote (RF-10)
+    contract_size: Decimal         # datos del contrato que tiene que informar MetaTrader (RF-12)
+    volume_min: Decimal
+    volume_step: Decimal
 
     def __post_init__(self):
         if isinstance(self.plan_number, bool) or not isinstance(self.plan_number, int) or self.plan_number <= 0:
@@ -261,6 +271,13 @@ class Instruction:
             raise ValueError(f"account login {self.account_login!r} must be digits only")
         if self.volume_half <= 0:
             raise ValueError(f"volume per half {self.volume_half} must be greater than 0")
+        for name in ("spread_max_price", "spread_max_pct_of_risk", "risk_cap_tolerance", "commission_per_lot",
+                     "contract_size", "volume_min", "volume_step"):
+            if not isinstance(getattr(self, name), Decimal) or getattr(self, name) < 0:
+                raise ValueError(f"{name} must be a Decimal of 0 or more, not {getattr(self, name)!r}")
+        if isinstance(self.max_exposed_analyses, bool) or not isinstance(self.max_exposed_analyses, int) \
+                or self.max_exposed_analyses < 1:
+            raise ValueError(f"max_exposed_analyses {self.max_exposed_analyses!r} must be a positive integer")
         for moment in (self.anchor_utc, self.saved_utc, self.caps_checked_utc):
             utc_text(moment)
 
@@ -303,6 +320,14 @@ def instruction_fields(instruction: Instruction, *, written_utc: datetime,
         "risk_pct": i.risk_pct,
         "balance_used": i.balance_used,
         "caps_state": f"ok@{utc_text(i.caps_checked_utc)}",
+        "spread_max_price": i.spread_max_price,
+        "spread_max_pct_of_risk": i.spread_max_pct_of_risk,
+        "max_exposed_analyses": i.max_exposed_analyses,
+        "risk_cap_tolerance": i.risk_cap_tolerance,
+        "commission_per_lot": i.commission_per_lot,
+        "contract_size": i.contract_size,
+        "volume_min": i.volume_min,
+        "volume_step": i.volume_step,
     }
 
 

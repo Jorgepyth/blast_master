@@ -1,0 +1,125 @@
+"""
+tools/ea_scenarios.py — órdenes de prueba para el programa automático en el probador de estrategias (spec 003, T62 en
+adelante; plan.md §2.6, §6).
+
+Escribe solo en `Common/Files/BlastMaster/tester/`, la carpeta que usa el programa dentro del probador: nunca en la de
+una cuenta (`BlastMaster/<número>/`), así una orden de prueba no puede llegar a la demo. Antes de escribir vacía las
+órdenes, las marcas de procesadas, los eventos y la bandera de esa carpeta, para leer después solo lo de esta corrida.
+
+En el probador el tiempo es el del servidor simulado (`TimeGMT()` es igual a la hora del servidor), así que las horas
+de estas órdenes van en hora del servidor, escritas como si fueran UTC. Las ventanas son anchas (un día) para que la
+prueba no dependa del segundo exacto en que el programa las lee.
+
+`python -m tools.ea_scenarios t62 --start 2026-10-28T01:00 --price 4043 --login <cuenta> [--kill-switch]`:
+- sin `--kill-switch`, cuatro órdenes de compra de XAUUSD: una válida (999000001), una vencida (999000002), una ya
+  procesada (999000003) y una de otra cuenta (999000004);
+- con `--kill-switch`, la bandera del apagado de emergencia y una orden válida (999000005).
+`python -m tools.ea_scenarios results` muestra los eventos que dejó el programa en esa carpeta.
+"""
+import argparse
+import os
+import shutil
+import sys
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from typing import List, Optional, Sequence
+
+from config.execution import CHANNEL_ROOT
+from tools.execution_channel import EVENTS, FileChannel, Instruction, instruction_fields
+
+TESTER_FOLDER = "tester"
+TEST_ACCOUNT_KEY = 999                 # números de plan de prueba: 999000001, ... (ninguna cuenta del diario)
+OTHER_ACCOUNT = "12345678"
+_CLEARED = ("instructions", "processing", EVENTS, "requests", "responses")
+
+
+def tester_channel(common_files_dir: str) -> FileChannel:
+    """El canal de la carpeta del probador. Nunca otra."""
+    root = os.path.join(common_files_dir, CHANNEL_ROOT, TESTER_FOLDER)
+    if os.path.basename(os.path.normpath(root)) != TESTER_FOLDER:
+        raise ValueError(f"{root} is not the tester folder")
+    return FileChannel(root)
+
+
+def clear(channel: FileChannel) -> None:
+    for name in _CLEARED:
+        shutil.rmtree(os.path.join(channel.root, name), ignore_errors=True)
+    channel.set_kill_switch(False, at_utc=datetime.now(timezone.utc), by="ea_scenarios")
+
+
+def _order(plan: int, start: datetime, price: Decimal, login: str) -> Instruction:
+    """Una compra de XAUUSD de 0.01 por mitad, con niveles lejos del precio: stop 40 abajo (riesgo 80 USD con un
+    depósito de prueba de 10 000), validación 100 arriba."""
+    return Instruction(
+        plan_number=TEST_ACCOUNT_KEY * 1_000_000 + plan, trade_id=f"tester-t62-{plan}", account_login=login,
+        symbol="XAUUSD", side="buy", volume_half=Decimal("0.01"), stop=price - 40, tp_a=price + 40,
+        tp_b=price + 100, level_validation=price + 100, level_invalidation=price - 40,
+        anchor_utc=start - timedelta(minutes=1), saved_utc=start - timedelta(minutes=1), risk_pct=Decimal("1.0"),
+        balance_used=Decimal("10000.00"), caps_checked_utc=start - timedelta(minutes=1),
+        spread_max_price=Decimal("1.0"), spread_max_pct_of_risk=Decimal("10"), max_exposed_analyses=3,
+        risk_cap_tolerance=Decimal("0.05"), commission_per_lot=Decimal("0"), contract_size=Decimal("100"),
+        volume_min=Decimal("0.01"), volume_step=Decimal("0.01"))
+
+
+def _write(channel: FileChannel, order: Instruction, *, written: datetime, expires: datetime,
+           folder: str = "instructions") -> None:
+    channel.write_message(f"{folder}/{order.plan_number}",
+                          instruction_fields(order, written_utc=written, expires_utc=expires))
+
+
+def write_t62(common_files_dir: str, *, start: datetime, price: Decimal, login: str,
+              kill_switch: bool = False) -> List[str]:
+    """Las órdenes de la prueba de T62. Devuelve qué escribió."""
+    channel = tester_channel(common_files_dir)
+    clear(channel)
+    day = timedelta(days=1)
+    written: List[str] = []
+    if kill_switch:
+        channel.set_kill_switch(True, at_utc=start, by="ea_scenarios")
+        _write(channel, _order(5, start, price, login), written=start, expires=start + day)
+        return ["kill_switch.flag", "999000005 valid, with the kill switch on"]
+    _write(channel, _order(1, start, price, login), written=start, expires=start + day)
+    _write(channel, _order(2, start, price, login), written=start - day, expires=start - day + timedelta(seconds=60))
+    processed = _order(3, start, price, login)
+    _write(channel, processed, written=start, expires=start + day)
+    _write(channel, processed, written=start, expires=start + day, folder="processing")
+    _write(channel, replace(_order(4, start, price, login), account_login=OTHER_ACCOUNT), written=start,
+           expires=start + day)
+    written += ["999000001 valid", "999000002 expired", "999000003 already processed", "999000004 other account"]
+    return written
+
+
+def results(common_files_dir: str) -> List[str]:
+    events = tester_channel(common_files_dir).read_events()
+    lines = [f"{e.plan_number} {e.kind} {e.fields.get('reason', '')} {e.fields.get('detail', '')}".rstrip()
+             for e in sorted(events.events, key=lambda e: (e.plan_number or 0, e.at_utc))]
+    return lines + [f"problem: {p.source}: {p.reason}" for p in events.problems]
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m tools.ea_scenarios")
+    sub = parser.add_subparsers(dest="command", required=True)
+    t62 = sub.add_parser("t62", help="orders for the T62 checks in the strategy tester")
+    t62.add_argument("--start", required=True, help="tester server time when the market is open, 2026-10-28T01:00")
+    t62.add_argument("--price", required=True, type=Decimal, help="XAUUSD price at that time")
+    t62.add_argument("--login", required=True, help="the account number the tester runs with")
+    t62.add_argument("--kill-switch", action="store_true")
+    sub.add_parser("results", help="the events the program left in the tester folder")
+    args = parser.parse_args(argv)
+    from config.execution import CONFIG
+    if not CONFIG.mt5_common_files_dir:
+        print("MT5_COMMON_FILES_DIR is not set", file=sys.stderr)
+        return 1
+    if args.command == "results":
+        print("\n".join(results(CONFIG.mt5_common_files_dir)) or "no events yet")
+        return 0
+    start = datetime.strptime(args.start, "%Y-%m-%dT%H:%M").replace(tzinfo=timezone.utc)
+    for line in write_t62(CONFIG.mt5_common_files_dir, start=start, price=args.price, login=args.login,
+                          kill_switch=args.kill_switch):
+        print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

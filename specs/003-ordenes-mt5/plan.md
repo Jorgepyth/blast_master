@@ -188,10 +188,21 @@ expires_utc=2026-11-02T12:46:24Z
 risk_pct=1.0
 balance_used=10000.00
 caps_state=ok@2026-11-02T12:45:23Z
+spread_max_price=0.5
+spread_max_pct_of_risk=10
+max_exposed_analyses=3
+risk_cap_tolerance=0.05
+commission_per_lot=0
+contract_size=1
+volume_min=0.1
+volume_step=0.1
 checksum=5f0c…
 ```
 
-`expires_utc` = el menor entre `saved_utc` + 15 min y `written_utc` + 60 s (RF-28).
+`expires_utc` = el menor entre `saved_utc` + 15 min y `written_utc` + 60 s (RF-28). Desde T62 la orden trae también
+los límites con que el programa la verifica antes de colocar (RF-28): el tope del spread del activo y en % de la unidad,
+el máximo de análisis expuestos, la tolerancia del riesgo, la comisión por lote y los datos del contrato. El programa no
+tiene configuración propia (T23, T26).
 
 Estado (fragmento):
 

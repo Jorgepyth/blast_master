@@ -2,13 +2,14 @@
 //| BlastMasterExecutor.mq5 - programa automatico de blast_master     |
 //| (spec 003: ordenes automaticas en la cuenta demo).                |
 //|                                                                   |
-//| Hasta T61 no coloca, modifica ni cancela ordenes. Al arrancar     |
+//| Hasta T62 no coloca, modifica ni cancela ordenes. Al arrancar     |
 //| (T59) revisa que la cuenta sea demo y que no corra otra copia     |
 //| para la misma cuenta; si algo falla, no arranca y deja el motivo  |
-//| en el log. Despues escribe el estado cada 10 s (T60) y responde   |
-//| cada segundo los pedidos de velas y transacciones (T61). Las      |
-//| tareas siguientes agregan, en este orden: la lectura de las       |
-//| ordenes (T62), la colocacion (T63) y la gestion (T64 a T66).      |
+//| en el log. Despues escribe el estado cada 10 s (T60), responde    |
+//| cada segundo los pedidos de velas y transacciones (T61) y lee las |
+//| ordenes con sus verificaciones (T62), con la colocacion apagada   |
+//| en el codigo. Las tareas siguientes agregan la colocacion (T63) y |
+//| la gestion (T64 a T66).                                           |
 //|                                                                   |
 //| El protocolo con blast_master (archivos key=value en              |
 //| Common\Files\BlastMaster\<cuenta>\) esta en                       |
@@ -19,13 +20,14 @@
 //| archivo sin marca de codificacion como ANSI.                      |
 //+------------------------------------------------------------------+
 #property copyright   "blast_master"
-#property version     "1.03"
+#property version     "1.04"
 #property description "blast_master: ordenes de la cuenta demo (spec 003). Todavia no opera."
 
 #include <BlastMaster/Magic.mqh>
 #include <BlastMaster/Channel.mqh>
 #include <BlastMaster/Status.mqh>
 #include <BlastMaster/Requests.mqh>
+#include <BlastMaster/Orders.mqh>
 
 // Cada cuanto corre OnTimer, en segundos (plan 1: temporizador de 1 s).
 #define BM_TIMER_SECONDS    1
@@ -37,6 +39,7 @@ bool   g_started = false;           // pasaron las revisiones de arranque
 ulong  g_status_ms = 0;             // cuando se escribio el ultimo estado (GetTickCount64)
 ulong  g_problem_ms = 0;            // cuando se aviso el ultimo problema del estado
 ulong  g_request_problem_ms = 0;    // cuando se aviso el ultimo pedido que no se pudo responder
+bool   g_had_tick = false;          // en el probador, las ordenes se atienden despues del primer tick
 
 //+------------------------------------------------------------------+
 //| Revisiones de arranque (T59; RF-22, RF-27, RF-35). Un cambio de   |
@@ -150,5 +153,14 @@ void OnTimer()
       g_request_problem_ms = now;
       PrintFormat("BlastMasterExecutor: request not answered: %s", request_problem);
      }
+   bool tester = (bool)MQLInfoInteger(MQL_TESTER);
+   if(!tester || g_had_tick)        // en el probador el tiempo corre con los ticks: antes, el mercado figura cerrado
+      BmProcessInstructions(g_channel, g_login, tester);
+  }
+
+//+------------------------------------------------------------------+
+void OnTick()
+  {
+   g_had_tick = true;
   }
 //+------------------------------------------------------------------+

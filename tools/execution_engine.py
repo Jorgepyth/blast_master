@@ -606,13 +606,18 @@ def send_plan(outcome: PlanOutcome, analysis: SavedAnalysis, ctx: EngineContext)
         record_event(ctx, outcome.plan_number, analysis.trade_id, EVENT_KILL_SWITCH)
         outcome.reason = EVENT_KILL_SWITCH
         return None
+    spec = _spec_for(analysis.asset)
     instruction = Instruction(
         plan_number=outcome.plan_number, trade_id=analysis.trade_id, account_login=ctx.account.login,
         symbol=outcome.symbol, side=outcome.direction, volume_half=outcome.volume_half, stop=outcome.stop,
         tp_a=outcome.tp_a, tp_b=outcome.tp_b, level_validation=analysis.validation_price,
         level_invalidation=analysis.invalidation_price, anchor_utc=outcome.anchor_utc,
         saved_utc=gt_to_utc(analysis.created_at), risk_pct=ctx.cfg.risk_pct, balance_used=outcome.balance,
-        caps_checked_utc=datetime.strptime(outcome.caps["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc))
+        caps_checked_utc=datetime.strptime(outcome.caps["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc),
+        spread_max_price=ctx.cfg.spread_max_price[outcome.symbol],
+        spread_max_pct_of_risk=ctx.cfg.spread_max_pct_of_risk, max_exposed_analyses=ctx.cfg.max_exposed_analyses,
+        risk_cap_tolerance=ctx.cfg.risk_cap_tolerance, commission_per_lot=ctx.cfg.commission_per_lot,
+        contract_size=spec["contract_size"], volume_min=spec["min_volume"], volume_step=spec["volume_step"])
     expires = checked_expiry(instruction, now, ctx.cfg)
     record_event(ctx, outcome.plan_number, analysis.trade_id, EVENT_SENT, payload={"expires_utc": utc_text(expires)})
     try:
