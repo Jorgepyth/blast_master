@@ -26,11 +26,15 @@
 - **La rama no se integra al checkout principal antes de T73** (consistencia, K3): `init_db` migra cada DB al
   abrirla, y la migración de las DBs reales tiene que pasar antes por las tres puertas.
 
-## Estado y pendientes (actualizado 2026-11-01, para seguir en otra sesión)
+## Estado y pendientes (actualizado 2026-11-02, para seguir en otra sesión)
 
-- **Hecho:** T1 a T57 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
-  revisión externa del 2026-11-01 (sección K2). **Sigue:** de T58 en adelante son 🖐 (MetaTrader abierto y el usuario
-  presente).
+- **Hecho:** T1 a T62 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
+  revisión externa del 2026-11-01 (sección K2). **Sigue:** T63 (colocación, en el probador); de T63 en adelante son
+  🖐 (MetaTrader abierto y el usuario presente).
+- **MetaTrader:** el programa (`mt5/BlastMasterExecutor.mq5`) se instala y compila con `python -m tools.ea_deploy`
+  (T58). Un programa ya puesto en un gráfico sigue con la versión vieja hasta quitarlo y volver a ponerlo. En la demo
+  corre una sola copia, en el gráfico de XAUUSD (las de otros gráficos no arrancan por el candado, T59); las órdenes
+  de prueba del probador van solo a `Common/Files/BlastMaster/tester/` (`python -m tools.ea_scenarios`).
 - **Agregadas el 2026-11-01, a pedido del usuario:** T74b (la demo en una sesión de prueba) y T76 (las pruebas a
   propósito de la Etapa 2). La spec las pide para cerrarse ("Criterios de finalización") y no tenían tarea. T76 es lo
   último antes de cerrar la spec.
@@ -1067,10 +1071,27 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       horario (las del 05-10 y el 21-10, con el servidor en UTC+3) sale 1 h tarde en UTC. No afecta los topes (la semana
       empieza después del cambio) ni la conciliación (no compara horas). SUITE: `2157 passed, 3 skipped, 511 warnings in
       109.36s`; `.data/` no existe antes ni después.
-- [ ] T62. 🖐 Lectura de órdenes con suma de verificación y versión, y la lista de verificaciones de RF-28, sin
+- [x] T62. 🖐 Lectura de órdenes con suma de verificación y versión, y la lista de verificaciones de RF-28, sin
       colocar. (RF-6, RF-27, RF-28, RF-53)
       Hecho cuando: en el probador, una orden válida pasa todas las verificaciones; una vencida, una con la bandera,
       una procesada y una de otra cuenta se rechazan con su motivo.
+      **Hecho 2026-11-02:** `mt5/include/BlastMaster/Checks.mqh` y `Orders.mqh`: cada segundo el programa lee
+      `instructions/` en orden de plan, valida versión y suma de verificación, y aplica las verificaciones de RF-28 en
+      el orden de plan §2.4 (vencida, apagado de emergencia, cuenta, precio, mercado, spread, exposición, volumen,
+      margen, contrato, ya procesada, nivel tocado, riesgo sobre el tope). Una orden rechazada deja `not_placed` con
+      motivo y detalle y se borra; una que pasa todo se mueve a `processing/` antes de cualquier colocación y, con
+      `BM_PLACEMENT_ENABLED = false` hasta T63, deja `not_placed` con `placement_disabled`. Las órdenes llevan los
+      límites de RF-28 (spread, exposición, tolerancia del tope, comisión, contrato, volumen mínimo y paso), agregados
+      al protocolo (plan §2.4). En el probador el programa atiende las órdenes recién con el primer tick, porque el
+      tiempo solo avanza con ellos. `tools/ea_scenarios.py` escribe las órdenes de prueba solo en `BlastMaster/tester/`.
+      Probador del 2026-11-02, XAUUSD M1 del 28-10 al 29-10 (el período no puede tener el mismo día de inicio y fin), 1
+      minuto OHLC, depósito 10 000: (1) con el precio mal leído del banco (4043; **el banco está en hora de Guatemala**,
+      la vela correcta de las 01:02 del servidor es la de las 16:02 del 27-10, 4061.66) la válida salió `risk_above_cap`
+      (`risk 117.50, cap 105.00`: 0.02 × 100 × 58.75 contra 1% de 10 000 + 5%), una verificación más probada; (2) con
+      4062, 999000001 `placement_disabled` y marcada en `processing/`, 999000002 `instruction_expired`, 999000003
+      `already_processed`, 999000004 `not_demo_account`; (3) con la bandera, 999000005 `kill_switch`. El registro del
+      probador no tiene errores. SUITE: `2166 passed, 3 skipped, 511 warnings in 101.61s`; `.data/` no existe antes ni
+      después.
 - [ ] T63. 🖐 Colocación de las dos mitades con stop y objetivo, y cierre si no quedan protegidas en 10 s. (RF-29)
       Hecho cuando: en el probador, las dos posiciones aparecen con stop y objetivo; con stop forzado a fallar, la
       posición se cierra y queda `protection_failed`.

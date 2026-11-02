@@ -102,7 +102,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     t62 = sub.add_parser("t62", help="orders for the T62 checks in the strategy tester")
     t62.add_argument("--start", required=True, help="tester server time when the market is open, 2026-10-28T01:00")
-    t62.add_argument("--price", required=True, type=Decimal, help="XAUUSD price at that time")
+    t62.add_argument("--price", required=True, type=Decimal,
+                     help="XAUUSD price at that time; the candle bank is in Guatemala time (UTC-6), so server "
+                          "01:00 is 16:00 of the day before in the bank while the server runs at UTC+3")
     t62.add_argument("--login", required=True, help="the account number the tester runs with")
     t62.add_argument("--kill-switch", action="store_true")
     sub.add_parser("results", help="the events the program left in the tester folder")
