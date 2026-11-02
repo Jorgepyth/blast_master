@@ -1047,6 +1047,8 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       estado tenía ~6 s. Hasta sincronizar el reloj de Windows, el desfase de más de 5 s daría `stale_data` en cada
       envío (lado seguro). Las sesiones del broker terminan en 23:59 (los segundos se truncan: el último minuto cuenta
       como cerrado). SUITE: `2157 passed, 3 skipped, 511 warnings in 109.36s`; `.data/` no existe antes ni después.
+      **Después de que el usuario sincronizó el reloj de Windows (2026-11-02):** desfase WSL − Windows de −0.8 s en tres
+      lecturas, y `python -m tools.execution_channel status` da el estado con 8 s de edad.
 - [x] T61. 🖐 Pedidos y respuestas: velas de 1 minuto y transacciones. (RF-38)
       Hecho cuando: un pedido desde WSL devuelve las velas de la última hora de XAUUSD y coinciden con
       `copy_rates_range`.
