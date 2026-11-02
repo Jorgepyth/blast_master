@@ -1007,11 +1007,11 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       6704 bytes. La versión `0.1` y `0.10` daban la advertencia 68 (MQL5 Market pide `xxx.yyy`); con `1.00`, 0
       advertencias. El `.ex5` y el log quedan solo en Windows. SUITE: `2152 passed, 3 skipped, 511 warnings in 94.25s`;
       `.data/` no existe antes ni después.
-- [ ] T59. 🖐 Al arrancar: una sola copia, cuenta demo, número de cuenta; rango propio de números mágicos. (RF-22,
+- [x] T59. 🖐 Al arrancar: una sola copia, cuenta demo, número de cuenta; rango propio de números mágicos. (RF-22,
       RF-35)
       Hecho cuando: con el programa en un gráfico, una segunda copia no arranca y queda el motivo en el log de
       MetaTrader.
-      **Código listo 2026-11-01, falta la prueba en el gráfico (usuario):** `mt5/BlastMasterExecutor.mq5` 1.01: al
+      **Hecho 2026-11-02 (código del 2026-11-01):** `mt5/BlastMasterExecutor.mq5` 1.01: al
       arrancar exige una cuenta demo (si no, no arranca: "is not a demo account", RF-22), abre sin compartir
       `Common\Files\BlastMaster\<cuenta>\executor.lock` (una segunda copia, en otro gráfico o en otra terminal de la PC,
       no lo puede abrir y no arranca: "another copy is already running", RF-27) y cuenta las posiciones propias por número
@@ -1019,7 +1019,10 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       Un cambio de cuenta vuelve a revisar todo. En el probador usa `BlastMaster\tester` sin candado (plan §2.6).
       `mt5/include/BlastMaster/Magic.mqh` (números mágicos) y `Channel.mqh` (carpeta y candado);
       `tests/test_mql5_constants.py` compara sus constantes con `config/execution.py`. Compilado con `python -m
-      tools.ea_deploy`: 0 errores, 0 advertencias.
+      tools.ea_deploy`: 0 errores, 0 advertencias. Prueba del usuario en la demo, leída de `MQL5\Logs\20261102.log`:
+      la copia en XAUUSD M5 arrancó ("started for account …544 (demo, ICMarketsSC-Demo) … 0 own positions, 0 others
+      left alone"); las de US500 H1 y BTCUSD H1 no arrancaron ("another copy is already running … executor.lock is
+      taken, error 5004", motivo 8 = falló el inicio) y MetaTrader las sacó del gráfico.
 - [ ] T60. 🖐 Estado cada 10 s: activos de `symbols.txt`, sesiones, datos del contrato, precios, spread, horas en UTC
       y latido. (RF-12, RF-38, RF-57)
       Hecho cuando: `python -m tools.execution_channel status` lee el estado con edad menor a 10 s y los datos
