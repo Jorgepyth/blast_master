@@ -7,11 +7,11 @@
 //| el motivo en el log. Despues escribe el estado cada 10 s (T60),   |
 //| responde cada segundo los pedidos de velas y transacciones (T61), |
 //| lee las ordenes con sus verificaciones (T62), coloca las dos      |
-//| mitades y cierra la que no quede con stop y objetivo (T63). En la |
-//| cuenta demo no coloca ni cierra nada hasta T76                    |
-//| (BM_DEMO_PLACEMENT_ENABLED en Trade.mqh): por ahora opera solo en |
-//| el probador. Las tareas siguientes agregan la gestion (T64 a      |
-//| T66).                                                             |
+//| mitades, cierra la que no quede con stop y objetivo (T63) y lleva |
+//| el stop de la mitad B a la entrada (T64). En la cuenta demo no    |
+//| coloca ni cierra nada hasta T76 (BM_DEMO_PLACEMENT_ENABLED en     |
+//| Trade.mqh): por ahora opera solo en el probador. Las tareas       |
+//| siguientes agregan el reinicio (T65) y los demas eventos (T66).   |
 //|                                                                   |
 //| El protocolo con blast_master (archivos key=value en              |
 //| Common\Files\BlastMaster\<cuenta>\) esta en                       |
@@ -22,7 +22,7 @@
 //| archivo sin marca de codificacion como ANSI.                      |
 //+------------------------------------------------------------------+
 #property copyright   "blast_master"
-#property version     "1.05"
+#property version     "1.06"
 #property description "blast_master: ordenes de la cuenta demo (spec 003). En la demo todavia no opera."
 
 #include <BlastMaster/Magic.mqh>
@@ -37,6 +37,9 @@
 // Solo para la prueba de T63 en el probador: las mitades salen sin stop ni objetivo y no se les ponen, para ver el
 // cierre con protection_failed. Fuera del probador no hace nada.
 input bool InpTesterNoProtection = false;   // Probador: colocar sin stop ni objetivo (prueba de T63)
+// Solo para la prueba de T64 en el probador: segundos de espera desde el cierre de la mitad A antes de gestionar la
+// mitad B, para ver breakeven_missed. Fuera del probador no hace nada.
+input int  InpTesterBreakevenDelayS = 0;    // Probador: espera antes de gestionar la mitad B, en s (prueba de T64)
 
 int    g_lock    = INVALID_HANDLE;  // candado de una sola copia por cuenta (RF-27)
 long   g_login   = 0;               // la cuenta con la que arranco
@@ -88,6 +91,10 @@ bool BmStart(string &reason)
                g_login, tester ? "tester" : "demo", AccountInfoString(ACCOUNT_SERVER), g_channel,
                BM_PROTOCOL_VERSION, BM_MAGIC_BASE, BM_MAGIC_BASE + BM_MAGIC_SPAN - 1, own, others,
                BmTradingAllowed(tester) ? "It places orders." : "It does not trade on the demo account yet (T76).");
+   if(InpTesterBreakevenDelayS != 0)
+      PrintFormat(tester ? "BlastMasterExecutor: InpTesterBreakevenDelayS is %d: half B waits that long after half A "
+                           "closes (T64 test)" : "BlastMasterExecutor: InpTesterBreakevenDelayS (%d) only works in the "
+                           "tester: ignored", InpTesterBreakevenDelayS);
    if(InpTesterNoProtection)
       Print(tester ? "BlastMasterExecutor: InpTesterNoProtection is on: orders go out without stop and target (T63 "
                      "test)" : "BlastMasterExecutor: InpTesterNoProtection only works in the tester: ignored");
@@ -169,7 +176,10 @@ void OnTimer()
    bool no_protection = tester && InpTesterNoProtection;
    BmProcessInstructions(g_channel, g_login, tester, !no_protection);
    if(BmTradingAllowed(tester))
+     {
       BmGuardProtection(g_channel, no_protection);
+      BmManageHalfB(g_channel, tester ? InpTesterBreakevenDelayS : 0);
+     }
   }
 
 //+------------------------------------------------------------------+

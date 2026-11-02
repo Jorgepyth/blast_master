@@ -1,5 +1,5 @@
 """
-tests/test_ea_scenarios.py — las órdenes de prueba del probador de estrategias (spec 003, T62 y T63): solo en la carpeta
+tests/test_ea_scenarios.py — las órdenes de prueba del probador de estrategias (spec 003, T62 a T64): solo en la carpeta
 del probador, nunca en la de una cuenta.
 """
 import os
@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 from tests.fakes.fake_ea import FakeEA
-from tools.ea_scenarios import results, write_t62, write_t63
+from tools.ea_scenarios import results, write_t62, write_t63, write_t64
 from tools.ea_scenarios import tester_channel as channel_in  # pytest no lo toma por un test
 from tools.execution_channel import FileChannel
 
@@ -65,3 +65,13 @@ def test_the_t63_order_replaces_the_previous_run(tmp_path):
     order = channel_in(str(tmp_path)).read_message("instructions/999000011")
     assert (order["side"], order["volume_half"], order["stop"], order["tp_a"], order["tp_b"]) == (
         "buy", "0.01", "4022", "4102", "4162")
+
+
+def test_the_t64_order_has_its_first_target_next_to_the_price(tmp_path):
+    """T64: el primer objetivo a 0.10 del precio, para que la mitad A se cierre enseguida y se gestione la B."""
+    write_t63(str(tmp_path), start=START, price=Decimal("4062"), login="53056544")
+    assert write_t64(str(tmp_path), start=START, price=Decimal("4062"), login="53056544") == [
+        "999000021 valid: buy 0.01 + 0.01, stop 4022, targets 4062.10 / 4162"]
+    assert files_under(tmp_path) == ["BlastMaster/tester/instructions/999000021.txt"]
+    order = channel_in(str(tmp_path)).read_message("instructions/999000021")
+    assert (order["stop"], order["tp_a"], order["tp_b"]) == ("4022", "4062.10", "4162")

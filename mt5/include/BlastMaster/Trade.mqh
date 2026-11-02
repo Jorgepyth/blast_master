@@ -1,6 +1,6 @@
 //+------------------------------------------------------------------+
 //| Trade.mqh - la colocacion de las dos mitades y su proteccion      |
-//| (spec 003, T63; RF-29, RF-33; plan 2.4 y 2.5).                    |
+//| (spec 003, T63 y T64; RF-29, RF-30, RF-33; plan 2.4, 2.5, 3.7).    |
 //|                                                                   |
 //| Cada mitad es una posicion a mercado con su numero magico y con   |
 //| el stop y el objetivo adjuntos (A: tp_a, B: tp_b). Despues de     |
@@ -14,6 +14,10 @@
 //| (processing\<plan>.txt); si a los protection_timeout_s de abierta |
 //| sigue sin ellos, la cierra a mercado y queda protection_failed.   |
 //| Sin su orden legible no hay con que completarla: se cierra ya.    |
+//|                                                                   |
+//| Cada segundo BmManageHalfB lleva el stop de la mitad B a la       |
+//| entrada cuando la mitad A se cierra por su objetivo, o cierra B   |
+//| si el precio ya paso la entrada (T64; RF-30, plan 3.7).           |
 //|                                                                   |
 //| En la cuenta demo la colocacion y el cierre estan apagados hasta  |
 //| T76 (BM_DEMO_PLACEMENT_ENABLED): por ahora opera solo en el       |
@@ -305,6 +309,51 @@ bool BmClosePosition(const ulong ticket, MqlTradeResult &result)
   }
 
 //+------------------------------------------------------------------+
+//| Cierra a mercado una posicion propia (ya seleccionada) y deja el  |
+//| evento kind de su mitad, con su resultado. Si no se puede cerrar  |
+//| (por ejemplo, mercado cerrado), avisa a lo sumo una vez por       |
+//| minuto: quien la llama lo reintenta en la vuelta siguiente.       |
+//+------------------------------------------------------------------+
+bool BmCloseWithEvent(const string dir, const ulong ticket, const long plan, const int half_code,
+                      const string kind, const string detail)
+  {
+   string symbol = PositionGetString(POSITION_SYMBOL);
+   MqlTradeResult closed;
+   if(!BmClosePosition(ticket, closed))
+     {
+      ulong now = GetTickCount64();
+      if(g_bm_guard_problem_ms == 0 || now - g_bm_guard_problem_ms >= 60000)
+        {
+         g_bm_guard_problem_ms = now;
+         PrintFormat("BlastMasterExecutor: plan %I64d half %s (%s: %s) could not be closed: %s (%s)", plan,
+                     BmHalfName(half_code), kind, detail, BmRetcodeName(closed.retcode),
+                     BmPrintable(closed.comment));
+        }
+      return(false);
+     }
+   BmFields extra;
+   BmFieldsReset(extra);
+   BmAdd(extra, "ticket", IntegerToString((long)ticket));
+   if(BmSelectDeal(closed.deal))
+     {
+      BmAdd(extra, "deal", IntegerToString((long)closed.deal));
+      BmAdd(extra, "price", BmPrice(symbol, HistoryDealGetDouble(closed.deal, DEAL_PRICE)));
+      BmAdd(extra, "volume", BmNum(HistoryDealGetDouble(closed.deal, DEAL_VOLUME), 8));
+      BmAdd(extra, "profit", DoubleToString(HistoryDealGetDouble(closed.deal, DEAL_PROFIT), 2));
+      BmAdd(extra, "commission", DoubleToString(HistoryDealGetDouble(closed.deal, DEAL_COMMISSION), 2));
+      BmAdd(extra, "swap", DoubleToString(HistoryDealGetDouble(closed.deal, DEAL_SWAP), 2));
+     }
+   else
+      BmAdd(extra, "deal", IntegerToString((long)closed.deal) + " not in the history yet");
+   BmAdd(extra, "deal_reason", "expert");
+   BmAdd(extra, "detail", detail);
+   BmEmit(dir, kind, plan, BmHalfName(half_code), extra);
+   PrintFormat("BlastMasterExecutor: plan %I64d half %s closed at %s: %s (%s)", plan, BmHalfName(half_code),
+               BmGet(extra, "price"), kind, detail);
+   return(true);
+  }
+
+//+------------------------------------------------------------------+
 //| Cada segundo: las posiciones propias sin stop o sin objetivo      |
 //| (RF-29). skip_repair = true solo en la prueba de T63 del          |
 //| probador: no les pone stop ni objetivo, como si el broker los     |
@@ -347,37 +396,111 @@ void BmGuardProtection(const string dir, const bool skip_repair)
       string missing = sl == 0 && tp == 0 ? "stop and target" : (sl == 0 ? "stop" : "target");
       string detail = known ? StringFormat("no %s after %I64d s", missing, age)
                       : StringFormat("no %s and its order is not readable", missing);
-      MqlTradeResult closed;
-      if(!BmClosePosition(ticket, closed))
+      BmCloseWithEvent(dir, ticket, plan, half_code, "protection_failed", detail);
+     }
+  }
+
+//+------------------------------------------------------------------+
+//| La hora en que la mitad A del plan se cerro por su objetivo;      |
+//| false si sigue abierta o se cerro de otro modo. La busca por la   |
+//| posicion de su transaccion de entrada, desde since.               |
+//+------------------------------------------------------------------+
+bool BmHalfAClosedAtTarget(const long plan, const datetime since, datetime &closed_at)
+  {
+   long magic_a = BmMagicFor(plan, BM_HALF_A);
+   if(!HistorySelect(since, TimeTradeServer() + 86400))
+      return(false);
+   long position = -1;
+   for(int i = 0; i < HistoryDealsTotal(); i++)
+     {
+      ulong deal = HistoryDealGetTicket(i);
+      if(deal != 0 && HistoryDealGetInteger(deal, DEAL_MAGIC) == magic_a &&
+         HistoryDealGetInteger(deal, DEAL_ENTRY) == DEAL_ENTRY_IN)
+         position = HistoryDealGetInteger(deal, DEAL_POSITION_ID);
+     }
+   if(position < 0)
+      return(false);
+   for(int i = 0; i < HistoryDealsTotal(); i++)
+     {
+      ulong deal = HistoryDealGetTicket(i);
+      if(deal == 0 || HistoryDealGetInteger(deal, DEAL_POSITION_ID) != position ||
+         HistoryDealGetInteger(deal, DEAL_ENTRY) != DEAL_ENTRY_OUT)
+         continue;
+      if(HistoryDealGetInteger(deal, DEAL_REASON) != DEAL_REASON_TP)
+         return(false);
+      closed_at = (datetime)HistoryDealGetInteger(deal, DEAL_TIME);
+      return(true);
+     }
+   return(false);
+  }
+
+//+------------------------------------------------------------------+
+//| Cada segundo: la mitad B de un plan cuya mitad A se cerro por su  |
+//| objetivo (RF-30, plan 3.7). Si el stop ya esta en la entrada o    |
+//| mejor, no hace nada. Si el precio de salida de B (el de venta en  |
+//| una compra) esta del lado bueno de la entrada, mueve el stop a la |
+//| entrada (sl_to_entry); si no, cierra B a mercado                  |
+//| (breakeven_missed). Si el broker rechaza el stop, lo reintenta en |
+//| la vuelta siguiente y cierra solo si el precio cruza la entrada.  |
+//| delay_s > 0 solo en la prueba de T64 del probador: espera esos    |
+//| segundos desde el cierre de A, como un programa que tarda.        |
+//+------------------------------------------------------------------+
+void BmManageHalfB(const string dir, const int delay_s)
+  {
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0)
+         continue;
+      long plan;
+      int half_code;
+      if(!BmDecodeMagic(PositionGetInteger(POSITION_MAGIC), plan, half_code) || half_code != BM_HALF_B)
+         continue;
+      datetime opened = (datetime)PositionGetInteger(POSITION_TIME);
+      datetime a_closed;
+      if(!BmHalfAClosedAtTarget(plan, opened - 3600, a_closed))
+         continue;
+      if(TimeTradeServer() < a_closed + delay_s || !PositionSelectByTicket(ticket))
+         continue;
+      string symbol = PositionGetString(POSITION_SYMBOL);
+      bool buy = PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY;
+      double entry = BmToTick(symbol, PositionGetDouble(POSITION_PRICE_OPEN));
+      double sl = PositionGetDouble(POSITION_SL), tp = PositionGetDouble(POSITION_TP);
+      double half_tick = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_SIZE) / 2;
+      if(sl != 0 && (buy ? sl >= entry - half_tick : sl <= entry + half_tick))
+         continue;                            // ya en la entrada o mejor
+      MqlTick tick;
+      if(!SymbolInfoTick(symbol, tick))
+         continue;
+      double exit_price = buy ? tick.bid : tick.ask;
+      if(buy ? exit_price > entry : exit_price < entry)
         {
-         ulong now = GetTickCount64();
-         if(g_bm_guard_problem_ms == 0 || now - g_bm_guard_problem_ms >= 60000)
+         MqlTradeResult moved;
+         if(!BmSetProtection(ticket, symbol, PositionGetInteger(POSITION_MAGIC), entry, tp, moved))
            {
-            g_bm_guard_problem_ms = now;      // a lo sumo un aviso por minuto; se reintenta cada segundo
-            PrintFormat("BlastMasterExecutor: plan %I64d half %s (%s) could not be closed: %s (%s)", plan,
-                        BmHalfName(half_code), detail, BmRetcodeName(closed.retcode), BmPrintable(closed.comment));
+            ulong now = GetTickCount64();
+            if(g_bm_guard_problem_ms == 0 || now - g_bm_guard_problem_ms >= 60000)
+              {
+               g_bm_guard_problem_ms = now;
+               PrintFormat("BlastMasterExecutor: plan %I64d half B: stop not moved to the entry %s: %s (%s); "
+                           "retried every second", plan, BmPrice(symbol, entry), BmRetcodeName(moved.retcode),
+                           BmPrintable(moved.comment));
+              }
+            continue;
            }
+         BmFields extra;
+         BmFieldsReset(extra);
+         BmAdd(extra, "ticket", IntegerToString((long)ticket));
+         BmAdd(extra, "sl", BmPrice(symbol, entry));
+         BmAdd(extra, "price", BmPrice(symbol, exit_price));
+         BmEmit(dir, "sl_to_entry", plan, "B", extra);
+         PrintFormat("BlastMasterExecutor: plan %I64d half B: stop moved to the entry %s (price %s)", plan,
+                     BmPrice(symbol, entry), BmPrice(symbol, exit_price));
          continue;
         }
-      BmFields extra;
-      BmFieldsReset(extra);
-      BmAdd(extra, "ticket", IntegerToString((long)ticket));
-      if(BmSelectDeal(closed.deal))
-        {
-         BmAdd(extra, "deal", IntegerToString((long)closed.deal));
-         BmAdd(extra, "price", BmPrice(symbol, HistoryDealGetDouble(closed.deal, DEAL_PRICE)));
-         BmAdd(extra, "volume", BmNum(HistoryDealGetDouble(closed.deal, DEAL_VOLUME), 8));
-         BmAdd(extra, "profit", DoubleToString(HistoryDealGetDouble(closed.deal, DEAL_PROFIT), 2));
-         BmAdd(extra, "commission", DoubleToString(HistoryDealGetDouble(closed.deal, DEAL_COMMISSION), 2));
-         BmAdd(extra, "swap", DoubleToString(HistoryDealGetDouble(closed.deal, DEAL_SWAP), 2));
-        }
-      else
-         BmAdd(extra, "deal", IntegerToString((long)closed.deal) + " not in the history yet");
-      BmAdd(extra, "deal_reason", "expert");
-      BmAdd(extra, "detail", detail);
-      BmEmit(dir, "protection_failed", plan, BmHalfName(half_code), extra);
-      PrintFormat("BlastMasterExecutor: plan %I64d half %s closed at %s: protection_failed (%s)", plan,
-                  BmHalfName(half_code), BmGet(extra, "price"), detail);
+      BmCloseWithEvent(dir, ticket, plan, BM_HALF_B, "breakeven_missed",
+                       StringFormat("price %s already past the entry %s", BmPrice(symbol, exit_price),
+                                    BmPrice(symbol, entry)));
      }
   }
 

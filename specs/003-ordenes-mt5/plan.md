@@ -244,6 +244,8 @@ Datos de los eventos de la colocación (T63): `placed` una vez, si se llenó alg
 posición en el servidor; `rejected` por mitad, con `reason` (el código del broker, `TRADE_RETCODE_…`) y `detail`; y
 `protection_failed` por mitad, con `ticket`, `deal`, `price`, `volume`, `profit`, `commission`, `swap` y `detail`. Si
 la transacción todavía no aparece en el historial, `deal` lo dice y faltan sus datos: la conciliación (RF-44) lo marca.
+Gestión de la mitad B (T64, §3.7): `sl_to_entry` (mitad B, con `ticket`, el nuevo `sl` y el `price` de salida en ese
+momento) y `breakeven_missed` (mitad B, con los mismos datos de cierre que `protection_failed`).
 En la cuenta demo el programa no coloca ni cierra nada hasta T76 (`BM_DEMO_PLACEMENT_ENABLED`): una orden que pasa las
 verificaciones deja `not_placed` con `placement_disabled`.
 

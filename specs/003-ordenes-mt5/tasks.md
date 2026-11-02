@@ -28,8 +28,8 @@
 
 ## Estado y pendientes (actualizado 2026-11-02, para seguir en otra sesión)
 
-- **Hecho:** T1 a T63 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
-  revisión externa del 2026-11-01 (sección K2). **Sigue:** T64 (gestión de la mitad B, en el probador); de T64 en adelante son
+- **Hecho:** T1 a T64 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
+  revisión externa del 2026-11-01 (sección K2). **Sigue:** T65 (mitad sola y reinicio, en el probador); de T65 en adelante son
   🖐 (MetaTrader abierto y el usuario presente).
 - **MetaTrader:** el programa (`mt5/BlastMasterExecutor.mq5`) se instala y compila con `python -m tools.ea_deploy`
   (T58). Un programa ya puesto en un gráfico sigue con la versión vieja hasta quitarlo y volver a ponerlo. En la demo
@@ -1113,9 +1113,25 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       `sl=0.00 tp=0.00` y, a las 01:02:10, cerradas a 4061.66 con `protection_failed` por mitad (`no stop and target
       after 10 s`, resultado −0.09 cada una; saldo 9 999.82). SUITE: `2170 passed, 3 skipped, 511 warnings in 118.86s`;
       `.data/` no existe antes ni después.
-- [ ] T64. 🖐 Gestión de la mitad B: stop a la entrada o `breakeven_missed`. (RF-30)
+- [x] T64. 🖐 Gestión de la mitad B: stop a la entrada o `breakeven_missed`. (RF-30)
       Hecho cuando: en el probador, un caso con el precio del lado bueno mueve el stop y uno con el precio pasado de la
       entrada cierra la mitad B.
+      **Hecho 2026-11-02:** `BmManageHalfB` (`mt5/include/BlastMaster/Trade.mqh`): cada segundo, para cada mitad B
+      propia cuya mitad A se cerró por su objetivo (la busca en el historial por la posición de su transacción de
+      entrada, con motivo `DEAL_REASON_TP`): si el stop ya está en la entrada o mejor, nada; si el precio de salida de B
+      está del lado bueno, mueve el stop a la entrada (`sl_to_entry`, con el nuevo `sl` y el precio); si no, cierra B a
+      mercado (`breakeven_missed`, con el resultado). Un stop rechazado se reintenta cada segundo y B se cierra solo si
+      el precio cruza la entrada. `BmCloseWithEvent` es ahora el cierre con evento de `protection_failed` y
+      `breakeven_missed`. La entrada `InpTesterBreakevenDelayS` (solo en el probador) espera esos segundos desde el
+      cierre de A, porque en el probador el precio nunca está pasado de la entrada en el segundo en que A se cierra.
+      Datos de los eventos en plan §2.4. Programa 1.06, 0 errores y 0 avisos. Probador del 2026-11-02, XAUUSD M1 del
+      28-10 al 29-10, orden 999000021 (compra 0.01 + 0.01 a 4061.75, stop 4022, objetivos 4062.10 / 4162): (1) sin
+      espera, A cerró en 4062.10 a las 01:02:40 y en ese segundo el stop de B pasó a 4061.75 con el precio en 4062.19
+      (`position modified ... sl: 4061.75`); B cerró en la entrada a las 01:03:40 (saldo 10 000.35); (2) con 180 s, B se
+      cerró a las 01:05:40 en 4060.54 con `breakeven_missed` (`price 4060.54 already past the entry 4061.75`, −1.21;
+      saldo 9 999.14). Lección: tras recompilar, la pestaña Inputs del probador no muestra una entrada nueva hasta
+      volver a elegir el experto (la primera corrida con espera arrancó sin ella). SUITE: `2171 passed, 3 skipped, 511
+      warnings in 154.67s`; `.data/` no existe antes ni después.
 - [ ] T65. 🖐 Mitad sola y reinicio: reconstrucción desde posiciones, transacciones y eventos; revisión de velas desde
       el último latido; sin cierre por fin de semana. (RF-34, RF-36, RF-39)
       Hecho cuando: en el probador, reiniciar el programa con una operación abierta no duplica nada y retoma la
