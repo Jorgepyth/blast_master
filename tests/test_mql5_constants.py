@@ -10,6 +10,7 @@ import os
 import re
 
 from config import execution
+from tools import execution_channel
 
 INCLUDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mt5", "include", "BlastMaster")
 
@@ -32,3 +33,16 @@ def test_magic_numbers_match_python():
 
 def test_channel_folder_matches_python():
     assert constants("Channel.mqh")["BM_CHANNEL_ROOT"] == execution.CHANNEL_ROOT
+
+
+def test_message_names_and_version_match_python():
+    """T60 y T61: la versión del formato, los archivos del estado y de la lista de activos, las carpetas de pedidos y
+    respuestas y los tipos de pedido."""
+    channel, requests = constants("Channel.mqh"), constants("Requests.mqh")
+    assert channel["BM_PROTOCOL_VERSION"] == execution_channel.PROTOCOL_VERSION
+    assert channel["BM_STATUS_FILE"] == execution_channel.STATUS + execution_channel.MESSAGE_SUFFIX
+    assert channel["BM_SYMBOLS_FILE"] == execution_channel.SYMBOLS + execution_channel.MESSAGE_SUFFIX
+    assert (requests["BM_REQUESTS_DIR"], requests["BM_RESPONSES_DIR"]) == (execution_channel.REQUESTS,
+                                                                           execution_channel.RESPONSES)
+    assert (requests["BM_REQUEST_CANDLES"], requests["BM_REQUEST_DEALS"]) == (execution_channel.REQUEST_CANDLES,
+                                                                              execution_channel.REQUEST_DEALS)

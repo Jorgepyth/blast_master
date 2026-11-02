@@ -141,6 +141,20 @@ def test_builds_the_symbols_list(bank, tmp_path):
     assert channel.read_message("symbols")["symbols"] == "US500,XAUUSD"
 
 
+def test_the_symbols_command_writes_the_verified_list(bank, tmp_path, monkeypatch, capsys):
+    """T60: `python -m tools.execution_channel symbols` escribe `symbols.txt` sin abrir blast_master."""
+    from config.execution import BrokerAccount
+    from tools import execution_channel, execution_engine
+    monkeypatch.setattr(execution_engine.ar_cfg, "CANDLE_BANK_DIR", str(bank))
+    account = BrokerAccount(login="1234544", server="ICMarketsSC-Demo", kind="demo", mode="off",
+                            common_files_dir=str(tmp_path / "common"))
+    now = datetime(2026, 11, 2, 12, 45, 20, tzinfo=UTC)
+    assert execution_channel.main(["symbols"], account=account, now_utc=now) == 0
+    assert "symbols.txt: US500, XAUUSD" in capsys.readouterr().out
+    written = FileChannel.for_account(account).read_message("symbols")
+    assert written == {"written_utc": "2026-11-02T12:45:20Z", "symbols": "US500,XAUUSD"}
+
+
 def test_symbols_list_follows_the_bank(bank):
     (bank / "BTCUSD" / "status.json").write_text(json.dumps({"symbol": "BTCUSD", "clock": "verified"}),
                                                  encoding="utf-8")

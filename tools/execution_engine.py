@@ -196,6 +196,15 @@ def verified_mt5_symbols(assets: Optional[Iterable[str]] = None, *, bank_root: O
     return sorted({check.mt5_symbol for check in checks if check.reason is None})
 
 
+def write_symbols_list(channel: Channel, *, now_utc: datetime, bank_root: Optional[str] = None,
+                       symbol_map: Optional[Mapping[str, str]] = None) -> List[str]:
+    """Escribe `symbols.txt` con los activos verificados (T25): los que el programa informa en su estado (T60). Lo
+    llaman la verificación al abrir y `python -m tools.execution_channel symbols`. Devuelve la lista."""
+    symbols = verified_mt5_symbols(bank_root=bank_root, symbol_map=symbol_map)
+    channel.write_symbols(symbols, written_utc=now_utc)
+    return symbols
+
+
 # --- T35: plan al guardar (RF-1 a RF-3, RF-14) ------------------------------------------------------------------------
 
 REASON_SUGGEST_MODE = "suggest_mode"
@@ -875,6 +884,10 @@ def opening_check(ctx: EngineContext, report: OpeningReport) -> OpeningReport:
     accounts = dict(ctx.real_accounts)
     accounts.setdefault(ctx.account_key, ctx.db_filename)
     if ctx.channel is not None:
+        try:                                  # la lista de activos que el programa informa (T60)
+            write_symbols_list(ctx.channel, now_utc=now, bank_root=ctx.bank_root, symbol_map=ctx.symbol_map)
+        except (OSError, ValueError) as e:
+            report.problems.append(f"symbols.txt not written: {e}")
         report.problems += ingest_events(ctx.channel, accounts, data_dir=ctx.data_dir,
                                          sessions={ctx.account_key: ctx.session}).problems
     rows = read_accounts(accounts, data_dir=ctx.data_dir)

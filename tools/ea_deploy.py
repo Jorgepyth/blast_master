@@ -8,8 +8,10 @@ la terminal, y los `mt5/include/BlastMaster/*.mqh` a `MQL5/Include/BlastMaster/`
 errores y las advertencias del log del compilador. Sale con 0 si compiló con 0 errores y el `.ex5` es nuevo, 1 si no.
 `--dry-run` muestra qué copiaría y qué comando correría, sin tocar nada.
 
-No abre blast_master, no lee ni crea `.data/` y no coloca órdenes: solo copia archivos y compila. MetaTrader vuelve a
-cargar solo un programa que está en un gráfico cuando su `.ex5` cambia.
+No abre blast_master, no lee ni crea `.data/` y no coloca órdenes: solo copia archivos y compila. Un programa que ya
+está en un gráfico **no** se recarga solo con esta compilación (verificado el 2026-11-02: MetaTrader recarga cuando
+compila el MetaEditor de la terminal, no con `/compile` desde la línea de comandos): hay que sacarlo del gráfico y
+volver a ponerlo, y el script lo recuerda al terminar.
 
 La carpeta de datos de la terminal (`…/MetaQuotes/Terminal/<id>/`, la que tiene `MQL5/`) sale de `--terminal-dir` o de
 `MT5_TERMINAL_DATA_DIR`; si no, se busca al lado de `MT5_COMMON_FILES_DIR` la única cuyo `origin.txt` dice la carpeta de
@@ -165,6 +167,7 @@ def deploy(*, terminal_dir: str, metaeditor_path: str, repo_root: str = ROOT_DIR
     fresh = os.path.exists(ex5) and (before is None or os.path.getmtime(ex5) != before)
     if result.errors == 0 and fresh:
         out(f"compiled: {'/'.join(EXPERTS_SUBDIR)}/{PROGRAM}.ex5 ({os.path.getsize(ex5)} bytes)")
+        out("a copy already on a chart keeps the old version: remove it from the chart and attach it again")
         return 0
     if result.errors == 0:
         out(f"no new {PROGRAM}.ex5 after compiling")

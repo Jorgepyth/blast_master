@@ -100,6 +100,13 @@ def test_a_sent_order_with_a_position_does_not_expire_without_events(world):  # 
     assert check(ctx).lines == ["001 US500 4998a838 plan 1000001: not sent: instruction_expired"]
 
 
+def test_the_opening_check_writes_the_symbols_list(world):  # noqa: F811
+    """T60: al abrir, `symbols.txt` lleva los activos verificados, los que el programa informa en su estado."""
+    ctx, ea = world(mode="suggest")
+    check(ctx)
+    assert ctx.channel.read_message("symbols")["symbols"] == "US500"
+
+
 def test_brakes_are_listed(world):  # noqa: F811
     ctx, ea = world(mode="auto")
     set_kill_switch(ctx, True, by="cli")

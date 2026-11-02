@@ -103,7 +103,8 @@ def test_copies_and_compiles_with_zero_errors(tmp_path):
                        f"/log:W:{program}.compile.log"]
     assert kw["timeout"] == ea_deploy.COMPILE_TIMEOUT_S
     assert "Result: 0 errors, 0 warnings, 312 msec elapsed, cpu='X64 Regular'" in lines
-    assert lines[-1] == "compiled: MQL5/Experts/BlastMaster/BlastMasterExecutor.ex5 (300 bytes)"
+    assert lines[-2] == "compiled: MQL5/Experts/BlastMaster/BlastMasterExecutor.ex5 (300 bytes)"
+    assert "attach it again" in lines[-1]
 
 
 def test_errors_and_warnings_are_shown_and_fail(tmp_path):

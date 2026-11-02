@@ -834,14 +834,19 @@ def format_status(status: AccountStatus, now_utc: datetime) -> List[str]:
 def main(argv: Optional[Sequence[str]] = None, *, account: Optional[BrokerAccount] = None,
          now_utc: Optional[datetime] = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    if args != ["status"]:
-        print("usage: python -m tools.execution_channel status", file=sys.stderr)
+    if args not in (["status"], ["symbols"]):
+        print("usage: python -m tools.execution_channel status | symbols", file=sys.stderr)
         return 2
     if account is None:
         from config.execution import BROKER_ACCOUNT
         account = BROKER_ACCOUNT
     try:
         channel = FileChannel.for_account(account)
+        if args == ["symbols"]:               # T60: la lista de activos verificados, sin abrir blast_master
+            from tools.execution_engine import write_symbols_list
+            symbols = write_symbols_list(channel, now_utc=now_utc or datetime.now(timezone.utc))
+            print(f"symbols.txt: {', '.join(symbols) or '(no verified symbol)'}")
+            return 0
         status = channel.read_status()
     except ChannelNotConfigured as e:
         print(f"Channel not configured: {e}", file=sys.stderr)

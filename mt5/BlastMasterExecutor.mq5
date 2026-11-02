@@ -2,11 +2,12 @@
 //| BlastMasterExecutor.mq5 - programa automatico de blast_master     |
 //| (spec 003: ordenes automaticas en la cuenta demo).                |
 //|                                                                   |
-//| Hasta T59 no coloca, modifica ni cancela ordenes. Al arrancar     |
+//| Hasta T61 no coloca, modifica ni cancela ordenes. Al arrancar     |
 //| (T59) revisa que la cuenta sea demo y que no corra otra copia     |
 //| para la misma cuenta; si algo falla, no arranca y deja el motivo  |
-//| en el log. Las tareas siguientes agregan, en este orden: el       |
-//| estado cada 10 s (T60), los pedidos (T61), la lectura de las      |
+//| en el log. Despues escribe el estado cada 10 s (T60) y responde   |
+//| cada segundo los pedidos de velas y transacciones (T61). Las      |
+//| tareas siguientes agregan, en este orden: la lectura de las       |
 //| ordenes (T62), la colocacion (T63) y la gestion (T64 a T66).      |
 //|                                                                   |
 //| El protocolo con blast_master (archivos key=value en              |
@@ -18,14 +19,14 @@
 //| archivo sin marca de codificacion como ANSI.                      |
 //+------------------------------------------------------------------+
 #property copyright   "blast_master"
-#property version     "1.01"
+#property version     "1.03"
 #property description "blast_master: ordenes de la cuenta demo (spec 003). Todavia no opera."
 
 #include <BlastMaster/Magic.mqh>
 #include <BlastMaster/Channel.mqh>
+#include <BlastMaster/Status.mqh>
+#include <BlastMaster/Requests.mqh>
 
-// Version del formato de los archivos del canal (plan 2.4: version=1 es la primera linea).
-#define BM_PROTOCOL_VERSION 1
 // Cada cuanto corre OnTimer, en segundos (plan 1: temporizador de 1 s).
 #define BM_TIMER_SECONDS    1
 
@@ -33,6 +34,9 @@ int    g_lock    = INVALID_HANDLE;  // candado de una sola copia por cuenta (RF-
 long   g_login   = 0;               // la cuenta con la que arranco
 string g_channel = "";              // BlastMaster\<cuenta>, dentro de Common\Files
 bool   g_started = false;           // pasaron las revisiones de arranque
+ulong  g_status_ms = 0;             // cuando se escribio el ultimo estado (GetTickCount64)
+ulong  g_problem_ms = 0;            // cuando se aviso el ultimo problema del estado
+ulong  g_request_problem_ms = 0;    // cuando se aviso el ultimo pedido que no se pudo responder
 
 //+------------------------------------------------------------------+
 //| Revisiones de arranque (T59; RF-22, RF-27, RF-35). Un cambio de   |
@@ -75,6 +79,7 @@ bool BmStart(string &reason)
                "yet.", g_login, tester ? "tester" : "demo", AccountInfoString(ACCOUNT_SERVER), g_channel,
                BM_PROTOCOL_VERSION, BM_MAGIC_BASE, BM_MAGIC_BASE + BM_MAGIC_SPAN - 1, own, others);
    g_started = true;
+   g_status_ms = 0;                 // el primer estado sale en la proxima vuelta del temporizador
    return(true);
   }
 
@@ -126,6 +131,24 @@ void OnTimer()
          ExpertRemove();
         }
       return;
+     }
+   ulong now = GetTickCount64();
+   if(g_status_ms == 0 || now - g_status_ms >= (ulong)BM_STATUS_SECONDS * 1000)
+     {
+      g_status_ms = now;
+      string problem;
+      if(!BmWriteStatus(g_channel, problem) && (g_problem_ms == 0 || now - g_problem_ms >= 60000))
+        {
+         g_problem_ms = now;                  // a lo sumo un aviso por minuto
+         PrintFormat("BlastMasterExecutor: %s", problem);
+        }
+     }
+   string request_problem;
+   BmAnswerRequests(g_channel, request_problem);
+   if(request_problem != "" && (g_request_problem_ms == 0 || now - g_request_problem_ms >= 60000))
+     {
+      g_request_problem_ms = now;
+      PrintFormat("BlastMasterExecutor: request not answered: %s", request_problem);
      }
   }
 //+------------------------------------------------------------------+
