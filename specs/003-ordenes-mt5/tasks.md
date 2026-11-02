@@ -1023,13 +1023,48 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       la copia en XAUUSD M5 arrancó ("started for account …544 (demo, ICMarketsSC-Demo) … 0 own positions, 0 others
       left alone"); las de US500 H1 y BTCUSD H1 no arrancaron ("another copy is already running … executor.lock is
       taken, error 5004", motivo 8 = falló el inicio) y MetaTrader las sacó del gráfico.
-- [ ] T60. 🖐 Estado cada 10 s: activos de `symbols.txt`, sesiones, datos del contrato, precios, spread, horas en UTC
+- [x] T60. 🖐 Estado cada 10 s: activos de `symbols.txt`, sesiones, datos del contrato, precios, spread, horas en UTC
       y latido. (RF-12, RF-38, RF-57)
       Hecho cuando: `python -m tools.execution_channel status` lee el estado con edad menor a 10 s y los datos
       coinciden con `exploracion/mt5_probe.py`.
-- [ ] T61. 🖐 Pedidos y respuestas: velas de 1 minuto y transacciones. (RF-38)
+      **Hecho 2026-11-02:** `mt5/include/BlastMaster/Channel.mqh` (mensajes `key=value` con SHA-256, escritos en un
+      temporal y renombrados; lectura que rechaza versión desconocida o suma que no coincide) y `Status.mqh`: cada 10 s
+      el programa (1.03) escribe `status.txt` con cuenta, servidor, modo de cuenta y de margen, moneda, balance,
+      permisos de trading de la terminal y del programa, `server_utc_offset_s` (hora del servidor − UTC en vivo,
+      redondeada a 15 min), y por cada activo de `symbols.txt` el precio de compra y de venta, la hora del último tick
+      (del servidor), los datos del contrato, si se puede operar ahora y sus sesiones de lunes a domingo; al final, las
+      posiciones propias. Hueco encontrado y cerrado: nadie escribía `symbols.txt`; ahora lo escribe la verificación al
+      abrir y `python -m tools.execution_channel symbols` (`tools/execution_engine.write_symbols_list`, los activos
+      verificados de T25), con 2 tests. MetaTrader no recarga un programa compilado desde la línea de comandos (lo hace
+      con el MetaEditor de la terminal): `tools/ea_deploy.py` lo recuerda al terminar. Prueba en vivo el 2026-11-02 con
+      la cuenta demo: `symbols.txt` = BTCUSD, US500, USTEC, XAUUSD (los cuatro con reloj verificado en el banco);
+      `python -m tools.execution_channel status` lee el estado (balance 1699.97, spreads 5.00 / 0.30 / 0.90 / 0.19, los
+      cuatro abiertos, desfase 7200); los datos del contrato de los cuatro y los de la cuenta coinciden con
+      `symbol_info` y `account_info` del Python de Windows (un script de solo lectura equivalente a
+      `exploracion/mt5_probe.py`); las sesiones se leen con `parse_sessions` y dan abierto ahora y cerrado el sábado
+      salvo BTCUSD. La edad medida desde WSL dio 22 s porque **el reloj de Windows está ~17 s atrasado** respecto de WSL
+      y del servidor del broker (`read_windows_utc`: Windows 15:42:44, WSL 15:43:01); contra el reloj de Windows, el
+      estado tenía ~6 s. Hasta sincronizar el reloj de Windows, el desfase de más de 5 s daría `stale_data` en cada
+      envío (lado seguro). Las sesiones del broker terminan en 23:59 (los segundos se truncan: el último minuto cuenta
+      como cerrado). SUITE: `2157 passed, 3 skipped, 511 warnings in 109.36s`; `.data/` no existe antes ni después.
+- [x] T61. 🖐 Pedidos y respuestas: velas de 1 minuto y transacciones. (RF-38)
       Hecho cuando: un pedido desde WSL devuelve las velas de la última hora de XAUUSD y coinciden con
       `copy_rates_range`.
+      **Hecho 2026-11-02:** `mt5/include/BlastMaster/Requests.mqh`: cada segundo el programa responde los pedidos de
+      `requests/` en `responses/` (escritura atómica, con `request_id`, `kind`, `status`, `count`): `candles_1m` con
+      `CopyRates` de 1 minuto entre dos horas UTC (pasadas a hora del servidor con el desfase en vivo y de vuelta a UTC;
+      tope de 5000 velas) y `deals` con el historial de la cuenta desde una hora UTC (ticket, hora, tipo, entrada,
+      símbolo, volumen, precio, resultado, comisión, swap, cargo, número mágico, posición, motivo y comentario en
+      ASCII). Un pedido que no se puede leer no se responde (blast_master espera su tiempo máximo: lado seguro).
+      `tests/test_mql5_constants.py` compara la versión, los nombres de archivos y carpetas y los tipos de pedido con
+      `tools/execution_channel.py`. Prueba en vivo el 2026-11-02 desde WSL con `FileChannel.request_candles` y
+      `request_deals`: 61 velas de la última hora de XAUUSD en 1.1 s, y las 60 cerradas iguales a `copy_rates_from_pos`
+      del Python de Windows (0 diferencias, 0 faltantes); 6 transacciones de 30 días en 1.1 s, las 6 iguales en volumen,
+      precio, resultado, número mágico y hora; las carpetas de pedidos y respuestas quedan vacías. Límite conocido: la
+      hora del servidor se pasa a UTC con el desfase de hoy, así que una transacción anterior al último cambio de
+      horario (las del 05-10 y el 21-10, con el servidor en UTC+3) sale 1 h tarde en UTC. No afecta los topes (la semana
+      empieza después del cambio) ni la conciliación (no compara horas). SUITE: `2157 passed, 3 skipped, 511 warnings in
+      109.36s`; `.data/` no existe antes ni después.
 - [ ] T62. 🖐 Lectura de órdenes con suma de verificación y versión, y la lista de verificaciones de RF-28, sin
       colocar. (RF-6, RF-27, RF-28, RF-53)
       Hecho cuando: en el probador, una orden válida pasa todas las verificaciones; una vencida, una con la bandera,
