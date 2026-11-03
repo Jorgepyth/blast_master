@@ -1,6 +1,6 @@
 //+------------------------------------------------------------------+
 //| Trade.mqh - la colocacion de las dos mitades y su proteccion      |
-//| (spec 003, T63 a T65; RF-29, RF-30, RF-33, RF-34, RF-36, RF-39).  |
+//| (spec 003, T63 a T66; RF-29 a RF-34, RF-36, RF-37, RF-39, RF-43). |
 //|                                                                   |
 //| Cada mitad es una posicion a mercado con su numero magico y con   |
 //| el stop y el objetivo adjuntos (A: tp_a, B: tp_b). Despues de     |
@@ -25,8 +25,9 @@
 //|                                                                   |
 //| En la cuenta demo la colocacion y el cierre estan apagados hasta  |
 //| T76 (BM_DEMO_PLACEMENT_ENABLED): por ahora opera solo en el       |
-//| probador. T66 agrega el resto de los eventos (deslizamiento,      |
-//| llenado parcial, cierres por stop y objetivo).                    |
+//| probador. Desde T66 tambien anuncia los cierres que no hizo el    |
+//| programa (stop, objetivos, falta de margen, a mano), los cambios  |
+//| a mano, el deslizamiento y el llenado parcial.                    |
 //+------------------------------------------------------------------+
 #ifndef BLASTMASTER_TRADE_MQH
 #define BLASTMASTER_TRADE_MQH
@@ -160,9 +161,15 @@ bool BmSelectDeal(const ulong deal)
   }
 
 //+------------------------------------------------------------------+
-//| Abre una mitad a mercado. true si quedo una posicion.             |
+//| Abre una mitad a mercado. true si quedo una posicion. requested:  |
+//| el precio y el volumen enviados. En la prueba de T66 del probador |
+//| (InpTesterRejectPlan) el plan elegido sale con el doble del       |
+//| volumen maximo del activo, para que el broker lo rechace.         |
 //+------------------------------------------------------------------+
-bool BmOpenHalf(const BmOrder &order, const int half_code, const bool attach, MqlTradeResult &result)
+long g_bm_tester_reject_plan = 0;
+
+bool BmOpenHalf(const BmOrder &order, const int half_code, const bool attach, MqlTradeResult &result,
+                double &requested_price, double &requested_volume)
   {
    MqlTradeRequest request;
    ZeroMemory(request);
@@ -173,6 +180,8 @@ bool BmOpenHalf(const BmOrder &order, const int half_code, const bool attach, Mq
    request.action = TRADE_ACTION_DEAL;
    request.symbol = order.symbol;
    request.volume = order.volume_half;
+   if(g_bm_tester_reject_plan != 0 && order.plan_number == g_bm_tester_reject_plan && MQLInfoInteger(MQL_TESTER))
+      request.volume = 2 * SymbolInfoDouble(order.symbol, SYMBOL_VOLUME_MAX);
    request.type = buy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
    request.price = buy ? tick.ask : tick.bid;
    if(attach)
@@ -183,8 +192,24 @@ bool BmOpenHalf(const BmOrder &order, const int half_code, const bool attach, Mq
    request.type_filling = BmFilling(order.symbol);
    request.magic = BmMagicFor(order.plan_number, half_code);
    request.comment = StringFormat("bm %I64d %s", order.plan_number, BmHalfName(half_code));
+   requested_price = request.price;
+   requested_volume = request.volume;
    bool sent = OrderSend(request, result);
    return(sent && (result.retcode == TRADE_RETCODE_DONE || result.retcode == TRADE_RETCODE_DONE_PARTIAL));
+  }
+
+//+------------------------------------------------------------------+
+//| El primer objetivo con el precio real de la mitad A (RF-31):      |
+//| entrada +- una unidad, sin pasar del objetivo final (RF-9). Sin   |
+//| parcial (tp_a = tp_b), el objetivo final.                         |
+//+------------------------------------------------------------------+
+double BmFirstTarget(const BmOrder &order, const double entry)
+  {
+   if(BmSame(order.tp_a, order.tp_b))
+      return(BmToTick(order.symbol, order.tp_b));
+   double unit = MathAbs(entry - order.stop);
+   double target = order.side == "buy" ? MathMin(entry + unit, order.tp_b) : MathMax(entry - unit, order.tp_b);
+   return(BmToTick(order.symbol, target));
   }
 
 //+------------------------------------------------------------------+
@@ -194,6 +219,14 @@ bool BmOpenHalf(const BmOrder &order, const int half_code, const bool attach, Mq
 //| objetivo. only_b = true solo en la prueba de T65 del probador     |
 //| (InpTesterOnlyHalfB): la mitad A no se envia y queda rechazada,   |
 //| como si la hubiera rechazado el broker.                           |
+//|                                                                   |
+//| Con el precio real (RF-31): si la mitad A se lleno a otro precio  |
+//| que el enviado, su objetivo se recalcula (tp_recalculated); cada  |
+//| filled lleva el precio enviado y el riesgo real de su mitad, y si |
+//| el de las dos pasa el riesgo del plan sobre el balance queda      |
+//| risk_warning, sin cerrar nada. Un llenado parcial (RF-32) se      |
+//| conserva con el mismo stop y objetivo, y filled lo dice           |
+//| (requested_volume).                                               |
 //+------------------------------------------------------------------+
 void BmPlace(const string dir, const BmOrder &order, const bool attach, const bool only_b)
   {
@@ -201,10 +234,13 @@ void BmPlace(const string dir, const BmOrder &order, const bool attach, const bo
    uint   code[2];
    string note[2];
    ulong  deal[2];
+   double asked[2], asked_volume[2];
    for(int h = 0; h < 2; h++)
      {
       MqlTradeResult result;
       ResetLastError();
+      asked[h] = 0;
+      asked_volume[h] = order.volume_half;
       if(h == 0 && only_b)
         {
          filled[h] = false;
@@ -213,7 +249,7 @@ void BmPlace(const string dir, const BmOrder &order, const bool attach, const bo
          note[h] = "tester: half A not sent (T65 test)";
          continue;
         }
-      filled[h] = BmOpenHalf(order, h == 0 ? BM_HALF_A : BM_HALF_B, attach, result);
+      filled[h] = BmOpenHalf(order, h == 0 ? BM_HALF_A : BM_HALF_B, attach, result, asked[h], asked_volume[h]);
       code[h] = result.retcode;
       deal[h] = result.deal;
       note[h] = BmPrintable(result.comment);
@@ -226,6 +262,8 @@ void BmPlace(const string dir, const BmOrder &order, const bool attach, const bo
       BmFieldsReset(none);
       BmEmit(dir, "placed", order.plan_number, "", none);
      }
+   double half_tick = SymbolInfoDouble(order.symbol, SYMBOL_TRADE_TICK_SIZE) / 2;
+   double risk_total = 0;
    for(int h = 0; h < 2; h++)
      {
       int half_code = h == 0 ? BM_HALF_A : BM_HALF_B;
@@ -243,14 +281,23 @@ void BmPlace(const string dir, const BmOrder &order, const bool attach, const bo
          continue;
         }
       ulong position = 0;
+      double price = 0, volume = 0;
       if(BmSelectDeal(deal[h]))
         {
          position = (ulong)HistoryDealGetInteger(deal[h], DEAL_POSITION_ID);
+         price = HistoryDealGetDouble(deal[h], DEAL_PRICE);
+         volume = HistoryDealGetDouble(deal[h], DEAL_VOLUME);
          BmAdd(extra, "ticket", IntegerToString((long)position));
          BmAdd(extra, "deal", IntegerToString((long)deal[h]));
-         BmAdd(extra, "price", BmPrice(order.symbol, HistoryDealGetDouble(deal[h], DEAL_PRICE)));
-         BmAdd(extra, "volume", BmNum(HistoryDealGetDouble(deal[h], DEAL_VOLUME), 8));
+         BmAdd(extra, "price", BmPrice(order.symbol, price));
+         BmAdd(extra, "volume", BmNum(volume, 8));
          BmAdd(extra, "commission", DoubleToString(HistoryDealGetDouble(deal[h], DEAL_COMMISSION), 2));
+         BmAdd(extra, "requested", BmPrice(order.symbol, asked[h]));
+         if(volume < asked_volume[h] - 1e-9)
+            BmAdd(extra, "requested_volume", BmNum(asked_volume[h], 8));
+         double risk = (MathAbs(price - order.stop) * order.contract_size + order.commission_per_lot) * volume;
+         risk_total += risk;
+         BmAdd(extra, "risk", DoubleToString(risk, 2));
         }
       else
          BmAdd(extra, "deal", IntegerToString((long)deal[h]) + " not in the history yet");
@@ -264,6 +311,38 @@ void BmPlace(const string dir, const BmOrder &order, const bool attach, const bo
       PrintFormat("BlastMasterExecutor: plan %I64d half %s filled: %s %s at %s, stop %s, target %s",
                   order.plan_number, half, order.side, BmGet(extra, "volume"), BmGet(extra, "price"),
                   BmGet(extra, "sl"), BmGet(extra, "tp"));
+      if(half_code != BM_HALF_A || position == 0 || MathAbs(price - asked[h]) < half_tick ||
+         !PositionSelectByTicket(position) || PositionGetDouble(POSITION_TP) == 0)
+         continue;
+      double target = BmFirstTarget(order, price);
+      if(MathAbs(target - PositionGetDouble(POSITION_TP)) < half_tick)
+         continue;
+      MqlTradeResult moved;
+      BmFields slip;
+      BmFieldsReset(slip);
+      BmAdd(slip, "ticket", IntegerToString((long)position));
+      BmAdd(slip, "requested", BmPrice(order.symbol, asked[h]));
+      BmAdd(slip, "price", BmPrice(order.symbol, price));
+      BmAdd(slip, "tp", BmPrice(order.symbol, target));
+      if(!BmSetProtection(position, order.symbol, PositionGetInteger(POSITION_MAGIC), PositionGetDouble(POSITION_SL),
+                          target, moved))
+         BmAdd(slip, "detail", "not set: " + BmRetcodeName(moved.retcode));
+      BmEmit(dir, "tp_recalculated", order.plan_number, "A", slip);
+      PrintFormat("BlastMasterExecutor: plan %I64d half A filled at %s instead of %s: first target %s%s",
+                  order.plan_number, BmPrice(order.symbol, price), BmPrice(order.symbol, asked[h]),
+                  BmPrice(order.symbol, target), BmGet(slip, "detail") == "" ? "" : " (" + BmGet(slip, "detail") + ")");
+     }
+   double cap = order.risk_pct / 100.0 * AccountInfoDouble(ACCOUNT_BALANCE);
+   if(risk_total > cap + 1e-9)
+     {
+      BmFields warn;
+      BmFieldsReset(warn);
+      BmAdd(warn, "risk", DoubleToString(risk_total, 2));
+      BmAdd(warn, "cap", DoubleToString(cap, 2));
+      BmEmit(dir, "risk_warning", order.plan_number, "", warn);
+      PrintFormat("BlastMasterExecutor: plan %I64d real risk %s is above %s (%s%% of the balance); nothing is closed "
+                  "(RF-31)", order.plan_number, DoubleToString(risk_total, 2), DoubleToString(cap, 2),
+                  BmNum(order.risk_pct, 4));
      }
   }
 
@@ -570,6 +649,167 @@ void BmManageHalfB(const string dir, const int delay_s)
       BmCloseWithEvent(dir, ticket, plan, BM_HALF_B, "breakeven_missed",
                        StringFormat("price %s already past the entry %s (%s)", BmPrice(symbol, exit_price),
                                     BmPrice(symbol, entry), when));
+     }
+  }
+
+//+------------------------------------------------------------------+
+//| Lo ya anunciado con uid fijo (cierres y cambios a mano). Se arma  |
+//| al arrancar desde events\ (BmLoadReported): asi un reinicio no    |
+//| vuelve a escribir lo mismo, y aunque lo escribiera, blast_master  |
+//| descarta el uid repetido.                                         |
+//+------------------------------------------------------------------+
+string g_bm_reported[];
+int    g_bm_reported_count = 0;
+
+bool BmWasReported(const string uid)
+  {
+   for(int i = 0; i < g_bm_reported_count; i++)
+      if(g_bm_reported[i] == uid)
+         return(true);
+   return(false);
+  }
+
+void BmMarkReported(const string uid)
+  {
+   ArrayResize(g_bm_reported, g_bm_reported_count + 1);
+   g_bm_reported[g_bm_reported_count++] = uid;
+  }
+
+void BmLoadReported(const string dir)
+  {
+   g_bm_reported_count = 0;
+   ArrayResize(g_bm_reported, 0);
+   string found[];
+   string prefixes[2] = {"ea-deal-", "ea-mod-"};
+   for(int p = 0; p < 2; p++)
+     {
+      int n = BmLoggedUids(dir, prefixes[p], found);
+      for(int i = 0; i < n; i++)
+         if(!BmWasReported(found[i]))
+            BmMarkReported(found[i]);
+     }
+  }
+
+//+------------------------------------------------------------------+
+//| Cada segundo: los cierres de posiciones propias que no hizo el    |
+//| programa, de los ultimos 30 dias del historial, cada uno una vez  |
+//| (uid ea-deal-<transaccion>, con la hora de la transaccion; RF-37, |
+//| RF-43). Por el stop: stop; por el objetivo: first_target (A) o    |
+//| final_target (B); por falta de margen: stop_out; a mano o por     |
+//| otro motivo: manual_intervention con action=close. Los cierres    |
+//| que hace el programa ya dejaron su evento al hacerlos.            |
+//+------------------------------------------------------------------+
+void BmReportCloses(const string dir)
+  {
+   datetime now = TimeTradeServer();
+   if(!HistorySelect(now - 30 * 86400, now + 86400))
+      return;
+   long offset = BmServerOffsetSeconds();
+   for(int i = 0; i < HistoryDealsTotal(); i++)
+     {
+      ulong deal = HistoryDealGetTicket(i);
+      if(deal == 0)
+         continue;
+      long plan;
+      int half_code;
+      if(!BmDecodeMagic(HistoryDealGetInteger(deal, DEAL_MAGIC), plan, half_code))
+         continue;
+      long entry = HistoryDealGetInteger(deal, DEAL_ENTRY);
+      long reason = HistoryDealGetInteger(deal, DEAL_REASON);
+      if((entry != DEAL_ENTRY_OUT && entry != DEAL_ENTRY_OUT_BY) || reason == DEAL_REASON_EXPERT)
+         continue;
+      string uid = "ea-deal-" + IntegerToString((long)deal);
+      if(BmWasReported(uid))
+         continue;
+      string kind = "manual_intervention";
+      if(reason == DEAL_REASON_SL)
+         kind = "stop";
+      else
+         if(reason == DEAL_REASON_TP)
+            kind = half_code == BM_HALF_A ? "first_target" : "final_target";
+         else
+            if(reason == DEAL_REASON_SO || reason == DEAL_REASON_VMARGIN)
+               kind = "stop_out";
+      string symbol = HistoryDealGetString(deal, DEAL_SYMBOL);
+      BmFields extra;
+      BmFieldsReset(extra);
+      if(kind == "manual_intervention")
+         BmAdd(extra, "action", "close");
+      BmAdd(extra, "ticket", IntegerToString(HistoryDealGetInteger(deal, DEAL_POSITION_ID)));
+      BmAdd(extra, "deal", IntegerToString((long)deal));
+      BmAdd(extra, "price", BmPrice(symbol, HistoryDealGetDouble(deal, DEAL_PRICE)));
+      BmAdd(extra, "volume", BmNum(HistoryDealGetDouble(deal, DEAL_VOLUME), 8));
+      BmAdd(extra, "profit", DoubleToString(HistoryDealGetDouble(deal, DEAL_PROFIT), 2));
+      BmAdd(extra, "commission", DoubleToString(HistoryDealGetDouble(deal, DEAL_COMMISSION), 2));
+      BmAdd(extra, "swap", DoubleToString(HistoryDealGetDouble(deal, DEAL_SWAP), 2));
+      BmAdd(extra, "deal_reason", BmDealReasonText(reason));
+      datetime at = (datetime)(HistoryDealGetInteger(deal, DEAL_TIME) - offset);
+      if(!BmEmitUid(dir, at, uid, kind, plan, BmHalfName(half_code), extra))
+         continue;                            // la vuelta siguiente lo vuelve a intentar
+      BmMarkReported(uid);
+      PrintFormat("BlastMasterExecutor: plan %I64d half %s closed by %s at %s: %s", plan, BmHalfName(half_code),
+                  BmDealReasonText(reason), BmGet(extra, "price"), kind);
+     }
+  }
+
+//+------------------------------------------------------------------+
+//| Si un precio es uno de los que pone el programa.                  |
+//+------------------------------------------------------------------+
+bool BmIsOneOf(const double value, const double a, const double b, const double tolerance)
+  {
+   return(MathAbs(value - a) < tolerance || MathAbs(value - b) < tolerance);
+  }
+
+//+------------------------------------------------------------------+
+//| Cada segundo: una posicion propia con un stop o un objetivo que   |
+//| el programa no puso (cambiado a mano; RF-43) deja                 |
+//| manual_intervention con action=modify, una vez por cada           |
+//| combinacion (uid ea-mod-<posicion>-<stop>-<objetivo>). Nunca lo   |
+//| deshace ni bloquea nada. Los del programa: el stop de la orden o, |
+//| en la mitad B, la entrada; el objetivo de la orden o, en la A, el |
+//| recalculado con el precio real. Sin stop u objetivo se ocupa      |
+//| BmGuardProtection.                                                |
+//+------------------------------------------------------------------+
+void BmReportManualChanges(const string dir)
+  {
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0)
+         continue;
+      long plan;
+      int half_code;
+      if(!BmDecodeMagic(PositionGetInteger(POSITION_MAGIC), plan, half_code))
+         continue;
+      string symbol = PositionGetString(POSITION_SYMBOL);
+      double sl = PositionGetDouble(POSITION_SL), tp = PositionGetDouble(POSITION_TP);
+      double open = PositionGetDouble(POSITION_PRICE_OPEN);
+      BmOrder order;
+      if(sl == 0 || tp == 0 || !BmReadProcessed(dir, plan, order))
+         continue;
+      double tolerance = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_SIZE) / 2;
+      double stop = BmToTick(symbol, order.stop);
+      bool sl_ok = BmIsOneOf(sl, stop, half_code == BM_HALF_B ? BmToTick(symbol, open) : stop, tolerance);
+      bool tp_ok = half_code == BM_HALF_A ? BmIsOneOf(tp, BmToTick(symbol, order.tp_a), BmFirstTarget(order, open),
+                                                     tolerance)
+                                          : BmIsOneOf(tp, BmToTick(symbol, order.tp_b), BmToTick(symbol, order.tp_b),
+                                                     tolerance);
+      if(sl_ok && tp_ok)
+         continue;
+      string uid = "ea-mod-" + IntegerToString((long)ticket) + "-" + BmPrice(symbol, sl) + "-" + BmPrice(symbol, tp);
+      if(BmWasReported(uid))
+         continue;
+      BmFields extra;
+      BmFieldsReset(extra);
+      BmAdd(extra, "action", "modify");
+      BmAdd(extra, "ticket", IntegerToString((long)ticket));
+      BmAdd(extra, "sl", BmPrice(symbol, sl));
+      BmAdd(extra, "tp", BmPrice(symbol, tp));
+      if(!BmEmitUid(dir, 0, uid, "manual_intervention", plan, BmHalfName(half_code), extra))
+         continue;
+      BmMarkReported(uid);
+      PrintFormat("BlastMasterExecutor: plan %I64d half %s: stop %s / target %s were not set by the program "
+                  "(manual_intervention, RF-43)", plan, BmHalfName(half_code), BmPrice(symbol, sl), BmPrice(symbol, tp));
      }
   }
 

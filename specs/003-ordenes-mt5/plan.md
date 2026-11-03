@@ -246,7 +246,17 @@ posición en el servidor; `rejected` por mitad, con `reason` (el código del bro
 la transacción todavía no aparece en el historial, `deal` lo dice y faltan sus datos: la conciliación (RF-44) lo marca.
 Gestión de la mitad B (T64, T65, §3.7): `sl_to_entry` (mitad B, con `ticket`, el nuevo `sl`, el `price` de salida en ese
 momento y `trigger`: `first_target` o `one_unit`, con la hora del servidor en que pasó) y `breakeven_missed` (mitad B,
-con los mismos datos de cierre que `protection_failed`). El programa no guarda nada en memoria: cada vuelta lee las
+con los mismos datos de cierre que `protection_failed`).
+
+Desde T66: `filled` lleva también `requested` (el precio enviado), `risk` (el riesgo real de esa mitad) y, con un
+llenado parcial (RF-32), `requested_volume`. Si la mitad A se llenó a otro precio, `tp_recalculated` (mitad A, con el
+nuevo `tp`; RF-31); si el riesgo real de las dos pasa `risk_pct` del balance, `risk_warning` (sin mitad, con `risk` y
+`cap`), sin cerrar nada. Los cierres que no hace el programa llevan `uid=ea-deal-<transacción>` y la hora de la
+transacción: `stop`, `first_target` (A), `final_target` (B), `stop_out` (falta de margen) y `manual_intervention` con
+`action=close`, cada uno con `ticket`, `deal`, `price`, `volume`, `profit`, `commission`, `swap` y `deal_reason`. Un
+stop u objetivo que no puso el programa deja `manual_intervention` con `action=modify`, `sl` y `tp`
+(`uid=ea-mod-<posición>-<stop>-<objetivo>`). Los uid fijos ya escritos se releen al arrancar, así que un reinicio no
+los repite (y la ingesta descarta un uid repetido). El programa no guarda nada en memoria: cada vuelta lee las
 posiciones y el historial, así que después de un reinicio retoma sin repetir nada (T65). Para la mitad B sola, "llegó a
 una unidad" se mira con el precio actual y con las velas de 1 minuto desde el llenado, lo que cubre también el rato en
 que estuvo caído, sin necesitar `last_alive_utc`.

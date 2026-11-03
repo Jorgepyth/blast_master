@@ -1,5 +1,5 @@
 """
-tests/test_ea_scenarios.py — las órdenes de prueba del probador de estrategias (spec 003, T62 a T65): solo en la carpeta
+tests/test_ea_scenarios.py — las órdenes de prueba del probador de estrategias (spec 003, T62 a T66): solo en la carpeta
 del probador, nunca en la de una cuenta.
 """
 import os
@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 from tests.fakes.fake_ea import FakeEA
-from tools.ea_scenarios import results, write_t62, write_t63, write_t64, write_t65
+from tools.ea_scenarios import results, write_t62, write_t63, write_t64, write_t65, write_t66
 from tools.ea_scenarios import tester_channel as channel_in  # pytest no lo toma por un test
 from tools.execution_channel import FileChannel
 
@@ -82,3 +82,18 @@ def test_the_t65_order_has_its_stop_at_six_and_a_quarter(tmp_path):
     assert write_t65(str(tmp_path), start=START, price=Decimal("4062"), login="53056544") == [
         "999000031 valid: buy 0.01 + 0.01, stop 4055.75, targets 4102 / 4162"]
     assert files_under(tmp_path) == ["BlastMaster/tester/instructions/999000031.txt"]
+
+
+def test_the_t66_orders_put_the_rejection_first(tmp_path):
+    """T66: el rechazo va primero (después, tres análisis con posiciones llegarían al máximo de exposición), y en una
+    venta la validación queda abajo y la invalidación arriba."""
+    assert write_t66(str(tmp_path), start=START, price=Decimal("4062"), login="53056544") == [
+        "999000041 valid: buy 0.01 + 0.01, stop 4022, targets 4102 / 4162",
+        "999000042 valid: buy 0.01 + 0.01, stop 4022, targets 4062.10 / 4162",
+        "999000043 valid: sell 0.01 + 0.01, stop 4102, targets 4061.30 / 4061",
+        "999000044 valid: sell 0.01 + 0.01, stop 4062.70, targets 4058 / 4050"]
+    sell = channel_in(str(tmp_path)).read_message("instructions/999000044")
+    assert (sell["side"], sell["level_validation"], sell["level_invalidation"]) == ("sell", "4050", "4062.70")
+    assert write_t66(str(tmp_path), start=START, price=Decimal("4062"), login="53056544", breakeven_missed=True) == [
+        "999000042 valid: buy 0.01 + 0.01, stop 4022, targets 4062.10 / 4162"]
+    assert files_under(tmp_path) == ["BlastMaster/tester/instructions/999000042.txt"]

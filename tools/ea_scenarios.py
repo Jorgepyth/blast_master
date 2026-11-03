@@ -25,6 +25,12 @@ entrada y la mitad B se cierra (`breakeven_missed`).
 6.25 del precio, para la mitad B sola (entrada `InpTesterOnlyHalfB` encendida): el stop pasa a la entrada cuando el
 precio llega a una unidad de ganancia, también si eso pasa con el programa caído (`InpTesterDownFrom`,
 `InpTesterDownMinutes`).
+`python -m tools.ea_scenarios t66 --start ... --price ... --login <cuenta> [--breakeven-missed]`: sin la opción, cuatro
+órdenes para los eventos de T66 (con la entrada `InpTesterRejectPlan` del programa en 999000041): 999000041 rechazada
+por el broker (volumen de más), 999000042 compra con el primer objetivo a 0.10 (primer objetivo, stop de B a la
+entrada y stop), 999000043 venta con los dos objetivos junto al precio (primer objetivo y objetivo final) y 999000044
+venta con el stop a 0.70 (stop de las dos). El rechazo va primero: después, tres análisis con posiciones llegarían al
+máximo de exposición. Con `--breakeven-missed`, solo la compra 999000042, para correrla con la espera de T64.
 `python -m tools.ea_scenarios results` muestra los eventos que dejó el programa en esa carpeta.
 """
 import argparse
@@ -131,6 +137,29 @@ def write_t65(common_files_dir: str, *, start: datetime, price: Decimal, login: 
             f"targets {order.tp_a} / {order.tp_b}"]
 
 
+def _sell(plan: int, start: datetime, price: Decimal, login: str, *, stop: Decimal, tp_a: Decimal,
+          tp_b: Decimal) -> Instruction:
+    """Una venta de XAUUSD de 0.01 por mitad: en una venta la validación está abajo y la invalidación arriba."""
+    return replace(_order(plan, start, price, login), side="sell", stop=stop, tp_a=tp_a, tp_b=tp_b,
+                   level_validation=tp_b, level_invalidation=stop)
+
+
+def write_t66(common_files_dir: str, *, start: datetime, price: Decimal, login: str,
+              breakeven_missed: bool = False) -> List[str]:
+    """Las órdenes de la prueba de T66. Devuelve qué escribió."""
+    channel = tester_channel(common_files_dir)
+    clear(channel)
+    first = replace(_order(42, start, price, login), tp_a=price + Decimal("0.10"))
+    orders = [first] if breakeven_missed else [
+        _order(41, start, price, login), first,
+        _sell(43, start, price, login, stop=price + 40, tp_a=price - Decimal("0.70"), tp_b=price - 1),
+        _sell(44, start, price, login, stop=price + Decimal("0.70"), tp_a=price - 4, tp_b=price - 12)]
+    for order in orders:
+        _write(channel, order, written=start, expires=start + timedelta(days=1))
+    return [f"{o.plan_number} valid: {o.side} {o.volume_half} + {o.volume_half}, stop {o.stop}, "
+            f"targets {o.tp_a} / {o.tp_b}" for o in orders]
+
+
 def results(common_files_dir: str) -> List[str]:
     events = tester_channel(common_files_dir).read_events()
     lines = [f"{e.plan_number} {e.kind} {e.fields.get('reason', '')} {e.fields.get('detail', '')}".rstrip()
@@ -154,6 +183,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         one = sub.add_parser(command, help=text)
         for name in ("--start", "--price", "--login"):
             one.add_argument(name, required=True, type=Decimal if name == "--price" else str)
+    t66 = sub.add_parser("t66", help="the orders for the T66 event checks in the strategy tester")
+    for name in ("--start", "--price", "--login"):
+        t66.add_argument(name, required=True, type=Decimal if name == "--price" else str)
+    t66.add_argument("--breakeven-missed", action="store_true")
     sub.add_parser("results", help="the events the program left in the tester folder")
     args = parser.parse_args(argv)
     from config.execution import CONFIG
@@ -164,7 +197,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("\n".join(results(CONFIG.mt5_common_files_dir)) or "no events yet")
         return 0
     start = datetime.strptime(args.start, "%Y-%m-%dT%H:%M").replace(tzinfo=timezone.utc)
-    if args.command in ("t63", "t64", "t65"):
+    if args.command == "t66":
+        lines = write_t66(CONFIG.mt5_common_files_dir, start=start, price=args.price, login=args.login,
+                          breakeven_missed=args.breakeven_missed)
+    elif args.command in ("t63", "t64", "t65"):
         write = {"t63": write_t63, "t64": write_t64, "t65": write_t65}[args.command]
         lines = write(CONFIG.mt5_common_files_dir, start=start, price=args.price, login=args.login)
     else:

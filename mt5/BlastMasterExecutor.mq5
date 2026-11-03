@@ -11,8 +11,8 @@
 //| el stop de la mitad B a la entrada (T64), tambien con una mitad   |
 //| sola y despues de un reinicio (T65). En la cuenta demo no         |
 //| coloca ni cierra nada hasta T76 (BM_DEMO_PLACEMENT_ENABLED en     |
-//| Trade.mqh): por ahora opera solo en el probador. Las tareas       |
-//| siguientes agregan los demas eventos (T66).                       |
+//| Trade.mqh): por ahora opera solo en el probador. Desde T66        |
+//| anuncia tambien los cierres del broker y los cambios a mano.      |
 //|                                                                   |
 //| El protocolo con blast_master (archivos key=value en              |
 //| Common\Files\BlastMaster\<cuenta>\) esta en                       |
@@ -23,7 +23,7 @@
 //| archivo sin marca de codificacion como ANSI.                      |
 //+------------------------------------------------------------------+
 #property copyright   "blast_master"
-#property version     "1.07"
+#property version     "1.08"
 #property description "blast_master: ordenes de la cuenta demo (spec 003). En la demo todavia no opera."
 
 #include <BlastMaster/Magic.mqh>
@@ -35,17 +35,19 @@
 // Cada cuanto corre OnTimer, en segundos (plan 1: temporizador de 1 s).
 #define BM_TIMER_SECONDS    1
 
-// Entradas solo para las pruebas del probador (T63 a T65). Fuera del probador no hacen nada.
+// Entradas solo para las pruebas del probador (T63 a T66). Fuera del probador no hacen nada.
 // T63: las mitades salen sin stop ni objetivo y no se les ponen, para ver el cierre con protection_failed.
 // T64: segundos de espera desde el cierre de la mitad A antes de gestionar la mitad B, para ver breakeven_missed.
 // T65: la mitad A no se envia (mitad B sola), y un rato en que el programa no hace nada, como si MetaTrader estuviera
 // cerrado, para ver que al volver retoma la gestion sin repetir nada.
-input group "Solo probador (pruebas de T63 a T65)"
+// T66: el plan elegido sale con el doble del volumen maximo del activo, para ver el rechazo del broker.
+input group "Solo probador (pruebas de T63 a T66)"
 input bool     InpTesterNoProtection    = false;  // Probador: colocar sin stop ni objetivo (prueba de T63)
 input int      InpTesterBreakevenDelayS = 0;      // Probador: espera antes de gestionar la mitad B, en s (prueba de T64)
 input bool     InpTesterOnlyHalfB       = false;  // Probador: no enviar la mitad A (prueba de T65)
 input datetime InpTesterDownFrom        = 0;      // Probador: desde cuando el programa no hace nada (prueba de T65)
 input int      InpTesterDownMinutes     = 0;      // Probador: cuantos minutos no hace nada (prueba de T65)
+input long     InpTesterRejectPlan      = 0;      // Probador: plan enviado con volumen de mas (prueba de T66)
 
 int    g_lock    = INVALID_HANDLE;  // candado de una sola copia por cuenta (RF-27)
 long   g_login   = 0;               // la cuenta con la que arranco
@@ -113,6 +115,12 @@ bool BmStart(string &reason)
                          : "BlastMasterExecutor: InpTesterDownFrom %s and InpTesterDownMinutes %d only work in the "
                            "tester: ignored", TimeToString(InpTesterDownFrom, TIME_DATE | TIME_SECONDS),
                   InpTesterDownMinutes);
+   g_bm_tester_reject_plan = tester ? InpTesterRejectPlan : 0;
+   if(InpTesterRejectPlan != 0)
+      PrintFormat(tester ? "BlastMasterExecutor: plan %I64d goes out with twice the maximum volume (T66 test)"
+                         : "BlastMasterExecutor: InpTesterRejectPlan (%I64d) only works in the tester: ignored",
+                  InpTesterRejectPlan);
+   BmLoadReported(g_channel);
    g_started = true;
    g_status_ms = 0;                 // el primer estado sale en la proxima vuelta del temporizador
    return(true);
@@ -213,6 +221,8 @@ void OnTimer()
      {
       BmGuardProtection(g_channel, no_protection);
       BmManageHalfB(g_channel, tester ? InpTesterBreakevenDelayS : 0);
+      BmReportCloses(g_channel);
+      BmReportManualChanges(g_channel);
      }
   }
 

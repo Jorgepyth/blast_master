@@ -7,12 +7,14 @@ Ida y vuelta: blast_master escribe la orden, el programa la atiende y blast_mast
 import os
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from typing import Any, Mapping, NamedTuple
 
 import pytest
 
 from config.execution import load_execution_config
 from tests.fakes.fake_ea import IGNORE, REJECT, FakeEA, Script, candles_from
 from tools.execution_channel import Deal, FileChannel, Instruction
+from tools.execution_reconcile import half_results
 
 UTC = timezone.utc
 CFG = load_execution_config({})
@@ -86,6 +88,29 @@ def test_buy_fills_at_the_ask_and_scripted_slippage(setup):
     prices = {(e.plan_number, e.half): e.fields["price"] for e in channel.read_events().events if e.kind == "filled"}
     assert prices == {(1000042, "A"): "7686.00", (1000042, "B"): "7686.00", (1000043, "A"): "7686.80",
                       (1000043, "B"): "7686.80"}
+
+
+class Stored(NamedTuple):
+    """Un evento como lo guarda la ingesta, para `half_results`."""
+    kind: str
+    half: str
+    at_utc: datetime
+    payload: Mapping[str, Any]
+
+
+def test_a_partial_fill_keeps_what_was_filled(setup):
+    """RF-32 (T66): el probador no llena una parte; el programa simulado sí, con los nombres del real. La ingesta y el
+    resultado usan el volumen llenado."""
+    channel, ea, clock = setup
+    ea.scripts[1000042] = Script(fill_volume=Decimal("0.06"))
+    channel.write_instruction(instruction(), written_utc=clock(), cfg=CFG)
+    ea.process_instructions()
+    fills = [e for e in channel.read_events().events if e.kind == "filled"]
+    assert [(e.half, e.fields["volume"], e.fields["requested_volume"]) for e in fills] == [
+        ("A", "0.06", "0.1"), ("B", "0.06", "0.1")]
+    stored = [Stored("filled", e.half, clock(), e.fields) for e in fills]
+    closes = [Stored("final_target", h, clock(), {"price": "7640.00", "profit": "2.76"}) for h in ("A", "B")]
+    assert [h.volume for h in half_results(stored + closes)] == [Decimal("0.06"), Decimal("0.06")]
 
 
 def test_broker_rejects_both_halves(setup):

@@ -9,7 +9,8 @@ Lo que pasa con cada orden lo decide un guion por número de plan (`Script`); si
 Nombres de los eventos de una orden (los mismos que usará el programa real, T62 a T66):
 - antes de colocar, `not_placed` con `reason`: `unsupported_version`, `bad_checksum` o `malformed` (orden ilegible),
   `already_processed`, `instruction_expired`, `kill_switch`, `not_demo_account`;
-- colocada: `placed` una vez y `filled` por mitad (`half`, `ticket`, `price`, `volume`, `deal_reason=expert`);
+- colocada: `placed` una vez y `filled` por mitad (`half`, `ticket`, `price`, `volume`, `deal_reason=expert`; con un
+  llenado parcial, también `requested_volume`, como el programa real desde T66);
 - rechazada por el broker: `rejected` por mitad, con `reason`.
 """
 import os
@@ -52,6 +53,7 @@ class Script:
     """Qué hace el programa con la orden de un plan."""
     outcome: str = FILL                      # fill, reject o ignore (la deja sin tocar, como un programa caído)
     fill_price: Optional[Decimal] = None     # sin precio: el de compra o venta del estado (deslizamiento 0)
+    fill_volume: Optional[Decimal] = None    # sin volumen: el de la orden; menos, un llenado parcial (RF-32)
     reject_reason: str = "TRADE_RETCODE_REJECT"
 
 
@@ -156,8 +158,9 @@ class FakeEA:
         self.emit("placed", plan=int(plan))
         for half in ("A", "B"):
             self._ticket += 1
+            partial = {} if script.fill_volume is None else {"requested_volume": order["volume_half"]}
             self.emit("filled", plan=int(plan), half=half, ticket=self._ticket, price=price,
-                      volume=order["volume_half"], deal_reason="expert")
+                      volume=script.fill_volume or order["volume_half"], deal_reason="expert", **partial)
         return True
 
     # --- pedidos ------------------------------------------------------------------------------------------------------

@@ -28,8 +28,8 @@
 
 ## Estado y pendientes (actualizado 2026-11-02, para seguir en otra sesión)
 
-- **Hecho:** T1 a T65 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
-  revisión externa del 2026-11-01 (sección K2). **Sigue:** T66 (los demás eventos, en el probador); de T66 en adelante son
+- **Hecho:** T1 a T66 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
+  revisión externa del 2026-11-01 (sección K2). **Sigue:** T67 (golden master, en el probador); de T67 en adelante son
   🖐 (MetaTrader abierto y el usuario presente).
 - **MetaTrader:** el programa (`mt5/BlastMasterExecutor.mq5`) se instala y compila con `python -m tools.ea_deploy`
   (T58). Un programa ya puesto en un gráfico sigue con la versión vieja hasta quitarlo y volver a ponerlo. En la demo
@@ -1155,7 +1155,7 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       (la orden quedó en `processing/`) ni ningún evento; B cerró en la entrada a las 03:26:40. Lección: un valor
       escrito en la pestaña Inputs se toma recién al salir de la celda (la primera corrida con caída arrancó con 0
       minutos). SUITE: `2172 passed, 3 skipped, 511 warnings in 116.90s`; `.data/` no existe antes ni después.
-- [ ] T66. 🖐 Eventos: deslizamiento, llenado parcial, rechazo, stop, objetivo final, intervención manual y cierre
+- [x] T66. 🖐 Eventos: deslizamiento, llenado parcial, rechazo, stop, objetivo final, intervención manual y cierre
       forzado por el broker. (RF-31, RF-32, RF-33, RF-37, RF-43)
       Hecho cuando:
       - en el probador, estos casos dejan su evento y la ingesta de T40 los lee: stop, objetivo final, primer
@@ -1164,6 +1164,31 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       - el deslizamiento, el llenado parcial, la intervención manual y el cierre forzado por falta de margen, que el
         probador no reproduce, quedan cubiertos por los tests con el programa simulado (T19) y, la intervención
         manual, por las pruebas a propósito de la Etapa 2 que lista el requisito 59.
+      **Hecho 2026-11-03:** `mt5/include/BlastMaster/Trade.mqh` y `Events.mqh`: `BmReportCloses` anuncia cada segundo
+      los cierres de posiciones propias que no hizo el programa, de los últimos 30 días del historial, una vez cada uno,
+      con `uid=ea-deal-<transacción>` y la hora de la transacción: `stop` (DEAL_REASON_SL), `first_target` /
+      `final_target` (TP de A / de B), `stop_out` (SO o VMARGIN) y `manual_intervention` con `action=close` (a mano u
+      otro motivo); `BmReportManualChanges` deja `manual_intervention` con `action=modify` si el stop o el objetivo no
+      son los que pone el programa (RF-43; nunca los deshace). Los uid fijos se releen de `events/` al arrancar
+      (`BmLoggedUids`), y la ingesta descarta un uid repetido. Deslizamiento (RF-31): `filled` lleva `requested` y
+      `risk`; si la A se llenó a otro precio, su objetivo se recalcula con el precio real (`tp_recalculated`); riesgo
+      real sobre `risk_pct` del balance → `risk_warning`, sin cerrar. Llenado parcial (RF-32): se conserva, con
+      `requested_volume`. Entrada del probador `InpTesterRejectPlan` (ese plan sale con el doble del volumen máximo).
+      Datos de los eventos en plan §2.4. Programa 1.08, 0 errores y 0 avisos. Probador del 2026-11-03, XAUUSD M1 del
+      28-10 al 29-10: (1) 999000041 `rejected` `TRADE_RETCODE_INVALID_VOLUME` en las dos mitades (200 lotes); 999000042
+      `first_target` A (+0.35, 01:02:40), `sl_to_entry` y `stop` B en la entrada (0.00, 01:03:40); 999000043 (venta)
+      `first_target` A (+0.36) y `final_target` B (+0.66) a las 01:02:20; 999000044 (venta) `stop` de las dos a las
+      01:20:40 (−1.04 cada una); saldo 9 999.29; (2) con 180 s de espera, 999000042 `first_target` y `breakeven_missed`
+      (−1.21). `tests/test_ea_tester_events.py` (4 tests) guarda esas líneas reales (órdenes de prueba, sin datos del
+      diario) y prueba que la ingesta de T40 las lee todas (18 + 5, sin problemas; repetida, 0 nuevas), con la hora de
+      la transacción, y que dan `not sent: broker_rejected`, `closed: breakeven`, `closed: target`, `closed: stop` y
+      `breakeven missed: half B closed at market`, con el resultado correcto de cada mitad. Lo que el probador no
+      reproduce: el deslizamiento (`test_buy_fills_at_the_ask_and_scripted_slippage`,
+      `test_slippage_enters_through_the_real_prices`), el llenado parcial (nuevo
+      `test_a_partial_fill_keeps_what_was_filled`: el programa simulado llena una parte, con `requested_volume`), el
+      cierre forzado por falta de margen (`test_stop_out_closes_both_halves`) y la intervención manual
+      (`test_manual_intervention_needs_a_reason` y la prueba de la Etapa 2 en T76). SUITE: `2178 passed, 3 skipped, 511
+      warnings in 116.51s`; `.data/` no existe antes ni después.
 - [ ] T67. 🖐 Golden master: `tools/golden_master.py` arma el calendario histórico y compara el resultado del
       probador con la simulación. (RF-61)
       Hecho cuando: la diferencia por análisis es 0 en los análisis sin toques dentro del spread, cada caso restante
