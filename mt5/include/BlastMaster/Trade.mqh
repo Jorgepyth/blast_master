@@ -1,6 +1,6 @@
 //+------------------------------------------------------------------+
 //| Trade.mqh - la colocacion de las dos mitades y su proteccion      |
-//| (spec 003, T63 y T64; RF-29, RF-30, RF-33; plan 2.4, 2.5, 3.7).    |
+//| (spec 003, T63 a T65; RF-29, RF-30, RF-33, RF-34, RF-36, RF-39).  |
 //|                                                                   |
 //| Cada mitad es una posicion a mercado con su numero magico y con   |
 //| el stop y el objetivo adjuntos (A: tp_a, B: tp_b). Despues de     |
@@ -16,8 +16,12 @@
 //| Sin su orden legible no hay con que completarla: se cierra ya.    |
 //|                                                                   |
 //| Cada segundo BmManageHalfB lleva el stop de la mitad B a la       |
-//| entrada cuando la mitad A se cierra por su objetivo, o cierra B   |
-//| si el precio ya paso la entrada (T64; RF-30, plan 3.7).           |
+//| entrada cuando la mitad A se cierra por su objetivo (o, si A      |
+//| nunca entro, cuando el precio llega a una unidad de ganancia), o  |
+//| cierra B si el precio ya paso la entrada (T64, T65; RF-30, RF-34, |
+//| RF-36; plan 3.7). Nada queda en memoria: todo sale de la cuenta,  |
+//| asi que despues de un reinicio retoma sin repetir nada. Nunca     |
+//| cierra por el fin de semana ni por el cierre diario (RF-39).      |
 //|                                                                   |
 //| En la cuenta demo la colocacion y el cierre estan apagados hasta  |
 //| T76 (BM_DEMO_PLACEMENT_ENABLED): por ahora opera solo en el       |
@@ -187,9 +191,11 @@ bool BmOpenHalf(const BmOrder &order, const int half_code, const bool attach, Mq
 //| Coloca las dos mitades de una orden ya marcada procesada y deja   |
 //| sus eventos. attach = false solo en la prueba de T63 del          |
 //| probador (InpTesterNoProtection): las mitades salen sin stop ni   |
-//| objetivo.                                                         |
+//| objetivo. only_b = true solo en la prueba de T65 del probador     |
+//| (InpTesterOnlyHalfB): la mitad A no se envia y queda rechazada,   |
+//| como si la hubiera rechazado el broker.                           |
 //+------------------------------------------------------------------+
-void BmPlace(const string dir, const BmOrder &order, const bool attach)
+void BmPlace(const string dir, const BmOrder &order, const bool attach, const bool only_b)
   {
    bool   filled[2];
    uint   code[2];
@@ -199,6 +205,14 @@ void BmPlace(const string dir, const BmOrder &order, const bool attach)
      {
       MqlTradeResult result;
       ResetLastError();
+      if(h == 0 && only_b)
+        {
+         filled[h] = false;
+         code[h] = TRADE_RETCODE_REJECT;
+         deal[h] = 0;
+         note[h] = "tester: half A not sent (T65 test)";
+         continue;
+        }
       filled[h] = BmOpenHalf(order, h == 0 ? BM_HALF_A : BM_HALF_B, attach, result);
       code[h] = result.retcode;
       deal[h] = result.deal;
@@ -401,15 +415,21 @@ void BmGuardProtection(const string dir, const bool skip_repair)
   }
 
 //+------------------------------------------------------------------+
-//| La hora en que la mitad A del plan se cerro por su objetivo;      |
-//| false si sigue abierta o se cerro de otro modo. La busca por la   |
-//| posicion de su transaccion de entrada, desde since.               |
+//| Que paso con la mitad A de un plan, segun el historial desde      |
+//| since: nunca entro, sigue abierta, se cerro por su objetivo (y a  |
+//| que hora) o se cerro de otro modo. Sin memoria propia: sirve      |
+//| igual despues de un reinicio (RF-36).                             |
 //+------------------------------------------------------------------+
-bool BmHalfAClosedAtTarget(const long plan, const datetime since, datetime &closed_at)
+#define BM_A_NONE    0
+#define BM_A_OPEN    1
+#define BM_A_TARGET  2
+#define BM_A_OTHER   3
+
+int BmHalfAState(const long plan, const datetime since, datetime &closed_at)
   {
    long magic_a = BmMagicFor(plan, BM_HALF_A);
    if(!HistorySelect(since, TimeTradeServer() + 86400))
-      return(false);
+      return(BM_A_OPEN);                      // sin historial no se decide nada: la vuelta siguiente
    long position = -1;
    for(int i = 0; i < HistoryDealsTotal(); i++)
      {
@@ -419,7 +439,7 @@ bool BmHalfAClosedAtTarget(const long plan, const datetime since, datetime &clos
          position = HistoryDealGetInteger(deal, DEAL_POSITION_ID);
      }
    if(position < 0)
-      return(false);
+      return(BM_A_NONE);
    for(int i = 0; i < HistoryDealsTotal(); i++)
      {
       ulong deal = HistoryDealGetTicket(i);
@@ -427,23 +447,54 @@ bool BmHalfAClosedAtTarget(const long plan, const datetime since, datetime &clos
          HistoryDealGetInteger(deal, DEAL_ENTRY) != DEAL_ENTRY_OUT)
          continue;
       if(HistoryDealGetInteger(deal, DEAL_REASON) != DEAL_REASON_TP)
-         return(false);
+         return(BM_A_OTHER);
       closed_at = (datetime)HistoryDealGetInteger(deal, DEAL_TIME);
+      return(BM_A_TARGET);
+     }
+   return(BM_A_OPEN);
+  }
+
+//+------------------------------------------------------------------+
+//| Si el precio de salida llego a una unidad de ganancia desde el    |
+//| llenado (RF-34): el precio actual y las velas de 1 minuto desde   |
+//| el minuto siguiente al llenado, asi cuenta tambien lo que paso    |
+//| con el programa caido (RF-36). Las velas son del precio de venta: |
+//| en una venta se les suma su spread.                               |
+//+------------------------------------------------------------------+
+bool BmReachedOneUnit(const string symbol, const bool buy, const double entry, const double unit,
+                      const datetime opened, const MqlTick &tick, datetime &reached_at)
+  {
+   double target = buy ? entry + unit : entry - unit;
+   if(buy ? tick.bid >= target : tick.ask <= target)
+     {
+      reached_at = TimeTradeServer();
       return(true);
      }
+   MqlRates rates[];
+   double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
+   int count = CopyRates(symbol, PERIOD_M1, opened - opened % 60 + 60, TimeTradeServer(), rates);
+   for(int i = 0; i < count; i++)
+      if(buy ? rates[i].high >= target : rates[i].low + rates[i].spread * point <= target)
+        {
+         reached_at = rates[i].time;
+         return(true);
+        }
    return(false);
   }
 
 //+------------------------------------------------------------------+
-//| Cada segundo: la mitad B de un plan cuya mitad A se cerro por su  |
-//| objetivo (RF-30, plan 3.7). Si el stop ya esta en la entrada o    |
-//| mejor, no hace nada. Si el precio de salida de B (el de venta en  |
-//| una compra) esta del lado bueno de la entrada, mueve el stop a la |
-//| entrada (sl_to_entry); si no, cierra B a mercado                  |
-//| (breakeven_missed). Si el broker rechaza el stop, lo reintenta en |
-//| la vuelta siguiente y cierra solo si el precio cruza la entrada.  |
-//| delay_s > 0 solo en la prueba de T64 del probador: espera esos    |
-//| segundos desde el cierre de A, como un programa que tarda.        |
+//| Cada segundo: la mitad B (RF-30, RF-34, RF-36; plan 3.7). Se      |
+//| gestiona cuando la mitad A se cerro por su objetivo o, si A nunca |
+//| entro, cuando el precio llego a una unidad de ganancia. Si el     |
+//| stop ya esta en la entrada o mejor, no hace nada. Si el precio de |
+//| salida de B (el de venta en una compra) esta del lado bueno de la |
+//| entrada, mueve el stop a la entrada (sl_to_entry); si no, cierra  |
+//| B a mercado (breakeven_missed). Si el broker rechaza el stop, lo  |
+//| reintenta en la vuelta siguiente y cierra solo si el precio cruza |
+//| la entrada. Todo sale de la cuenta en cada vuelta: despues de un  |
+//| reinicio retoma igual y no repite nada (RF-36). delay_s > 0 solo  |
+//| en la prueba de T64 del probador: espera esos segundos desde el   |
+//| cierre de A, como un programa que tarda.                          |
 //+------------------------------------------------------------------+
 void BmManageHalfB(const string dir, const int delay_s)
   {
@@ -456,27 +507,44 @@ void BmManageHalfB(const string dir, const int delay_s)
       int half_code;
       if(!BmDecodeMagic(PositionGetInteger(POSITION_MAGIC), plan, half_code) || half_code != BM_HALF_B)
          continue;
-      datetime opened = (datetime)PositionGetInteger(POSITION_TIME);
-      datetime a_closed;
-      if(!BmHalfAClosedAtTarget(plan, opened - 3600, a_closed))
-         continue;
-      if(TimeTradeServer() < a_closed + delay_s || !PositionSelectByTicket(ticket))
-         continue;
       string symbol = PositionGetString(POSITION_SYMBOL);
       bool buy = PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY;
+      datetime opened = (datetime)PositionGetInteger(POSITION_TIME);
       double entry = BmToTick(symbol, PositionGetDouble(POSITION_PRICE_OPEN));
       double sl = PositionGetDouble(POSITION_SL), tp = PositionGetDouble(POSITION_TP);
+      long magic = PositionGetInteger(POSITION_MAGIC);
       double half_tick = SymbolInfoDouble(symbol, SYMBOL_TRADE_TICK_SIZE) / 2;
-      if(sl != 0 && (buy ? sl >= entry - half_tick : sl <= entry + half_tick))
-         continue;                            // ya en la entrada o mejor
+      if(sl == 0 || (buy ? sl >= entry - half_tick : sl <= entry + half_tick))
+         continue;                            // sin stop (BmGuardProtection) o ya en la entrada o mejor
       MqlTick tick;
       if(!SymbolInfoTick(symbol, tick))
          continue;
+      datetime moment;
+      string trigger;
+      int a_state = BmHalfAState(plan, opened - 3600, moment);
+      if(a_state == BM_A_TARGET)
+        {
+         if(TimeTradeServer() < moment + delay_s)
+            continue;
+         trigger = "first_target";
+        }
+      else
+         if(a_state == BM_A_NONE)
+           {
+            BmOrder order;
+            double stop = BmReadProcessed(dir, plan, order) ? order.stop : sl;
+            if(!BmReachedOneUnit(symbol, buy, entry, MathAbs(entry - stop), opened, tick, moment))
+               continue;
+            trigger = "one_unit";
+           }
+         else
+            continue;
       double exit_price = buy ? tick.bid : tick.ask;
+      string when = trigger + " at " + BmServerText(moment);
       if(buy ? exit_price > entry : exit_price < entry)
         {
          MqlTradeResult moved;
-         if(!BmSetProtection(ticket, symbol, PositionGetInteger(POSITION_MAGIC), entry, tp, moved))
+         if(!BmSetProtection(ticket, symbol, magic, entry, tp, moved))
            {
             ulong now = GetTickCount64();
             if(g_bm_guard_problem_ms == 0 || now - g_bm_guard_problem_ms >= 60000)
@@ -493,14 +561,15 @@ void BmManageHalfB(const string dir, const int delay_s)
          BmAdd(extra, "ticket", IntegerToString((long)ticket));
          BmAdd(extra, "sl", BmPrice(symbol, entry));
          BmAdd(extra, "price", BmPrice(symbol, exit_price));
+         BmAdd(extra, "trigger", when);
          BmEmit(dir, "sl_to_entry", plan, "B", extra);
-         PrintFormat("BlastMasterExecutor: plan %I64d half B: stop moved to the entry %s (price %s)", plan,
-                     BmPrice(symbol, entry), BmPrice(symbol, exit_price));
+         PrintFormat("BlastMasterExecutor: plan %I64d half B: stop moved to the entry %s (price %s; %s)", plan,
+                     BmPrice(symbol, entry), BmPrice(symbol, exit_price), when);
          continue;
         }
       BmCloseWithEvent(dir, ticket, plan, BM_HALF_B, "breakeven_missed",
-                       StringFormat("price %s already past the entry %s", BmPrice(symbol, exit_price),
-                                    BmPrice(symbol, entry)));
+                       StringFormat("price %s already past the entry %s (%s)", BmPrice(symbol, exit_price),
+                                    BmPrice(symbol, entry), when));
      }
   }
 

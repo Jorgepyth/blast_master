@@ -21,6 +21,10 @@ objetivo; encendida, quedan sin ellos y el programa las cierra a los 10 s con `p
 objetivo a 0.10 del precio, para que la mitad A se cierre enseguida. Con la entrada `InpTesterBreakevenDelayS` del
 programa en 0, el stop de la mitad B pasa a la entrada (`sl_to_entry`); con una espera, el precio ya volvió debajo de la
 entrada y la mitad B se cierra (`breakeven_missed`).
+`python -m tools.ea_scenarios t65 --start ... --price ... --login <cuenta>`: una orden válida (999000031) con el stop a
+6.25 del precio, para la mitad B sola (entrada `InpTesterOnlyHalfB` encendida): el stop pasa a la entrada cuando el
+precio llega a una unidad de ganancia, también si eso pasa con el programa caído (`InpTesterDownFrom`,
+`InpTesterDownMinutes`).
 `python -m tools.ea_scenarios results` muestra los eventos que dejó el programa en esa carpeta.
 """
 import argparse
@@ -117,6 +121,16 @@ def write_t64(common_files_dir: str, *, start: datetime, price: Decimal, login: 
             f"targets {order.tp_a} / {order.tp_b}"]
 
 
+def write_t65(common_files_dir: str, *, start: datetime, price: Decimal, login: str) -> List[str]:
+    """La orden de la prueba de T65: válida, con el stop a 6.25 del precio. Devuelve qué escribió."""
+    channel = tester_channel(common_files_dir)
+    clear(channel)
+    order = replace(_order(31, start, price, login), stop=price - Decimal("6.25"))
+    _write(channel, order, written=start, expires=start + timedelta(days=1))
+    return [f"{order.plan_number} valid: {order.side} {order.volume_half} + {order.volume_half}, stop {order.stop}, "
+            f"targets {order.tp_a} / {order.tp_b}"]
+
+
 def results(common_files_dir: str) -> List[str]:
     events = tester_channel(common_files_dir).read_events()
     lines = [f"{e.plan_number} {e.kind} {e.fields.get('reason', '')} {e.fields.get('detail', '')}".rstrip()
@@ -135,7 +149,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     t62.add_argument("--login", required=True, help="the account number the tester runs with")
     t62.add_argument("--kill-switch", action="store_true")
     for command, text in (("t63", "the order for the T63 placement checks in the strategy tester"),
-                          ("t64", "the order for the T64 half B checks in the strategy tester")):
+                          ("t64", "the order for the T64 half B checks in the strategy tester"),
+                          ("t65", "the order for the T65 single half and restart checks in the strategy tester")):
         one = sub.add_parser(command, help=text)
         for name in ("--start", "--price", "--login"):
             one.add_argument(name, required=True, type=Decimal if name == "--price" else str)
@@ -149,8 +164,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("\n".join(results(CONFIG.mt5_common_files_dir)) or "no events yet")
         return 0
     start = datetime.strptime(args.start, "%Y-%m-%dT%H:%M").replace(tzinfo=timezone.utc)
-    if args.command in ("t63", "t64"):
-        write = write_t63 if args.command == "t63" else write_t64
+    if args.command in ("t63", "t64", "t65"):
+        write = {"t63": write_t63, "t64": write_t64, "t65": write_t65}[args.command]
         lines = write(CONFIG.mt5_common_files_dir, start=start, price=args.price, login=args.login)
     else:
         lines = write_t62(CONFIG.mt5_common_files_dir, start=start, price=args.price, login=args.login,

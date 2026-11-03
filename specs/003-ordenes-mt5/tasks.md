@@ -28,8 +28,8 @@
 
 ## Estado y pendientes (actualizado 2026-11-02, para seguir en otra sesión)
 
-- **Hecho:** T1 a T64 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
-  revisión externa del 2026-11-01 (sección K2). **Sigue:** T65 (mitad sola y reinicio, en el probador); de T65 en adelante son
+- **Hecho:** T1 a T65 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
+  revisión externa del 2026-11-01 (sección K2). **Sigue:** T66 (los demás eventos, en el probador); de T66 en adelante son
   🖐 (MetaTrader abierto y el usuario presente).
 - **MetaTrader:** el programa (`mt5/BlastMasterExecutor.mq5`) se instala y compila con `python -m tools.ea_deploy`
   (T58). Un programa ya puesto en un gráfico sigue con la versión vieja hasta quitarlo y volver a ponerlo. En la demo
@@ -1132,10 +1132,29 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       saldo 9 999.14). Lección: tras recompilar, la pestaña Inputs del probador no muestra una entrada nueva hasta
       volver a elegir el experto (la primera corrida con espera arrancó sin ella). SUITE: `2171 passed, 3 skipped, 511
       warnings in 154.67s`; `.data/` no existe antes ni después.
-- [ ] T65. 🖐 Mitad sola y reinicio: reconstrucción desde posiciones, transacciones y eventos; revisión de velas desde
+- [x] T65. 🖐 Mitad sola y reinicio: reconstrucción desde posiciones, transacciones y eventos; revisión de velas desde
       el último latido; sin cierre por fin de semana. (RF-34, RF-36, RF-39)
       Hecho cuando: en el probador, reiniciar el programa con una operación abierta no duplica nada y retoma la
       gestión.
+      **Hecho 2026-11-03:** `BmManageHalfB` (`mt5/include/BlastMaster/Trade.mqh`) gestiona la mitad B también cuando la
+      A nunca entró (`BmHalfAState`: nunca entró, abierta, cerrada por objetivo, cerrada de otro modo, desde el
+      historial): al llegar el precio a una unidad de ganancia (`BmReachedOneUnit`: precio actual y velas de 1 minuto
+      desde el minuto siguiente al llenado; en una venta, el mínimo más el spread de la vela) aplica RF-30.
+      `sl_to_entry` lleva `trigger` (`first_target` o `one_unit` con la hora). El programa no guarda nada en memoria:
+      cada vuelta lee posiciones e historial, y toda acción revisa antes el estado, así que un reinicio retoma sin
+      repetir nada; por eso mirar las velas desde el llenado reemplaza a `last_alive_utc` (plan §3.7 anotado). La mitad
+      A sola ya cierra en su objetivo (adjunto desde T63) y `incomplete` lo marca blast_master (T30). RF-39: ningún
+      código cierra por fin de semana o cierre diario. Entradas del probador agrupadas en "Solo probador":
+      `InpTesterOnlyHalfB` (A no se envía y queda `rejected`) y `InpTesterDownFrom` / `InpTesterDownMinutes` (el
+      programa no hace nada en ese rato, ni estado ni gestión). Programa 1.07, 0 errores y 0 avisos. Probador del
+      2026-11-03, XAUUSD M1 del 28-10 al 29-10, orden 999000031 (compra 0.01 + 0.01 a 4061.75, stop 4055.75, una unidad
+      = 4067.75), con la mitad A sin enviar: (1) sin caída, a las 03:08:40 con el precio en 4068.35 el stop de B pasó a
+      4061.75 (`one_unit`), y B cerró en la entrada a las 03:26:40; (2) caído de 03:00 a 03:20, al volver (`1 own
+      positions, rebuilt from the account`) a las 03:20:00 movió el stop una sola vez, con el precio en 4063.70 y
+      `trigger=one_unit at 2026-10-28T03:08:00` (la vela en que llegó mientras estaba caído); sin repetir la colocación
+      (la orden quedó en `processing/`) ni ningún evento; B cerró en la entrada a las 03:26:40. Lección: un valor
+      escrito en la pestaña Inputs se toma recién al salir de la celda (la primera corrida con caída arrancó con 0
+      minutos). SUITE: `2172 passed, 3 skipped, 511 warnings in 116.90s`; `.data/` no existe antes ni después.
 - [ ] T66. 🖐 Eventos: deslizamiento, llenado parcial, rechazo, stop, objetivo final, intervención manual y cierre
       forzado por el broker. (RF-31, RF-32, RF-33, RF-37, RF-43)
       Hecho cuando:

@@ -244,8 +244,12 @@ Datos de los eventos de la colocación (T63): `placed` una vez, si se llenó alg
 posición en el servidor; `rejected` por mitad, con `reason` (el código del broker, `TRADE_RETCODE_…`) y `detail`; y
 `protection_failed` por mitad, con `ticket`, `deal`, `price`, `volume`, `profit`, `commission`, `swap` y `detail`. Si
 la transacción todavía no aparece en el historial, `deal` lo dice y faltan sus datos: la conciliación (RF-44) lo marca.
-Gestión de la mitad B (T64, §3.7): `sl_to_entry` (mitad B, con `ticket`, el nuevo `sl` y el `price` de salida en ese
-momento) y `breakeven_missed` (mitad B, con los mismos datos de cierre que `protection_failed`).
+Gestión de la mitad B (T64, T65, §3.7): `sl_to_entry` (mitad B, con `ticket`, el nuevo `sl`, el `price` de salida en ese
+momento y `trigger`: `first_target` o `one_unit`, con la hora del servidor en que pasó) y `breakeven_missed` (mitad B,
+con los mismos datos de cierre que `protection_failed`). El programa no guarda nada en memoria: cada vuelta lee las
+posiciones y el historial, así que después de un reinicio retoma sin repetir nada (T65). Para la mitad B sola, "llegó a
+una unidad" se mira con el precio actual y con las velas de 1 minuto desde el llenado, lo que cubre también el rato en
+que estuvo caído, sin necesitar `last_alive_utc`.
 En la cuenta demo el programa no coloca ni cierra nada hasta T76 (`BM_DEMO_PLACEMENT_ENABLED`): una orden que pasa las
 verificaciones deja `not_placed` con `placement_disabled`.
 
@@ -354,10 +358,11 @@ con la línea `program offline`.
   lado bueno de la entrada, mueve el stop de B a la entrada; si no, cierra B a mercado (`breakeven_missed`).
 - Si el broker rechaza el stop por distancia mínima (hoy 0 en los cuatro activos), reintenta en cada tick y cierra
   solo si el precio cruza la entrada.
-- Mitad B sola: guarda el máximo favorable desde su llenado; al llegar a una unidad, aplica la regla de arriba.
+- Mitad B sola: al llegar a una unidad de ganancia desde su llenado, aplica la regla de arriba.
 - Al reiniciar: reconstruye con las posiciones abiertas propias, el historial de transacciones y los eventos; para una
-  B sola, revisa las velas de 1 minuto desde su último latido (`last_alive_utc` del estado) para saber si llegó a una
-  unidad mientras estaba caído.
+  B sola, revisa las velas de 1 minuto para saber si llegó a una unidad mientras estaba caído. **Desde T65:** las
+  velas se miran desde el llenado (no desde el último latido), siempre, así que el máximo favorable no se guarda en
+  memoria y `last_alive_utc` no hace falta.
 
 ### 3.8 Resultado combinado y conciliación (RF-44, RF-45, RF-52)
 

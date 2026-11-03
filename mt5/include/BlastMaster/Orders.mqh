@@ -41,7 +41,8 @@ void BmRefuse(const string dir, const string name, const long plan, const string
 //+------------------------------------------------------------------+
 //| Atiende las ordenes pendientes. Devuelve cuantas miro.            |
 //+------------------------------------------------------------------+
-int BmProcessInstructions(const string dir, const long login, const bool tester, const bool attach)
+int BmProcessInstructions(const string dir, const long login, const bool tester, const bool attach,
+                          const bool only_b)
   {
    string folder = dir + "\\" + BM_INSTRUCTIONS_DIR;
    string name;
@@ -107,7 +108,7 @@ int BmProcessInstructions(const string dir, const long login, const bool tester,
                      "starts at T76", plan);
          continue;
         }
-      BmPlace(dir, order, attach);
+      BmPlace(dir, order, attach, only_b);
      }
    return(found);
   }

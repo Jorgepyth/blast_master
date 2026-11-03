@@ -8,10 +8,11 @@
 //| responde cada segundo los pedidos de velas y transacciones (T61), |
 //| lee las ordenes con sus verificaciones (T62), coloca las dos      |
 //| mitades, cierra la que no quede con stop y objetivo (T63) y lleva |
-//| el stop de la mitad B a la entrada (T64). En la cuenta demo no    |
+//| el stop de la mitad B a la entrada (T64), tambien con una mitad   |
+//| sola y despues de un reinicio (T65). En la cuenta demo no         |
 //| coloca ni cierra nada hasta T76 (BM_DEMO_PLACEMENT_ENABLED en     |
 //| Trade.mqh): por ahora opera solo en el probador. Las tareas       |
-//| siguientes agregan el reinicio (T65) y los demas eventos (T66).   |
+//| siguientes agregan los demas eventos (T66).                       |
 //|                                                                   |
 //| El protocolo con blast_master (archivos key=value en              |
 //| Common\Files\BlastMaster\<cuenta>\) esta en                       |
@@ -22,7 +23,7 @@
 //| archivo sin marca de codificacion como ANSI.                      |
 //+------------------------------------------------------------------+
 #property copyright   "blast_master"
-#property version     "1.06"
+#property version     "1.07"
 #property description "blast_master: ordenes de la cuenta demo (spec 003). En la demo todavia no opera."
 
 #include <BlastMaster/Magic.mqh>
@@ -34,12 +35,17 @@
 // Cada cuanto corre OnTimer, en segundos (plan 1: temporizador de 1 s).
 #define BM_TIMER_SECONDS    1
 
-// Solo para la prueba de T63 en el probador: las mitades salen sin stop ni objetivo y no se les ponen, para ver el
-// cierre con protection_failed. Fuera del probador no hace nada.
-input bool InpTesterNoProtection = false;   // Probador: colocar sin stop ni objetivo (prueba de T63)
-// Solo para la prueba de T64 en el probador: segundos de espera desde el cierre de la mitad A antes de gestionar la
-// mitad B, para ver breakeven_missed. Fuera del probador no hace nada.
-input int  InpTesterBreakevenDelayS = 0;    // Probador: espera antes de gestionar la mitad B, en s (prueba de T64)
+// Entradas solo para las pruebas del probador (T63 a T65). Fuera del probador no hacen nada.
+// T63: las mitades salen sin stop ni objetivo y no se les ponen, para ver el cierre con protection_failed.
+// T64: segundos de espera desde el cierre de la mitad A antes de gestionar la mitad B, para ver breakeven_missed.
+// T65: la mitad A no se envia (mitad B sola), y un rato en que el programa no hace nada, como si MetaTrader estuviera
+// cerrado, para ver que al volver retoma la gestion sin repetir nada.
+input group "Solo probador (pruebas de T63 a T65)"
+input bool     InpTesterNoProtection    = false;  // Probador: colocar sin stop ni objetivo (prueba de T63)
+input int      InpTesterBreakevenDelayS = 0;      // Probador: espera antes de gestionar la mitad B, en s (prueba de T64)
+input bool     InpTesterOnlyHalfB       = false;  // Probador: no enviar la mitad A (prueba de T65)
+input datetime InpTesterDownFrom        = 0;      // Probador: desde cuando el programa no hace nada (prueba de T65)
+input int      InpTesterDownMinutes     = 0;      // Probador: cuantos minutos no hace nada (prueba de T65)
 
 int    g_lock    = INVALID_HANDLE;  // candado de una sola copia por cuenta (RF-27)
 long   g_login   = 0;               // la cuenta con la que arranco
@@ -49,6 +55,7 @@ ulong  g_status_ms = 0;             // cuando se escribio el ultimo estado (GetT
 ulong  g_problem_ms = 0;            // cuando se aviso el ultimo problema del estado
 ulong  g_request_problem_ms = 0;    // cuando se aviso el ultimo pedido que no se pudo responder
 bool   g_had_tick = false;          // en el probador, las ordenes se atienden despues del primer tick
+bool   g_tester_down = false;       // en la prueba de T65, dentro del rato en que el programa no hace nada
 
 //+------------------------------------------------------------------+
 //| Revisiones de arranque (T59; RF-22, RF-27, RF-35). Un cambio de   |
@@ -98,6 +105,14 @@ bool BmStart(string &reason)
    if(InpTesterNoProtection)
       Print(tester ? "BlastMasterExecutor: InpTesterNoProtection is on: orders go out without stop and target (T63 "
                      "test)" : "BlastMasterExecutor: InpTesterNoProtection only works in the tester: ignored");
+   if(InpTesterOnlyHalfB)
+      Print(tester ? "BlastMasterExecutor: InpTesterOnlyHalfB is on: half A is not sent (T65 test)"
+                   : "BlastMasterExecutor: InpTesterOnlyHalfB only works in the tester: ignored");
+   if(InpTesterDownMinutes > 0)
+      PrintFormat(tester ? "BlastMasterExecutor: down from %s for %d minutes (T65 test)"
+                         : "BlastMasterExecutor: InpTesterDownFrom %s and InpTesterDownMinutes %d only work in the "
+                           "tester: ignored", TimeToString(InpTesterDownFrom, TIME_DATE | TIME_SECONDS),
+                  InpTesterDownMinutes);
    g_started = true;
    g_status_ms = 0;                 // el primer estado sale en la proxima vuelta del temporizador
    return(true);
@@ -152,6 +167,26 @@ void OnTimer()
         }
       return;
      }
+   bool tester = (bool)MQLInfoInteger(MQL_TESTER);
+   if(tester && InpTesterDownMinutes > 0 && InpTesterDownFrom != 0)
+     {
+      datetime clock = TimeCurrent();
+      bool down = clock >= InpTesterDownFrom && clock < InpTesterDownFrom + InpTesterDownMinutes * 60;
+      if(down != g_tester_down)
+        {
+         g_tester_down = down;
+         int own = 0;
+         for(int i = 0; i < PositionsTotal(); i++)
+            if(PositionGetTicket(i) != 0 && BmIsOwnMagic(PositionGetInteger(POSITION_MAGIC)))
+               own++;
+         PrintFormat(down ? "BlastMasterExecutor: down (T65 test): it does nothing until %s"
+                          : "BlastMasterExecutor: back after being down until %s (T65 test): %d own positions, "
+                            "rebuilt from the account", TimeToString(InpTesterDownFrom + InpTesterDownMinutes * 60,
+                                                                      TIME_DATE | TIME_SECONDS), own);
+        }
+      if(down)
+         return;
+     }
    ulong now = GetTickCount64();
    if(g_status_ms == 0 || now - g_status_ms >= (ulong)BM_STATUS_SECONDS * 1000)
      {
@@ -170,11 +205,10 @@ void OnTimer()
       g_request_problem_ms = now;
       PrintFormat("BlastMasterExecutor: request not answered: %s", request_problem);
      }
-   bool tester = (bool)MQLInfoInteger(MQL_TESTER);
    if(tester && !g_had_tick)        // en el probador el tiempo corre con los ticks: antes, el mercado figura cerrado
       return;
    bool no_protection = tester && InpTesterNoProtection;
-   BmProcessInstructions(g_channel, g_login, tester, !no_protection);
+   BmProcessInstructions(g_channel, g_login, tester, !no_protection, tester && InpTesterOnlyHalfB);
    if(BmTradingAllowed(tester))
      {
       BmGuardProtection(g_channel, no_protection);
