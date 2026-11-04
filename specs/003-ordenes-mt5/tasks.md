@@ -28,8 +28,8 @@
 
 ## Estado y pendientes (actualizado 2026-11-02, para seguir en otra sesión)
 
-- **Hecho:** T1 a T68 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
-  revisión externa del 2026-11-01 (sección K2). **Sigue:** T69 (horarios de mercado); de T69 en adelante son
+- **Hecho:** T1 a T69 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
+  revisión externa del 2026-11-01 (sección K2). **Sigue:** T70 (comisión y stop y objetivo adjuntos); de T70 en adelante son
   🖐 (MetaTrader abierto y el usuario presente).
 - **MetaTrader:** el programa (`mt5/BlastMasterExecutor.mq5`) se instala y compila con `python -m tools.ea_deploy`
   (T58). Un programa ya puesto en un gráfico sigue con la versión vieja hasta quitarlo y volver a ponerlo. En la demo
@@ -1237,8 +1237,18 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       el pre-registro, T71). En XAUUSD, de 14:00 a 15:59 GT (antes y en el cierre diario) el p95 y el p99 suben a 0.40:
       con el tope de 0.14, ahí no se enviaría. En BTCUSD se descartaron 11 755 ticks de la hora del cambio de horario
       del 1-11. SUITE: `2198 passed, 3 skipped, 511 warnings in 110.14s`; `.data/` no existe antes ni después.
-- [ ] T69. 🖐 Horarios de mercado desde las sesiones del estado, guardados en la configuración. (RF-57)
+- [x] T69. 🖐 Horarios de mercado desde las sesiones del estado, guardados en la configuración. (RF-57)
       Hecho cuando: `MARKET_HOURS` tiene los cuatro activos y el test de T22 pasa con esos valores.
+      **Hecho 2026-11-04:** `python -m tools.execution_channel market-hours` (`market_hours_line`) escribe la línea
+      `MARKET_HOURS` desde las sesiones que informa el programa en el estado (hora del servidor; `;` entre activos y `,`
+      entre días). Con la aprobación del usuario se agregó al final del `.env` del checkout principal (2026-11-04, sin
+      tocar el resto del archivo), con los horarios de la demo de ese día: XAUUSD lunes a jueves 01:02–23:59 y viernes
+      hasta 23:57; BTCUSD todos los días 00:05–23:59 (viernes hasta 23:55, sábado desde 00:45); US500 01:00–23:59 y
+      viernes hasta 23:55; USTEC 01:00–23:59. El programa trunca los segundos, así que el último minuto del día cuenta
+      como cerrado (lado seguro). El test de T22 corre con esos valores
+      (`test_the_configured_market_hours_of_the_four_symbols`, 11 casos: pausa diaria, apertura y cierre de la semana,
+      sábado de BTCUSD), y el valor del `.env` es igual al del test (comprobado). Código en `ecd9647`. SUITE: `2210
+      passed, 3 skipped, 511 warnings in 97.00s`; `.data/` no existe antes ni después.
 - [ ] T70. 🖐 Comisión por lote de la cuenta demo y si el broker acepta stop y objetivo adjuntos en una orden a
       mercado. (RF-10, RF-29)
       Hecho cuando: `COMMISSION_PER_LOT` está en el `.env` y la spec anota las dos respuestas con su fecha.
