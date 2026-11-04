@@ -28,8 +28,8 @@
 
 ## Estado y pendientes (actualizado 2026-11-02, para seguir en otra sesión)
 
-- **Hecho:** T1 a T70 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
-  revisión externa del 2026-11-01 (sección K2). **Sigue:** T71 (pre-registro); de T71 en adelante son
+- **Hecho:** T1 a T71 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
+  revisión externa del 2026-11-01 (sección K2). **Sigue:** T72 (adenda de RF-58); de T72 en adelante son
   🖐 (MetaTrader abierto y el usuario presente).
 - **MetaTrader:** el programa (`mt5/BlastMasterExecutor.mq5`) se instala y compila con `python -m tools.ea_deploy`
   (T58). Un programa ya puesto en un gráfico sigue con la versión vieja hasta quitarlo y volver a ponerlo. En la demo
@@ -1265,9 +1265,17 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       final del `.env` principal `COMMISSION_PER_LOT=BTCUSD=0;US500=0;USTEC=0;XAUUSD=0`. Las dos respuestas, con su
       fecha, en spec RF-10 y RF-29; plantilla en `.env.template`. SUITE: `2212 passed, 3 skipped, 511 warnings in
       107.65s`; `.data/` no existe antes ni después.
-- [ ] T71. 🖐 Pre-registro `docs/preregistro-ordenes-demo.md`, con los topes de spread medidos (D39), los criterios
+- [x] T71. 🖐 Pre-registro `docs/preregistro-ordenes-demo.md`, con los topes de spread medidos (D39), los criterios
       de D33 y la zona intermedia. (RF-55)
       Hecho cuando: aprobado por el usuario y comiteado antes de pasar a `suggest`.
+      **Hecho 2026-11-04:** `docs/preregistro-ordenes-demo.md` v1.0, **aprobado por el usuario el 2026-11-04** y
+      comiteado antes de la Etapa 1: alcance (demo, `REAL_ACCOUNTS`, activos verificados, sin Choppy ni retroactivos),
+      reglas de ejecución (D16 a D22, D28), reglas de riesgo (1%, tolerancia 1.05%, 3 análisis, −3% / −6%, comisión 0
+      por activo, spread ≤ el menor entre el 10% de la unidad y el p99 medido: XAUUSD 0.14, BTCUSD 22.5, US500 0.5,
+      USTEC 1), y la fase de validación (solo Etapa 3; cuenta toda operación en la que entró al menos una mitad; las
+      tres cifras de D33 definidas con `combined_result` y S4 estricto; cortes 60 / 100 / 150). **Decisiones del usuario
+      del 2026-11-04:** a las 150, en el medio, no pasa; antes de los cortes se muestra todo y solo se decide en 60, 100
+      y 150. SUITE: `2212 passed, 3 skipped, 511 warnings in 145.03s`; `.data/` no existe antes ni después.
 - [ ] T72. 🖐 Adenda en `docs/p0-reglas-opcion2.md` y `tools/p0_level_drift.py`. (RF-58)
       Hecho cuando: la adenda está aprobada y comiteada, y el reporte de deriva corre en solo lectura sobre las DBs
       reales.
