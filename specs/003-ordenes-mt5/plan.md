@@ -277,9 +277,13 @@ programa automático considera propia toda posición cuyo número mágico esté 
 - **Programa automático compilado:** solo en Windows (`MQL5/Experts/BlastMaster/BlastMasterExecutor.ex5`); nunca se
   comitea.
 - **Golden master (RF-61):** el calendario de órdenes históricas, el resultado del probador y la comparación análisis
-  por análisis viven en `Common\Files\BlastMaster\tester\` (`golden_schedule.txt`, `golden_results.txt`,
-  `golden_comparison.csv`), fuera del repo, porque tienen datos del diario. Al repo va solo un resumen sin ids de
-  análisis: `specs/003-ordenes-mt5/exploracion/golden_master_<fecha>.md`.
+  por análisis viven en `Common\Files\BlastMaster\tester\`, fuera del repo, porque tienen datos del diario: desde T67,
+  el calendario es la carpeta `golden\` (una orden por análisis, con `send_at_server`, que el programa suelta a su hora
+  con la entrada `InpTesterGolden`), el resultado son los eventos del probador (`events\`) y la comparación es
+  `golden_comparison.csv`. Al repo va solo un resumen con conteos por activo y motivo, sin ids, fechas ni dirección:
+  `specs/003-ordenes-mt5/exploracion/golden_master_<fecha>.md`. La simulación de la comparación recorre las velas de 1
+  minuto del banco con los mismos cuatro precios por vela que el probador en "1 minute OHLC" (ver
+  `tools/golden_master.py`).
 - **Spread (RF-56):** los resúmenes por activo y por hora que calcula Windows van a
   `C:\Users\jcifu\MT5Exports\_spread\<corrida>\<SÍMBOLO>.csv` (junto a los exports de velas, desde WSL
   `$MT5_INCOMING_DIR/../_spread/`). El reporte final va a `specs/003-ordenes-mt5/exploracion/spread_<fecha>.md`: no
@@ -425,7 +429,7 @@ ahí):
 | `python -m tools.execution_channel status` | El estado que informa el programa automático, con su edad | 1 si no hay estado o el canal no está configurado |
 | `python -m tools.ea_deploy` | Copia y compila el programa automático; muestra errores y advertencias del compilador | 1 si la compilación falla |
 | `python -m tools.spread_report --days N` | Mide el spread con ticks y escribe el reporte | 1 si MetaTrader no responde |
-| `python -m tools.golden_master --schedule` / `--compare` | Arma el calendario para el probador / compara su resultado con la simulación | 1 si falta el resultado del probador |
+| `python -m tools.golden_master --schedule` / `--compare` / `--approve` | Arma el calendario de un activo para el probador / compara su resultado con la simulación / deja `golden_master_passed` en el registro de control | 1 si falta el resultado del probador; 2 si queda una diferencia sin explicar |
 | `python -m tools.migrate_execution_schema [--apply]` | Sin `--apply`: ensayo sobre copias y reporte. Con `--apply`: backup, migración de las cuatro DBs y `PRAGMA integrity_check` | 1 si el ensayo o la verificación fallan |
 
 ### 4.2 Programa automático

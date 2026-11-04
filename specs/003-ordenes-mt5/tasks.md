@@ -28,8 +28,8 @@
 
 ## Estado y pendientes (actualizado 2026-11-02, para seguir en otra sesión)
 
-- **Hecho:** T1 a T66 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
-  revisión externa del 2026-11-01 (sección K2). **Sigue:** T67 (golden master, en el probador); de T67 en adelante son
+- **Hecho:** T1 a T67 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
+  revisión externa del 2026-11-01 (sección K2). **Sigue:** Etapa 0 (T68 a T72); de T68 en adelante son
   🖐 (MetaTrader abierto y el usuario presente).
 - **MetaTrader:** el programa (`mt5/BlastMasterExecutor.mq5`) se instala y compila con `python -m tools.ea_deploy`
   (T58). Un programa ya puesto en un gráfico sigue con la versión vieja hasta quitarlo y volver a ponerlo. En la demo
@@ -1189,11 +1189,32 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       cierre forzado por falta de margen (`test_stop_out_closes_both_halves`) y la intervención manual
       (`test_manual_intervention_needs_a_reason` y la prueba de la Etapa 2 en T76). SUITE: `2178 passed, 3 skipped, 511
       warnings in 116.51s`; `.data/` no existe antes ni después.
-- [ ] T67. 🖐 Golden master: `tools/golden_master.py` arma el calendario histórico y compara el resultado del
+- [x] T67. 🖐 Golden master: `tools/golden_master.py` arma el calendario histórico y compara el resultado del
       probador con la simulación. (RF-61)
       Hecho cuando: la diferencia por análisis es 0 en los análisis sin toques dentro del spread, cada caso restante
       queda listado con su explicación en `Common\Files\BlastMaster\tester\golden_comparison.csv`, y el resumen sin
       ids queda en `exploracion/golden_master_<fecha>.md`.
+      **Hecho 2026-11-04:** `tools/golden_master.py`: `--schedule --symbol S --login L` lee en solo lectura los análisis
+      de las cuentas reales (columnas explícitas, `mode=ro`) y el banco, y arma el plan de cada uno con
+      `core/order_plan` y la entrada del banco al guardar; los que el sistema no opera quedan fuera con su motivo; las
+      órdenes van a `tester/golden/<plan>.txt` (plan 998xxxxxx, con `send_at_server`). El programa (1.09), con la
+      entrada `InpTesterGolden`, suelta cada orden a su hora a `instructions/` y la opera por el camino de siempre; al
+      arrancar vacía `processing/`, `instructions/` y `events/` de la carpeta del probador, antes de releer lo ya
+      anunciado, porque en el probador los números de transacción se repiten entre corridas (una corrida cortada del
+      2026-11-03 hizo rechazar 12 órdenes como `already_processed` y saltear cierres: así se encontró). `--compare
+      --symbol S --end E` simula cada análisis mitad por mitad recorriendo las velas de 1 minuto del banco con los
+      mismos cuatro precios por vela que el probador en 1 minute OHLC (O, L, H, C si sube; O, H, L, C si baja; a los 0,
+      20, 40 y 59 s), desde el llenado y con los niveles del servidor, y compara motivo y precio de cierre de cada
+      mitad; explica los toques dentro del spread de una venta (`IN_SPREAD_MARGIN`) y las velas sin dirección; escribe
+      `tester/golden_comparison.csv` y el resumen `exploracion/golden_master_2026-11-04.md` (conteos por activo y
+      motivo, sin ids, fechas ni dirección). `--approve` deja `golden_master_passed` (no corrido todavía: escribe en el
+      registro de control real). 13 tests en `tests/test_golden_master.py`. Probador del 2026-11-04, 1 minute OHLC,
+      hasta 2026.11.04 00:00 del servidor: XAUUSD desde 2026.05.26, 41 `match` y 1 `not_placed`
+      (`level_already_touched`, RF-6); BTCUSD desde 2026.07.02, 18 `match` y 1 `after_the_test` (guardado hoy); US500
+      desde 2026.09.21, 16 `match` y 1 `after_the_test`; USTEC desde 2026.08.11, 8 `match`. **83 de 83 órdenes colocadas
+      coinciden mitad por mitad, al centavo**, sin usar la tolerancia del spread ni ninguna explicación; veredicto:
+      pasa. Las DBs reales no cambiaron (md5 antes y después). SUITE: `2191 passed, 3 skipped, 511 warnings in 121.31s`;
+      `.data/` no existe antes ni después.
 
 ## M. Etapa 0 🖐
 

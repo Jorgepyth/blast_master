@@ -156,6 +156,8 @@ def test_the_summary_has_no_ids_and_approval_needs_every_symbol(tmp_path):
     saved = gm.read_comparison(str(tmp_path))
     text = gm.summary(saved, today=date(2026, 11, 3))
     assert "buy-1" not in text and "sell-1" not in text and "**Veredicto:** pasa" in text
+    assert "2026-10-28" not in text and " buy " not in text and " sell " not in text     # ni fechas ni dirección
+    assert "- XAUUSD: 1 not_placed (market_closed)" in text
     with pytest.raises(ValueError, match="without a comparison \\['BTCUSD'\\]"):
         gm.approve(saved, ["BTCUSD", "XAUUSD"], data_dir=str(tmp_path / "data"))
     entry = gm.approve(saved, ["XAUUSD"], data_dir=str(tmp_path / "data"), now_gt=datetime(2026, 11, 3, 12, 0))
@@ -186,3 +188,9 @@ def test_the_analyses_are_read_without_writing(tmp_path):
         gm.Analysis("t-1", "000", "XAUUSDT.P", "Bullish", D("4100"), D("4022"),
                     datetime(2026, 10, 27, 16, 2, 30, 123456), None, False)]
     assert path.read_bytes() == before
+
+
+def test_an_analysis_saved_after_the_end_of_the_test_is_not_a_failure(tmp_path):
+    run_in_tester(tmp_path, [])
+    rows = gm.compare(str(tmp_path), BARS, "XAUUSD", end_server=datetime(2026, 10, 28, 1, 1, 35))
+    assert [(r.plan_number, r.status) for r in rows] == [(998000001, gm.NO_RESULT), (998000002, gm.AFTER_THE_TEST)]

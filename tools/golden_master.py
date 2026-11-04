@@ -70,6 +70,7 @@ OPEN = "open"
 CLOSE_KINDS = ("stop", "first_target", "final_target", "breakeven_missed", "protection_failed", "stop_out")
 MATCH, IN_SPREAD, NO_DIRECTION, DIFFERENCE = "match", "touch_within_spread", "candle_without_direction", "difference"
 NOT_PLACED, REJECTED, NO_RESULT = "not_placed", "rejected", "no_tester_result"
+AFTER_THE_TEST = "after_the_test"      # el análisis se guardó después del fin de la prueba: no se compara
 FAILING = (DIFFERENCE, NO_RESULT)
 
 
@@ -386,6 +387,10 @@ def compare_one(order: Mapping[str, str], outcome: Optional[TesterOutcome], bars
                 end_server: Optional[datetime], margin: Decimal, tolerance: Decimal = Decimal("0.001")) -> Comparison:
     side, symbol = order["side"], order["symbol"]
     row = Comparison(int(order["plan_number"]), order["trade_id"], symbol, side, order[SEND_AT_KEY], NO_RESULT)
+    send = datetime.strptime(order[SEND_AT_KEY], "%Y-%m-%dT%H:%M:%SZ")
+    if outcome is None and end_server is not None and send >= end_server:
+        row.status, row.detail = AFTER_THE_TEST, "saved after the end of the test"
+        return row
     if outcome is None:
         row.detail = "the program left no event for this order"
         return row
@@ -456,9 +461,10 @@ def read_comparison(common_files_dir: str) -> List[Dict[str, str]]:
 
 
 def summary(rows: Sequence[Mapping[str, str]], *, today: date) -> str:
-    """El resumen para el repo: conteos y casos sin ids de análisis (plan §2.6)."""
+    """El resumen para el repo: conteos por activo y motivo, sin ids, fechas ni dirección de los análisis (plan §2.6;
+    los datos del diario no van al repo)."""
     symbols = sorted({r["symbol"] for r in rows})
-    statuses = (MATCH, IN_SPREAD, NO_DIRECTION, NOT_PLACED, REJECTED, DIFFERENCE, NO_RESULT)
+    statuses = (MATCH, IN_SPREAD, NO_DIRECTION, NOT_PLACED, REJECTED, AFTER_THE_TEST, DIFFERENCE, NO_RESULT)
     lines = [f"# Golden master del programa automático ({today.isoformat()})", "",
              "Spec 003, T67 (RF-61). Generado por `python -m tools.golden_master --compare`. Sin ids de análisis: el "
              "detalle está en `Common/Files/BlastMaster/tester/golden_comparison.csv`, fuera del repo.", "",
@@ -469,11 +475,14 @@ def summary(rows: Sequence[Mapping[str, str]], *, today: date) -> str:
     failing = [r for r in rows if r["status"] in FAILING]
     lines += ["", f"**Veredicto:** {'pasa' if rows and not failing else 'no pasa'} "
                   f"({len(failing)} casos sin explicar o sin resultado del probador).", "",
-              "Casos que no son `match`, en orden de guardado (sin ids):", ""]
-    for n, r in enumerate((r for r in rows if r["status"] != MATCH), 1):
-        lines.append(f"{n}. {r['symbol']} {r['side']} del {r['send_at_server'][:10]}: {r['status']}"
-                     + (f" ({r['detail']})" if r["detail"] else "")
-                     + (f"; probador {r['tester']}; simulación {r['simulation']}" if r["tester"] else ""))
+              "Casos que no son `match`, por activo y motivo (sin ids, fechas ni dirección: son datos del diario):", ""]
+    cases: Dict[Tuple[str, str, str], int] = {}
+    for r in rows:
+        if r["status"] != MATCH:
+            key = (r["symbol"], r["status"], r["detail"])
+            cases[key] = cases.get(key, 0) + 1
+    lines += [f"- {symbol}: {count} {status}" + (f" ({detail})" if detail else "")
+              for (symbol, status, detail), count in sorted(cases.items())] or ["- ninguno"]
     return "\n".join(lines) + "\n"
 
 
