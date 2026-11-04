@@ -28,8 +28,8 @@
 
 ## Estado y pendientes (actualizado 2026-11-02, para seguir en otra sesión)
 
-- **Hecho:** T1 a T67 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
-  revisión externa del 2026-11-01 (sección K2). **Sigue:** Etapa 0 (T68 a T72); de T68 en adelante son
+- **Hecho:** T1 a T68 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
+  revisión externa del 2026-11-01 (sección K2). **Sigue:** T69 (horarios de mercado); de T69 en adelante son
   🖐 (MetaTrader abierto y el usuario presente).
 - **MetaTrader:** el programa (`mt5/BlastMasterExecutor.mq5`) se instala y compila con `python -m tools.ea_deploy`
   (T58). Un programa ya puesto en un gráfico sigue con la versión vieja hasta quitarlo y volver a ponerlo. En la demo
@@ -1218,10 +1218,25 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
 
 ## M. Etapa 0 🖐
 
-- [ ] T68. 🖐 `windows_export/measure_spread.py` y `tools/spread_report.py`; medición con al menos 10 días de ticks.
+- [x] T68. 🖐 `windows_export/measure_spread.py` y `tools/spread_report.py`; medición con al menos 10 días de ticks.
       (RF-56)
       Hecho cuando: los resúmenes están en `MT5Exports\_spread\<corrida>\` y existe `exploracion/spread_<fecha>.md` con
       los percentiles 95 y 99 por activo y por hora.
+      **Hecho 2026-11-04:** `windows_export/measure_spread.py` (Python de Windows, solo lectura: `copy_ticks_range`,
+      `symbol_info`, `symbol_info_tick`) pide los ticks de cada activo de a un día del servidor, calcula compra − venta
+      en cada tick con los dos precios y resume en Windows por hora de Guatemala (ticks, p50, p95, p99, máximo),
+      contando los ticks por spread en points para que los percentiles salgan exactos (rango más cercano) sin guardar
+      los ticks; la hora del servidor se pasa a Guatemala con las funciones de `export_p2_ohlc.py` (offset detectado del
+      último tick, regla `us`, ticks de la hora del cambio descartados). `tools/spread_report.py` lee la última corrida
+      de `MT5Exports/_spread/` y escribe `exploracion/spread_2026-11-04.md`; cuenta como días de mercado los de lunes a
+      viernes con ticks, sin el primero ni el último del rango (una primera corrida de 14 días daba 13 "días con ticks"
+      contando domingos y extremos, pero solo 9 completos: por eso se midieron 21). 7 tests en
+      `tests/test_measure_spread.py` (MetaTrader falso). Corrida `20261104T154721` del 2026-11-04 (21 días, 43 s; 10.9 M
+      ticks de XAUUSD, 27.4 M de BTCUSD, 1.5 M de US500, 4.6 M de USTEC), 14 días de mercado por activo: p95 / p99
+      XAUUSD 0.12 / **0.14**, BTCUSD 7.5 / **22.5**, US500 0.5 / **0.5**, USTEC 1 / **1** (el p99 es el tope de D39 para
+      el pre-registro, T71). En XAUUSD, de 14:00 a 15:59 GT (antes y en el cierre diario) el p95 y el p99 suben a 0.40:
+      con el tope de 0.14, ahí no se enviaría. En BTCUSD se descartaron 11 755 ticks de la hora del cambio de horario
+      del 1-11. SUITE: `2198 passed, 3 skipped, 511 warnings in 110.14s`; `.data/` no existe antes ni después.
 - [ ] T69. 🖐 Horarios de mercado desde las sesiones del estado, guardados en la configuración. (RF-57)
       Hecho cuando: `MARKET_HOURS` tiene los cuatro activos y el test de T22 pasa con esos valores.
 - [ ] T70. 🖐 Comisión por lote de la cuenta demo y si el broker acepta stop y objetivo adjuntos en una orden a
