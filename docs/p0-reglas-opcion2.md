@@ -487,3 +487,35 @@ Los commits del 2026-10-06 anteriores a `d1e5c36` (del prompt `76c9a53` al proto
   "con el P0 sistemático visible después de resolver", no a ciegas.
 - **Lo que no cambia.** El asistente sigue sin mostrar nada sistemático mientras se carga un análisis. La decisión
   principal no depende de lo que vea el operador. Las reglas de las hipótesis y el script quedan igual.
+
+### Adenda del 2026-11-04: los niveles pasan a ser órdenes (spec 003, RF-58; escrita antes de la Etapa 1)
+
+- **Qué cambia.** Desde la **Etapa 1** de la spec 003 (`suggest`), al guardar un análisis blast_master le muestra al
+  operador un plan de orden cuyo objetivo es el precio de validación y cuyo stop es el de invalidación. Desde la
+  **Etapa 2** (`confirm`), esa orden se envía a la cuenta demo. Con dinero en juego, aunque sea de la demo, el operador
+  puede cambiar sin querer cómo fija los dos niveles. Por ejemplo, acercar el stop para arriesgar menos, o el objetivo
+  para que se cumpla más seguido. Con niveles más cercanos el precio toca uno antes, y el acierto puede cambiar sin que
+  el P0 haya mejorado ni empeorado.
+- **Qué no cambia.**
+  - La verdad: qué nivel del análisis toca primero el precio, en S4 estricto con S1 al lado.
+  - El modelo O2-v1.0, la población y sus filtros, la comparación contra el azar justo, los tres cortes, H1, H2, H3a y
+    H3b, y las miradas trimestrales.
+  - El script de la medición, `tools/p0_prospectivo.py`: no se toca.
+  - El P0 sistemático no se usa para operar ni se muestra al cargar un análisis. La ejecución opera con el edge manual.
+- **Cuándo empieza cada etapa.**
+  - **Etapa 1:** con el primer plan de orden de las cuentas reales (el `created_at` más antiguo de `order_plan`).
+  - **Etapa 2:** con la primera orden enviada a la demo (el primer evento `sent` de `order_event`).
+  - Cada análisis va al período de su ancla: antes de la Etapa 1, Etapa 1, o Etapa 2 en adelante.
+- **Cómo se informa.**
+  - En cada mirada ya fijada (los tres cortes, las decisiones de H1 a H3 y las trimestrales), además de lo de siempre,
+    se informa por separado cada período: cuántos análisis hay, y la distancia mediana del precio de partida al precio
+    de validación y al de invalidación, en % del precio, con su cociente.
+  - El reporte es `python -m tools.p0_level_drift`, en solo lectura. Por defecto da solo cantidades y distancias, sin
+    resultados. Con `--resultados` agrega los aciertos de O2-v1.0 en S4 estricto por período: solo en esas miradas,
+    nunca entre ellas.
+  - Línea de base del 2026-11-04, antes de la Etapa 1, sobre todos los análisis que pasan los filtros de la
+    evaluación: distancia mediana al objetivo y al stop de XAUUSD 0.97% y 0.93% (83 análisis), BTCUSD 1.82% y 1.68%
+    (30), US500 0.43% y 0.54% (19) y USTEC 1.06% y 1.02% (10).
+- **Qué significa para las conclusiones.** Las decisiones se toman como estaba fijado, con toda la población junta. La
+  separación por período es descriptiva: si los niveles o el acierto cambian entre períodos, se informa al decidir, y
+  la conclusión vale para la mezcla de regímenes que tuvo la población, no para uno solo.

@@ -28,8 +28,8 @@
 
 ## Estado y pendientes (actualizado 2026-11-02, para seguir en otra sesión)
 
-- **Hecho:** T1 a T71 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
-  revisión externa del 2026-11-01 (sección K2). **Sigue:** T72 (adenda de RF-58); de T72 en adelante son
+- **Hecho:** T1 a T72 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
+  revisión externa del 2026-11-01 (sección K2). **Sigue:** T73 (migración de las DBs reales); de T73 en adelante son
   🖐 (MetaTrader abierto y el usuario presente).
 - **MetaTrader:** el programa (`mt5/BlastMasterExecutor.mq5`) se instala y compila con `python -m tools.ea_deploy`
   (T58). Un programa ya puesto en un gráfico sigue con la versión vieja hasta quitarlo y volver a ponerlo. En la demo
@@ -1276,9 +1276,23 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       tres cifras de D33 definidas con `combined_result` y S4 estricto; cortes 60 / 100 / 150). **Decisiones del usuario
       del 2026-11-04:** a las 150, en el medio, no pasa; antes de los cortes se muestra todo y solo se decide en 60, 100
       y 150. SUITE: `2212 passed, 3 skipped, 511 warnings in 145.03s`; `.data/` no existe antes ni después.
-- [ ] T72. 🖐 Adenda en `docs/p0-reglas-opcion2.md` y `tools/p0_level_drift.py`. (RF-58)
+- [x] T72. 🖐 Adenda en `docs/p0-reglas-opcion2.md` y `tools/p0_level_drift.py`. (RF-58)
       Hecho cuando: la adenda está aprobada y comiteada, y el reporte de deriva corre en solo lectura sobre las DBs
       reales.
+      **Hecho 2026-11-04:** Adenda del 2026-11-04 en `docs/p0-reglas-opcion2.md` ("los niveles pasan a ser órdenes",
+      RF-58), **aprobada por el usuario el 2026-11-04**, escrita antes de la Etapa 1: la verdad, el modelo, la
+      población, los cortes, H1 a H3 y `tools/p0_prospectivo.py` no cambian; la Etapa 1 empieza con el primer
+      `order_plan` de las cuentas reales y la Etapa 2 con el primer `sent`; en cada mirada ya fijada se informa además
+      por período (ancla antes de la Etapa 1, Etapa 1, Etapa 2 en adelante) la cantidad y la distancia mediana a cada
+      nivel. `tools/p0_level_drift.py` (solo lectura; reusa sin cambiarlos `p0_sistematico.load_analyses` y
+      `p0_prospectivo.load_cases` / `hit`): por defecto solo cantidades y distancias, sin resultados; `--resultados`
+      agrega O2-v1.0 en S4 estricto por período, solo para las miradas fijadas. 4 tests en
+      `tests/test_p0_level_drift.py`. Corrió sobre las DBs reales en 7 s, sin cambiarlas (md5 antes y después): sin
+      planes todavía, todo antes de la Etapa 1; línea de base de la distancia mediana al objetivo y al stop: XAUUSD
+      0.97% / 0.93% (83 análisis), BTCUSD 1.82% / 1.68% (30), US500 0.43% / 0.54% (19), USTEC 1.06% / 1.02% (10). Con
+      esto la Etapa 0 está completa en el código y la configuración (T32b la reconoce sola: comisión, spread y horario
+      de cada activo, pre-registro y adenda). SUITE: `2216 passed, 3 skipped, 511 warnings in 99.01s`; `.data/` no
+      existe antes ni después.
 - [ ] T73. 🖐 Migración de las DBs reales con `python -m tools.migrate_execution_schema`, desde `WT`: ensayo sobre
       copias, backup y aprobación. (NFR-1)
       Hecho cuando: el programa tiene su test sobre DBs de prueba en `tmp_path` (SUITE en verde); el ensayo sobre
