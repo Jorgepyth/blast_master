@@ -23,7 +23,7 @@
 //| archivo sin marca de codificacion como ANSI.                      |
 //+------------------------------------------------------------------+
 #property copyright   "blast_master"
-#property version     "1.08"
+#property version     "1.09"
 #property description "blast_master: ordenes de la cuenta demo (spec 003). En la demo todavia no opera."
 
 #include <BlastMaster/Magic.mqh>
@@ -35,19 +35,21 @@
 // Cada cuanto corre OnTimer, en segundos (plan 1: temporizador de 1 s).
 #define BM_TIMER_SECONDS    1
 
-// Entradas solo para las pruebas del probador (T63 a T66). Fuera del probador no hacen nada.
+// Entradas solo para las pruebas del probador (T63 a T67). Fuera del probador no hacen nada.
 // T63: las mitades salen sin stop ni objetivo y no se les ponen, para ver el cierre con protection_failed.
 // T64: segundos de espera desde el cierre de la mitad A antes de gestionar la mitad B, para ver breakeven_missed.
 // T65: la mitad A no se envia (mitad B sola), y un rato en que el programa no hace nada, como si MetaTrader estuviera
 // cerrado, para ver que al volver retoma la gestion sin repetir nada.
 // T66: el plan elegido sale con el doble del volumen maximo del activo, para ver el rechazo del broker.
-input group "Solo probador (pruebas de T63 a T66)"
+// T67: el golden master; suelta las ordenes de golden\ a su hora (tools/golden_master.py --schedule).
+input group "Solo probador (pruebas de T63 a T67)"
 input bool     InpTesterNoProtection    = false;  // Probador: colocar sin stop ni objetivo (prueba de T63)
 input int      InpTesterBreakevenDelayS = 0;      // Probador: espera antes de gestionar la mitad B, en s (prueba de T64)
 input bool     InpTesterOnlyHalfB       = false;  // Probador: no enviar la mitad A (prueba de T65)
 input datetime InpTesterDownFrom        = 0;      // Probador: desde cuando el programa no hace nada (prueba de T65)
 input int      InpTesterDownMinutes     = 0;      // Probador: cuantos minutos no hace nada (prueba de T65)
 input long     InpTesterRejectPlan      = 0;      // Probador: plan enviado con volumen de mas (prueba de T66)
+input bool     InpTesterGolden          = false;  // Probador: golden master, ordenes de golden\ (T67)
 
 int    g_lock    = INVALID_HANDLE;  // candado de una sola copia por cuenta (RF-27)
 long   g_login   = 0;               // la cuenta con la que arranco
@@ -120,6 +122,10 @@ bool BmStart(string &reason)
       PrintFormat(tester ? "BlastMasterExecutor: plan %I64d goes out with twice the maximum volume (T66 test)"
                          : "BlastMasterExecutor: InpTesterRejectPlan (%I64d) only works in the tester: ignored",
                   InpTesterRejectPlan);
+   if(InpTesterGolden)              // antes de leer lo ya anunciado: en el probador los numeros de transaccion
+      PrintFormat(tester ? "BlastMasterExecutor: golden master: %d orders in golden\\ (T67)"   // se repiten
+                         : "BlastMasterExecutor: InpTesterGolden only works in the tester: ignored (%d)",
+                  tester ? BmGoldenLoad(g_channel) : 0);
    BmLoadReported(g_channel);
    g_started = true;
    g_status_ms = 0;                 // el primer estado sale en la proxima vuelta del temporizador
@@ -206,8 +212,10 @@ void OnTimer()
          PrintFormat("BlastMasterExecutor: %s", problem);
         }
      }
+   bool golden = tester && InpTesterGolden;
    string request_problem;
-   BmAnswerRequests(g_channel, request_problem);
+   if(!golden)                      // en el golden master nadie hace pedidos: no se mira la carpeta cada segundo
+      BmAnswerRequests(g_channel, request_problem);
    if(request_problem != "" && (g_request_problem_ms == 0 || now - g_request_problem_ms >= 60000))
      {
       g_request_problem_ms = now;
@@ -215,8 +223,10 @@ void OnTimer()
      }
    if(tester && !g_had_tick)        // en el probador el tiempo corre con los ticks: antes, el mercado figura cerrado
       return;
+   int released = golden ? BmGoldenRelease(g_channel) : 0;
    bool no_protection = tester && InpTesterNoProtection;
-   BmProcessInstructions(g_channel, g_login, tester, !no_protection, tester && InpTesterOnlyHalfB);
+   if(!golden || released > 0)      // en el golden master solo entran las ordenes que suelta el calendario
+      BmProcessInstructions(g_channel, g_login, tester, !no_protection, tester && InpTesterOnlyHalfB);
    if(BmTradingAllowed(tester))
      {
       BmGuardProtection(g_channel, no_protection);

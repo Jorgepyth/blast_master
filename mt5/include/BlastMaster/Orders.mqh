@@ -113,5 +113,100 @@ int BmProcessInstructions(const string dir, const long login, const bool tester,
    return(found);
   }
 
+//+------------------------------------------------------------------+
+//| Golden master en el probador (T67, RF-61): las ordenes del        |
+//| calendario historico estan en golden\<plan>.txt, cada una con     |
+//| send_at_server (la hora del servidor en que se guardo su          |
+//| analisis; las escribe tools/golden_master.py). BmGoldenLoad las   |
+//| lee al arrancar, despues de vaciar processing, instructions y     |
+//| events de la carpeta del probador (una corrida cortada no deja    |
+//| marcas). BmGoldenRelease copia cada una a instructions cuando     |
+//| llega su hora; desde ahi siguen el camino de siempre. Devuelve    |
+//| cuantas solto: en el probador solo entran ordenes asi, y la       |
+//| carpeta de ordenes se mira solo en esa vuelta.                    |
+//+------------------------------------------------------------------+
+const string BM_GOLDEN_DIR = "golden";
+
+string   g_bm_golden_names[];
+datetime g_bm_golden_at[];
+int      g_bm_golden_count = 0;
+int      g_bm_golden_next = 0;
+
+//+------------------------------------------------------------------+
+//| Borra los archivos de una carpeta del canal que cumplen pattern.  |
+//+------------------------------------------------------------------+
+int BmClearFolder(const string folder, const string pattern)
+  {
+   string name;
+   int removed = 0;
+   long search = FileFindFirst(folder + "\\" + pattern, name, FILE_COMMON);
+   if(search == INVALID_HANDLE)
+      return(0);
+   do
+      if(FileDelete(folder + "\\" + name, FILE_COMMON))
+         removed++;
+   while(FileFindNext(search, name));
+   FileFindClose(search);
+   return(removed);
+  }
+
+int BmGoldenLoad(const string dir)
+  {
+   // una corrida empieza limpia aunque otra haya quedado cortada: sin marcas de procesada, ordenes sueltas ni eventos
+   BmClearFolder(dir + "\\" + BM_PROCESSING_DIR, "*.txt");
+   BmClearFolder(dir + "\\" + BM_INSTRUCTIONS_DIR, "*.txt");
+   BmClearFolder(dir + "\\events", "*.log");
+   g_bm_golden_count = 0;
+   g_bm_golden_next = 0;
+   string folder = dir + "\\" + BM_GOLDEN_DIR;
+   string name;
+   long search = FileFindFirst(folder + "\\*.txt", name, FILE_COMMON);
+   if(search == INVALID_HANDLE)
+      return(0);
+   string names[];
+   int found = 0;
+   do
+     {
+      ArrayResize(names, found + 1);
+      names[found++] = name;
+     }
+   while(FileFindNext(search, name));
+   FileFindClose(search);
+   ArraySort(names);                          // numeros de plan del mismo largo: en orden de guardado
+   ArrayResize(g_bm_golden_names, found);
+   ArrayResize(g_bm_golden_at, found);
+   for(int i = 0; i < found; i++)
+     {
+      BmFields fields;
+      string problem;
+      datetime at;
+      if(!BmReadMessage(folder, names[i], fields, problem) || !BmParseUtc(BmGet(fields, "send_at_server"), at))
+        {
+         PrintFormat("BlastMasterExecutor: golden order %s skipped: %s", names[i],
+                     problem == "" ? "no send_at_server" : problem);
+         continue;
+        }
+      g_bm_golden_names[g_bm_golden_count] = names[i];
+      g_bm_golden_at[g_bm_golden_count++] = at;
+     }
+   return(g_bm_golden_count);
+  }
+
+int BmGoldenRelease(const string dir)
+  {
+   int released = 0;
+   while(g_bm_golden_next < g_bm_golden_count && g_bm_golden_at[g_bm_golden_next] <= TimeGMT())
+     {
+      string name = g_bm_golden_names[g_bm_golden_next++];
+      FolderCreate(dir + "\\" + BM_INSTRUCTIONS_DIR, FILE_COMMON);
+      if(!FileCopy(dir + "\\" + BM_GOLDEN_DIR + "\\" + name, FILE_COMMON,
+                   dir + "\\" + BM_INSTRUCTIONS_DIR + "\\" + name, FILE_COMMON | FILE_REWRITE))
+         PrintFormat("BlastMasterExecutor: golden order %s not released (error %d)", name, GetLastError());
+      else
+         released++;
+     }
+   return(released);
+  }
+
 #endif
 //+------------------------------------------------------------------+
