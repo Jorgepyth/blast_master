@@ -543,6 +543,14 @@ def test_status_command_prints_the_status_with_its_age(tmp_path, capsys):
     assert "US500: bid 7686.00 ask 7686.50 spread 0.50 open True" in out
 
 
+def test_market_hours_command_prints_the_env_line(tmp_path, capsys):
+    """T69: la línea de `MARKET_HOURS` sale de las sesiones del estado, con `,` entre días."""
+    write_status(tmp_path / "BlastMaster" / "1234544")
+    assert main(["market-hours"], account=account_in(tmp_path)) == 0
+    assert capsys.readouterr().out.strip() == (
+        "MARKET_HOURS=US500=MON 01:05-23:15,TUE 01:05-23:15,WED 01:05-23:15,THU 01:05-23:15,FRI 01:05-22:00")
+
+
 def test_status_command_without_status(tmp_path, capsys):
     assert main(["status"], account=account_in(tmp_path)) == 1
     assert "No status yet" in capsys.readouterr().err

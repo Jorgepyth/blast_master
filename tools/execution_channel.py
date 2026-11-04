@@ -860,11 +860,19 @@ def format_status(status: AccountStatus, now_utc: datetime) -> List[str]:
     return lines
 
 
+def market_hours_line(status: "AccountStatus") -> str:
+    """T69 (RF-57): la línea `MARKET_HOURS` del `.env` con las sesiones que informa el programa, en hora del servidor:
+    `;` entre activos y `,` entre días (el estado separa los días con `;`)."""
+    parts = [f"{symbol}={info.sessions.replace(';', ',')}" for symbol, info in sorted(status.symbols.items())
+             if info.sessions]
+    return "MARKET_HOURS=" + ";".join(parts)
+
+
 def main(argv: Optional[Sequence[str]] = None, *, account: Optional[BrokerAccount] = None,
          now_utc: Optional[datetime] = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    if args not in (["status"], ["symbols"]):
-        print("usage: python -m tools.execution_channel status | symbols", file=sys.stderr)
+    if args not in (["status"], ["symbols"], ["market-hours"]):
+        print("usage: python -m tools.execution_channel status | symbols | market-hours", file=sys.stderr)
         return 2
     if account is None:
         from config.execution import BROKER_ACCOUNT
@@ -886,6 +894,9 @@ def main(argv: Optional[Sequence[str]] = None, *, account: Optional[BrokerAccoun
     if status is None:
         print(f"No status yet in {channel.root}", file=sys.stderr)
         return 1
+    if args == ["market-hours"]:
+        print(market_hours_line(status))
+        return 0
     print("\n".join(format_status(status, now_utc or datetime.now(timezone.utc))))
     return 0
 

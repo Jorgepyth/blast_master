@@ -10,7 +10,7 @@ from typing import NamedTuple
 
 import pytest
 
-from config.execution import magic_for
+from config.execution import load_execution_config, magic_for
 from core.execution_rules import (
     BUY,
     REASON_ALREADY_PROCESSED,
@@ -250,6 +250,36 @@ def test_status_sessions_win_over_the_configured_ones():
 @pytest.mark.parametrize("change", [dict(status_sessions=None), dict(offset=None)])
 def test_unknown_hours_or_offset_count_as_closed(change):
     assert closed("2026-11-02 12:45:00", **change) == REASON_MARKET_CLOSED
+
+
+# T69 (RF-57): los horarios de los cuatro activos como los informó el programa en la demo el 2026-11-04 (hora del
+# servidor, UTC+2), la línea de `MARKET_HOURS` del `.env` (`python -m tools.execution_channel market-hours`).
+MARKET_HOURS_2026_11_04 = (
+    "BTCUSD=MON 00:05-23:59,TUE 00:05-23:59,WED 00:05-23:59,THU 00:05-23:59,FRI 00:05-23:55,SAT 00:45-23:59,"
+    "SUN 00:05-23:59;"
+    "US500=MON 01:00-23:59,TUE 01:00-23:59,WED 01:00-23:59,THU 01:00-23:59,FRI 01:00-23:55;"
+    "USTEC=MON 01:00-23:59,TUE 01:00-23:59,WED 01:00-23:59,THU 01:00-23:59,FRI 01:00-23:59;"
+    "XAUUSD=MON 01:02-23:59,TUE 01:02-23:59,WED 01:02-23:59,THU 01:02-23:59,FRI 01:02-23:57")
+
+
+@pytest.mark.parametrize("symbol, now, expected", [
+    ("XAUUSD", "2026-11-04 15:00:00", None),                   # miércoles 17:00 del servidor
+    ("XAUUSD", "2026-11-04 22:30:00", REASON_MARKET_CLOSED),   # 00:30 del jueves: pausa diaria hasta las 01:02
+    ("XAUUSD", "2026-11-04 23:02:00", None),                   # 01:02: abre
+    ("XAUUSD", "2026-11-06 21:57:00", REASON_MARKET_CLOSED),   # viernes 23:57: cierre de la semana
+    ("BTCUSD", "2026-11-07 12:00:00", None),                   # sábado: abierto
+    ("BTCUSD", "2026-11-06 22:20:00", REASON_MARKET_CLOSED),   # sábado 00:20 del servidor: abre a las 00:45
+    ("BTCUSD", "2026-11-07 22:30:00", None),                   # domingo 00:30 del servidor
+    ("US500", "2026-11-06 21:56:00", REASON_MARKET_CLOSED),    # viernes 23:56: cerró a las 23:55
+    ("USTEC", "2026-11-06 21:56:00", None),                    # viernes 23:56: cierra a las 23:59
+    ("US500", "2026-11-08 22:30:00", REASON_MARKET_CLOSED),    # lunes 00:30 del servidor: todavía no abre
+    ("USTEC", "2026-11-08 23:01:00", None),                    # lunes 01:01
+])
+def test_the_configured_market_hours_of_the_four_symbols(symbol, now, expected):
+    """T69: el test de T22 con los horarios guardados en la configuración (sin sesiones en el estado)."""
+    hours = load_execution_config({"MARKET_HOURS": MARKET_HOURS_2026_11_04}).market_hours
+    assert sorted(hours) == ["BTCUSD", "US500", "USTEC", "XAUUSD"]
+    assert closed(now, status_sessions=None, configured=hours[symbol]) == expected
 
 
 def test_several_sessions_a_day_comma_separator_and_midnight():
