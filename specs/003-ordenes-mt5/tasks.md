@@ -28,8 +28,8 @@
 
 ## Estado y pendientes (actualizado 2026-11-02, para seguir en otra sesión)
 
-- **Hecho:** T1 a T72 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
-  revisión externa del 2026-11-01 (sección K2). **Sigue:** T73 (migración de las DBs reales); de T73 en adelante son
+- **Hecho:** T1 a T73 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
+  revisión externa del 2026-11-01 (sección K2). **Sigue:** T73b (integrar la rama al checkout principal); de T73b en adelante son
   🖐 (MetaTrader abierto y el usuario presente).
 - **MetaTrader:** el programa (`mt5/BlastMasterExecutor.mq5`) se instala y compila con `python -m tools.ea_deploy`
   (T58). Un programa ya puesto en un gráfico sigue con la versión vieja hasta quitarlo y volver a ponerlo. En la demo
@@ -40,7 +40,7 @@
   último antes de cerrar la spec.
 - **`main` ya contiene esta rama.** El 2026-11-01, a pedido del usuario para seguir en sesiones en la nube, `main`
   local se avanzó (sin merge) hasta la punta de la rama; el push lo hace el usuario. El checkout principal sigue en
-  `feat/ctrl-j-p0-fib-bias-trades` y **las DBs reales no se migraron: T73 sigue pendiente.** Las decisiones de abajo
+  `feat/ctrl-j-p0-fib-bias-trades`; **las DBs reales se migraron el 2026-11-04 (T73).** Las decisiones de abajo
   ya están implementadas (T32b, T37b, T45b). Desde R1, abrir el CLI con este código sobre una DB sin migrar no la
   toca: sale con un mensaje que manda a la migración de T73. Igual, no pasar el checkout principal a `main` antes de
   T73b: `trading` no abriría hasta migrar.
@@ -1293,13 +1293,28 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       esto la Etapa 0 está completa en el código y la configuración (T32b la reconoce sola: comisión, spread y horario
       de cada activo, pre-registro y adenda). SUITE: `2216 passed, 3 skipped, 511 warnings in 99.01s`; `.data/` no
       existe antes ni después.
-- [ ] T73. 🖐 Migración de las DBs reales con `python -m tools.migrate_execution_schema`, desde `WT`: ensayo sobre
+- [x] T73. 🖐 Migración de las DBs reales con `python -m tools.migrate_execution_schema`, desde `WT`: ensayo sobre
       copias, backup y aprobación. (NFR-1)
       Hecho cuando: el programa tiene su test sobre DBs de prueba en `tmp_path` (SUITE en verde); el ensayo sobre
       copias de las reales sale bien; y, con tu aprobación, las cuatro DBs tienen las tablas y columnas nuevas,
       `PRAGMA integrity_check` da `ok` y el backup queda en `.data/archives/`.
       Desde R1, el programa es el único camino que agrega el esquema (`init_db(..., migrate_execution_schema=True)`);
       también migra las DBs de las sesiones de prueba de `flight_sessions.json`, que si no, no se pueden cargar.
+      **Hecho 2026-11-04:** `tools/migrate_execution_schema.py` (código en `074e954`, 7 tests en
+      `tests/test_migrate_execution_schema.py`): el único camino que agrega el esquema de la spec 003 a un diario que ya
+      existe; migra las cuentas de `REAL_ACCOUNTS` y las DBs de `flight_sessions.json` (hoy, las mismas cuatro). Sin
+      opciones lista lo pendiente; `--rehearse` migra copias consistentes (API de copia de SQLite desde solo lectura) en
+      una carpeta temporal; `--apply` pide `APPLY`, respalda con `VACUUM INTO` en `.data/archives/`, migra y verifica
+      (integridad, claves foráneas, tablas, triggers y columnas nuevas, filas viejas `manual`, cantidades sin cambio).
+      **Ensayo del 2026-11-04** sobre copias de las cuatro DBs reales: ok en las cuatro, originales sin cambio (md5).
+      Además, el código viejo del checkout principal (`feat/ctrl-j-p0-fib-bias-trades`) abrió una copia migrada y guardó
+      una ejecución, que quedó `origin = manual`: `trading` sigue funcionando antes de T73b. **Migración real del
+      2026-11-04 12:20, con aprobación del usuario y `trading` cerrado:** las cuatro DBs migradas y verificadas;
+      comprobado aparte en solo lectura: `PRAGMA integrity_check` = ok, las tres tablas nuevas vacías, todas las
+      ejecuciones `origin = manual`, y las mismas cantidades (análisis / ejecuciones / eficiencia: XAU 89 / 86 / 89,
+      US500 24 / 21 / 24, BTC 32 / 30 / 32, US100 10 / 6 / 10). Respaldos:
+      `.data/archives/flight_account_*.db.pre_spec003_20261104_122050`. Una segunda corrida dice `already migrated` en
+      las cuatro. SUITE: `2223 passed, 3 skipped, 511 warnings in 126.14s`; `.data/` no existe antes ni después.
 - [ ] T73b. 🖐 Integrar la rama al checkout principal, solo después de T73 y con tu aprobación. (NFR-1)
       Hecho cuando: el checkout principal tiene la rama integrada y, al abrir `trading`, el esquema de las cuatro DBs
       no cambia (`PRAGMA table_info` igual antes y después), porque ya estaban migradas en T73.
