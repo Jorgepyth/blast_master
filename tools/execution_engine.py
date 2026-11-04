@@ -346,8 +346,8 @@ def _calculate(ctx: EngineContext, status: AccountStatus, symbol: str, analysis:
     spec = _spec_for(analysis.asset)
     sizing = order_plan.compute_size(out.entry, out.stop, balance=status.balance, risk_pct=ctx.cfg.risk_pct,
                                      contract_size=spec["contract_size"],
-                                     commission_per_lot=ctx.cfg.commission_per_lot, min_volume=spec["min_volume"],
-                                     volume_step=spec["volume_step"])
+                                     commission_per_lot=ctx.cfg.commission_per_lot[symbol],
+                                     min_volume=spec["min_volume"], volume_step=spec["volume_step"])
     out.volume_total, out.volume_half = sizing.volume_total, sizing.volume_half
     out.fail(sizing.reason, f"{sizing.risk_money} USD at risk, {sizing.risk_per_lot} USD per lot")
     spread = rules.spread_check(out.spread, out.unit, max_pct_of_risk=ctx.cfg.spread_max_pct_of_risk,
@@ -439,8 +439,6 @@ def _ask_the_program(ctx: EngineContext, status: AccountStatus, symbol: str, ana
 
 def compute_plan(analysis: SavedAnalysis, ctx: EngineContext, *, mode: str) -> PlanOutcome:
     """El plan con todas las reglas, sin guardarlo."""
-    if ctx.cfg.commission_per_lot is None:
-        raise ExecutionConfigError("COMMISSION_PER_LOT must be set before planning orders (stage 0, T70)")
     now = ctx.clock()
     out = PlanOutcome(mode=mode)
     out.anchor_utc = gt_to_utc(analysis_anchor(analysis.analysis_start_time, analysis.created_at,
@@ -461,6 +459,9 @@ def compute_plan(analysis: SavedAnalysis, ctx: EngineContext, *, mode: str) -> P
     out.fail(checked.reason, checked.detail)
     if out.symbol is None or checked.reason == REASON_SYMBOL_NOT_VERIFIED:
         return out
+    if out.symbol not in ctx.cfg.commission_per_lot:
+        raise ExecutionConfigError(f"COMMISSION_PER_LOT must be set for {out.symbol} before planning its orders "
+                                   "(stage 0, T70)")
     status = _read_status(ctx, out)
     if status is None:
         return out
@@ -480,7 +481,8 @@ def save_plan(outcome: PlanOutcome, analysis: SavedAnalysis, ctx: EngineContext,
         symbol=outcome.symbol, direction=outcome.direction, entry_ref=outcome.entry, stop=outcome.stop,
         tp_a=outcome.tp_a, tp_b=outcome.tp_b, unit=outcome.unit, volume_total=outcome.volume_total,
         volume_half=outcome.volume_half, balance_used=outcome.balance, risk_pct=ctx.cfg.risk_pct,
-        commission_per_lot=ctx.cfg.commission_per_lot, spread_at_calc=outcome.spread, reason=outcome.reason,
+        commission_per_lot=ctx.cfg.commission_per_lot.get(outcome.symbol or ""), spread_at_calc=outcome.spread,
+        reason=outcome.reason,
         caps_snapshot=json.dumps(outcome.caps, sort_keys=True), shadow_limit_entry=outcome.shadow_limit_entry)
     outcome.plan_number = plan.plan_number
     return outcome
@@ -616,7 +618,8 @@ def send_plan(outcome: PlanOutcome, analysis: SavedAnalysis, ctx: EngineContext)
         caps_checked_utc=datetime.strptime(outcome.caps["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc),
         spread_max_price=ctx.cfg.spread_max_price[outcome.symbol],
         spread_max_pct_of_risk=ctx.cfg.spread_max_pct_of_risk, max_exposed_analyses=ctx.cfg.max_exposed_analyses,
-        risk_cap_tolerance=ctx.cfg.risk_cap_tolerance, commission_per_lot=ctx.cfg.commission_per_lot,
+        risk_cap_tolerance=ctx.cfg.risk_cap_tolerance,
+        commission_per_lot=ctx.cfg.commission_per_lot[outcome.symbol],
         contract_size=spec["contract_size"], volume_min=spec["min_volume"], volume_step=spec["volume_step"],
         protection_timeout_s=ctx.cfg.protection_timeout_s)
     expires = checked_expiry(instruction, now, ctx.cfg)
@@ -795,8 +798,10 @@ def stage0_missing(cfg: ExecutionConfig, *, repo_root: str = ROOT_DIR,
                    symbol_map: Optional[Mapping[str, str]] = None) -> List[str]:
     """Lo que le falta a la Etapa 0 (RF-55 a RF-58): la comisión, el tope de spread y el horario de cada símbolo, el
     pre-registro y la adenda de RF-58. Vacío = terminada."""
-    missing = [] if cfg.commission_per_lot is not None else ["COMMISSION_PER_LOT"]
+    missing = []
     for symbol in sorted(set((ar_cfg.MT5_SYMBOL_MAP if symbol_map is None else symbol_map).values())):
+        if symbol not in cfg.commission_per_lot:
+            missing.append(f"COMMISSION_PER_LOT {symbol}")
         if symbol not in cfg.spread_max_price:
             missing.append(f"SPREAD_MAX_PRICE {symbol}")
         if symbol not in cfg.market_hours:

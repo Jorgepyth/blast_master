@@ -28,8 +28,8 @@
 
 ## Estado y pendientes (actualizado 2026-11-02, para seguir en otra sesión)
 
-- **Hecho:** T1 a T69 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
-  revisión externa del 2026-11-01 (sección K2). **Sigue:** T70 (comisión y stop y objetivo adjuntos); de T70 en adelante son
+- **Hecho:** T1 a T70 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
+  revisión externa del 2026-11-01 (sección K2). **Sigue:** T71 (pre-registro); de T71 en adelante son
   🖐 (MetaTrader abierto y el usuario presente).
 - **MetaTrader:** el programa (`mt5/BlastMasterExecutor.mq5`) se instala y compila con `python -m tools.ea_deploy`
   (T58). Un programa ya puesto en un gráfico sigue con la versión vieja hasta quitarlo y volver a ponerlo. En la demo
@@ -1249,9 +1249,22 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       (`test_the_configured_market_hours_of_the_four_symbols`, 11 casos: pausa diaria, apertura y cierre de la semana,
       sábado de BTCUSD), y el valor del `.env` es igual al del test (comprobado). Código en `ecd9647`. SUITE: `2210
       passed, 3 skipped, 511 warnings in 97.00s`; `.data/` no existe antes ni después.
-- [ ] T70. 🖐 Comisión por lote de la cuenta demo y si el broker acepta stop y objetivo adjuntos en una orden a
+- [x] T70. 🖐 Comisión por lote de la cuenta demo y si el broker acepta stop y objetivo adjuntos en una orden a
       mercado. (RF-10, RF-29)
       Hecho cuando: `COMMISSION_PER_LOT` está en el `.env` y la spec anota las dos respuestas con su fecha.
+      **Hecho 2026-11-04:** Leído en solo lectura con el Python de Windows (`account_info`, `symbol_info`,
+      `history_deals_get`; script en la carpeta temporal, sin funciones de órdenes). (1) **Stop y objetivo adjuntos:**
+      los cuatro activos tienen `order_mode` 127 (todos los permisos, stop y objetivo incluidos), `trade_exemode` 2 (a
+      mercado), `stops_level` 0 y `filling_mode` 2 (solo IOC, el que elige el programa); el probador las aceptó así en
+      T63 a T67; la confirmación en el servidor es la primera orden de T76. (2) **Comisión:** las transacciones de la
+      demo (BTCUSD 0.01 del 5-10, US500 2 × 0.1 del 21-10, y una de XAUUSD de 0.01 que el usuario abrió y cerró el
+      2026-11-04 a las 17:58 UTC para medirla) tienen comisión 0, cargo 0 y swap 0: la demo no cobra comisión en ningún
+      activo. **Decisión del usuario del 2026-11-04:** `COMMISSION_PER_LOT` por activo (`SÍMBOLO=valor; ...`, como
+      `SPREAD_MAX_PRICE`); un número sin activo se rechaza; sin la del activo del análisis no se planea
+      (`ExecutionConfigError`), y la Etapa 0 lista la que falte por activo. Con la aprobación del usuario se agregó al
+      final del `.env` principal `COMMISSION_PER_LOT=BTCUSD=0;US500=0;USTEC=0;XAUUSD=0`. Las dos respuestas, con su
+      fecha, en spec RF-10 y RF-29; plantilla en `.env.template`. SUITE: `2212 passed, 3 skipped, 511 warnings in
+      107.65s`; `.data/` no existe antes ni después.
 - [ ] T71. 🖐 Pre-registro `docs/preregistro-ordenes-demo.md`, con los topes de spread medidos (D39), los criterios
       de D33 y la zona intermedia. (RF-55)
       Hecho cuando: aprobado por el usuario y comiteado antes de pasar a `suggest`.

@@ -164,7 +164,7 @@ def test_symbols_list_follows_the_bank(bank):
 # --- T32b: el registro de las etapas ----------------------------------------------------------------------------------
 
 SYMBOLS = {"US500": "US500", "XAUUSDT.P": "XAUUSD"}
-STAGE0_ENV = {"COMMISSION_PER_LOT": "0", "SPREAD_MAX_PRICE": "US500=1.0; XAUUSD=0.5",
+STAGE0_ENV = {"COMMISSION_PER_LOT": "US500=0; XAUUSD=0", "SPREAD_MAX_PRICE": "US500=1.0; XAUUSD=0.5",
               "MARKET_HOURS": "US500=MON 01:05-23:15; XAUUSD=MON 01:05-23:58"}
 
 
@@ -187,7 +187,7 @@ def test_stage_0_complete(tmp_path):
 
 
 @pytest.mark.parametrize("change, item", [
-    (dict(COMMISSION_PER_LOT=""), "COMMISSION_PER_LOT"),
+    (dict(COMMISSION_PER_LOT="US500=0"), "COMMISSION_PER_LOT XAUUSD"),
     (dict(SPREAD_MAX_PRICE="US500=1.0"), "SPREAD_MAX_PRICE XAUUSD"),
     (dict(MARKET_HOURS="XAUUSD=MON 01:05-23:58"), "MARKET_HOURS US500"),
 ])
@@ -239,4 +239,4 @@ def test_current_stage_with_the_records(tmp_path):
 def test_current_stage_shows_what_stage_0_is_missing(tmp_path):
     stage = current_stage(str(tmp_path / "data"), cfg=load_execution_config({}), repo_root=repo(tmp_path),
                           symbol_map=SYMBOLS, real_accounts={})
-    assert stage.stage == 0 and stage.criteria[0].detail.startswith("missing: COMMISSION_PER_LOT, SPREAD_MAX_PRICE")
+    assert stage.stage == 0 and stage.criteria[0].detail.startswith("missing: COMMISSION_PER_LOT US500, SPREAD_MAX_PRICE US500")

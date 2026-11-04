@@ -31,7 +31,7 @@ def test_defaults():
     assert cfg.unreconciled_after_h == 24
     assert cfg.spread_max_pct_of_risk == Decimal("10")
     assert cfg.spread_max_price == {}
-    assert cfg.commission_per_lot is None
+    assert cfg.commission_per_lot == {}
     assert cfg.shadow_limit_expiry_h == 4
     assert cfg.demo_account_login is None
     assert cfg.demo_server == "ICMarketsSC-Demo"
@@ -89,16 +89,18 @@ def test_decided_limits_can_be_tightened(key, stricter, attr, expected):
     ("MAX_EXPOSED_ANALYSES", "1.5"),
     ("DATA_MAX_AGE_S", "0"),
     ("RISK_PCT", "0"),
-    ("COMMISSION_PER_LOT", "-1"),
+    ("COMMISSION_PER_LOT", "XAUUSD=-1"),
+    ("COMMISSION_PER_LOT", "7.00"),             # T70: un número sin activo no vale para todos
 ])
 def test_bad_numbers_name_the_key(key, value):
     with pytest.raises(ExecutionConfigError, match=key):
         load_execution_config({key: value})
 
 
-def test_commission_per_lot_accepts_zero_and_decimals():
-    assert load_execution_config({"COMMISSION_PER_LOT": "0"}).commission_per_lot == Decimal("0")
-    assert load_execution_config({"COMMISSION_PER_LOT": "7.00"}).commission_per_lot == Decimal("7.00")
+def test_commission_per_lot_is_per_symbol_and_accepts_zero_and_decimals():
+    """T70: la demo no cobra comisión en ningún activo (2026-11-04); otra cuenta puede cobrar solo en algunos."""
+    assert load_execution_config({"COMMISSION_PER_LOT": "XAUUSD=7.00; BTCUSD=0"}).commission_per_lot == {
+        "XAUUSD": Decimal("7.00"), "BTCUSD": Decimal("0")}
 
 
 def test_spread_max_price_per_symbol():

@@ -111,7 +111,7 @@ class ExecutionConfig:
     shadow_limit_expiry_h: int
     demo_server: str
     mt5_metaeditor_path: str
-    commission_per_lot: Optional[Decimal] = None   # se confirma en la Etapa 0 (T70)
+    commission_per_lot: Mapping[str, Decimal] = field(default_factory=dict)  # por activo; se confirma en la Etapa 0 (T70)
     demo_account_login: Optional[str] = None
     mt5_common_files_dir: Optional[str] = None     # sin valor por defecto (RF-62)
     notion_origin_property: Optional[str] = None   # Notion recibe el origen solo si existe la propiedad (plan T17)
@@ -181,6 +181,14 @@ def _symbol_map(key: str, raw: Optional[str], convert: Callable[[str, str], obje
     return out
 
 
+def _non_negative_money(key: str, raw: str) -> Decimal:
+    """T70: la comisión de ida y vuelta por lote de un activo, en USD; 0 si la cuenta no cobra comisión."""
+    value = _decimal(key, raw)
+    if value < 0:
+        raise ExecutionConfigError(f"{key}: {raw!r} must not be negative")
+    return value
+
+
 def _positive_price(key: str, raw: str) -> Decimal:
     value = _decimal(key, raw)
     if value <= 0:
@@ -207,17 +215,11 @@ def load_execution_config(env: Mapping[str, str]) -> ExecutionConfig:
                                        "are allowed")
         values[attr] = value
 
-    commission = get("COMMISSION_PER_LOT")
-    if commission is not None:
-        commission = _decimal("COMMISSION_PER_LOT", commission)
-        if commission < 0:
-            raise ExecutionConfigError(f"COMMISSION_PER_LOT={commission} must not be negative")
-
     return ExecutionConfig(
         **values,
         demo_server=get("DEMO_SERVER") or DEFAULT_DEMO_SERVER,
         mt5_metaeditor_path=get("MT5_METAEDITOR_PATH") or DEFAULT_METAEDITOR_PATH,
-        commission_per_lot=commission,
+        commission_per_lot=_symbol_map("COMMISSION_PER_LOT", get("COMMISSION_PER_LOT"), _non_negative_money),
         demo_account_login=get("DEMO_ACCOUNT_LOGIN"),
         mt5_common_files_dir=get("MT5_COMMON_FILES_DIR"),
         notion_origin_property=get("NOTION_ORIGIN_PROPERTY"),

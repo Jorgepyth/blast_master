@@ -91,7 +91,7 @@ def world(tmp_path, monkeypatch):
     clock = Clock(datetime(2026, 11, 2, 12, 45, 20, tzinfo=UTC))
 
     def make(mode="suggest", account_key="001", db_filename=DB, channel=True, golden_master=True, stage2=True, **env):
-        cfg = load_execution_config({"EXECUTION_MODE": mode, "COMMISSION_PER_LOT": "0", "SPREAD_MAX_PRICE": "US500=1.0",
+        cfg = load_execution_config({"EXECUTION_MODE": mode, "COMMISSION_PER_LOT": "US500=0", "SPREAD_MAX_PRICE": "US500=1.0",
                                      "DEMO_ACCOUNT_LOGIN": "1234544", "MT5_COMMON_FILES_DIR": str(tmp_path / "common"),
                                      **env})
         account = broker_account_from_config(cfg)
@@ -207,6 +207,13 @@ def test_commission_must_be_configured(world):
     with pytest.raises(ExecutionConfigError, match="COMMISSION_PER_LOT"):
         plan_on_save(ANALYSIS, ctx)
     assert world.plans() == []
+
+
+def test_the_commission_is_the_one_of_the_symbol(world):
+    """T70: la comisión es por activo; sin la del activo del análisis no se planea, aunque otros la tengan."""
+    ctx, _ = world(COMMISSION_PER_LOT="XAUUSD=7")
+    with pytest.raises(ExecutionConfigError, match="COMMISSION_PER_LOT must be set for US500"):
+        plan_on_save(ANALYSIS, ctx)
 
 
 # --- T36: modo confirm ------------------------------------------------------------------------------------------------
@@ -766,7 +773,7 @@ def test_sending_with_retries_refuses_before_stage_2(world):
 # --- T62 y T63: la orden trae los límites con que el programa la verifica (RF-28) y el plazo para protegerla (RF-29) --
 
 def test_the_order_carries_the_limits_the_program_checks(world):
-    ctx, ea = world(mode="auto", COMMISSION_PER_LOT="7", PROTECTION_TIMEOUT_S="12")
+    ctx, ea = world(mode="auto", COMMISSION_PER_LOT="US500=7", PROTECTION_TIMEOUT_S="12")
     out = plan_on_save(ANALYSIS, ctx)
     order = ctx.channel.read_message(f"instructions/{out.plan_number}")
     assert {k: order[k] for k in ("spread_max_price", "spread_max_pct_of_risk", "max_exposed_analyses",

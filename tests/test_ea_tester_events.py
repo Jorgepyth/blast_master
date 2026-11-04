@@ -50,7 +50,7 @@ at=2026-10-28T01:02:40Z|uid=ea-deal-4|plan=999000042|half=A|kind=first_target|ti
 at=2026-10-28T01:05:40Z|uid=ea-20261028T010540Z-3416671-4|plan=999000042|half=B|kind=breakeven_missed|ticket=3|deal=5|price=4060.54|volume=0.01|profit=-1.21|commission=0.00|swap=0.00|deal_reason=expert|detail=price 4060.54 already past the entry 4061.75 (first_target at 2026-10-28T01:02:40)"""
 
 ACCOUNT = {"999": "flight_account_999_tester.db"}
-CFG = load_execution_config({"EXECUTION_MODE": "auto", "COMMISSION_PER_LOT": "0", "SPREAD_MAX_PRICE": "XAUUSD=1.0"})
+CFG = load_execution_config({"EXECUTION_MODE": "auto", "COMMISSION_PER_LOT": "XAUUSD=0", "SPREAD_MAX_PRICE": "XAUUSD=1.0"})
 AFTER = datetime(2026, 10, 29, tzinfo=timezone.utc)
 
 

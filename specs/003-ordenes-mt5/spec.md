@@ -196,8 +196,11 @@ las reglas funcionan fuera de muestra. La cuenta real queda para una spec futura
 - **RF-10:** EL SISTEMA calculará el tamaño para que `tamaño × (unidad de riesgo × tamaño del contrato + comisión por
   lote)` no supere `riesgo × balance`, redondeado hacia abajo a un múltiplo de 2 × el paso del broker con
   aritmética decimal exacta, y lo dividirá en dos mitades iguales. El riesgo por defecto es 1% (D4, D9). La comisión
-  por lote es la de ida y vuelta (apertura más cierre). El 1% se aplica a este cálculo; el programa automático solo
-  lo verifica, con la tolerancia de RF-28 (D38).
+  por lote es la de ida y vuelta (apertura más cierre), por activo (`COMMISSION_PER_LOT`, decisión del usuario del
+  2026-11-04). El 1% se aplica a este cálculo; el programa automático solo lo verifica, con la tolerancia de RF-28
+  (D38). **Verificado el 2026-11-04 (T70):** la cuenta demo no cobra comisión en ninguno de los cuatro activos
+  (transacciones de BTCUSD y US500 de octubre, y una de XAUUSD de 0.01 lotes que abrió y cerró el usuario ese día:
+  comisión 0 y cargo 0 en la apertura y en el cierre); el costo va en el spread.
 - **RF-11:** SI el riesgo configurado supera 1%, ENTONCES EL SISTEMA no arrancará y mostrará el error. SI el tamaño
   calculado es menor que 2 × el mínimo del broker, ENTONCES el motivo es `lot_below_minimum`; el tamaño nunca se
   redondea hacia arriba (D6).
@@ -294,7 +297,10 @@ las reglas funcionan fuera de muestra. La cuenta real queda para una spec futura
   `kill_switch`, `already_processed`, `insufficient_margin`, `volume_above_max` o el de la regla que falló).
 - **RF-29:** CUANDO el programa automático coloque una operación, EL SISTEMA abrirá dos posiciones a mercado, cada una
   con su stop y su objetivo adjuntos. SI una posición no queda con stop y objetivo en el servidor en
-  `PROTECTION_TIMEOUT_S`, ENTONCES la cerrará a mercado y registrará `protection_failed`.
+  `PROTECTION_TIMEOUT_S`, ENTONCES la cerrará a mercado y registrará `protection_failed`. **Verificado el
+  2026-11-04 (T70):** en la demo los cuatro activos admiten stop y objetivo en la orden (`order_mode` 127, todos los
+  permisos), con ejecución a mercado (`trade_exemode` 2), sin distancia mínima (`stops_level` 0) y llenado IOC; el
+  probador las aceptó así (T63 a T67). La primera orden en la demo (T76) lo confirma en el servidor.
 - **RF-30:** CUANDO la mitad A cierre en su objetivo, EL SISTEMA moverá el stop de la mitad B a su precio de entrada.
   SI el precio ya pasó la entrada (el de venta está por debajo en una compra, o el de compra por encima en una
   venta), ENTONCES cerrará la mitad B a mercado y registrará `breakeven_missed` (D28). La acción revisa el estado
@@ -540,7 +546,7 @@ Todo plan sin orden guarda uno de estos motivos. Ninguno bloquea el guardado del
 | `SPREAD_MAX_PCT_OF_RISK` | 10 (RF-21) |
 | `SPREAD_MAX_PRICE` | Tope fijo por activo, en unidades de precio: el percentil 99 de los ticks, fijado en el pre-registro (D39) |
 | `DEMO_ACCOUNT_LOGIN` / `DEMO_SERVER` | Número de la cuenta demo, en el `.env` (leído el 2026-10-28; termina en 544) / `ICMarketsSC-Demo` (RF-22) |
-| `COMMISSION_PER_LOT` | Comisión de ida y vuelta de la cuenta demo por lote, confirmada en la Etapa 0 (RF-10) |
+| `COMMISSION_PER_LOT` | Comisión de ida y vuelta de la cuenta demo por lote, por activo (`XAUUSD=0;BTCUSD=0;...`), confirmada en la Etapa 0 (RF-10, T70) |
 | `SHADOW_LIMIT_EXPIRY_H` | 4 (D8, solo para la orden límite en paralelo) |
 | `STRUCTURAL_TARGET_RR` | 2.2, ya existente; define la entrada estructural de la orden límite en paralelo |
 | `MT5_COMMON_FILES_DIR` | Sin valor por defecto en el código; en el `.env`: `/mnt/c/Users/jcifu/AppData/Roaming/MetaQuotes/Terminal/Common/Files` (D23, RF-62) |
