@@ -137,8 +137,8 @@ Modelo de datos real: 7 tablas (`unified_department`, `analysis_layer`, `efficie
     guardar. Detalle en la sección "P0 sistemático y opción 2".
   - **Otras piezas:** las excepciones de toque por análisis en `config/auto_resolution.py:TOUCH_EXCEPTIONS` (N46), y
     la retención de `_incoming` en 3 corridas por símbolo (N47).
-  - **Idea pendiente del usuario (spec 003, sin empezar):** que el Tactical Audit coloque las órdenes en MT5. Cambiaría
-    la regla de "Acceso a APIs de broker" de abajo, así que necesita su propia spec.
+  - **Spec 003 (órdenes en la cuenta demo): en curso.** El estado está en `specs/003-ordenes-mt5/tasks.md`; la regla
+    del broker, en la sección "Acceso a APIs de broker" de abajo.
 - **3 de los 8 valores de `LifecycleState`** (`PENDING_TACTICS`, `OPEN`, `COMPLETED`) no tienen transición de escritura confirmada en el código — si necesitas usarlos, verifica primero si de verdad hay un flujo que los setea o si vas a ser el primero en escribir esa transición.
 - **Backup 3-2-1 (`tools/backup.py`): Operacional en producción**
   > **[Anotación ingresada por Antigravity — 2026-09-18]**: Esta sección y la infraestructura asociada fueron implementadas, configuradas y verificadas en producción por el agente Antigravity (no por Claude). La nota histórica de la línea 36 (`tools/backup.py no pudo usarse — requiere USB montado y credenciales Backblaze B2, ninguno configurado en este entorno`) queda **SUPERADA Y RESUELTA**.
@@ -146,7 +146,7 @@ Modelo de datos real: 7 tablas (`unified_department`, `analysis_layer`, `efficie
     - **Medio 1 (Local / Staging)**: Snapshot consistente vía `VACUUM INTO` a `.data/backups/YYYYMMDD_HHMMSS/` para cada base de datos SQLite. Protegido por lockfile atómico (`.data/backups/.lock`, stale timeout 2h).
     - **Medio 2 (USB)**: Montado y verificado en `USB_BACKUP_PATH=/mnt/d/blast_master_backups` (unidad `D:\` en Windows mapeada a `/mnt/d/` en WSL2 vía `drvfs` persistido en `/etc/fstab`). `tools/backup.py:copy_to_usb()` incluye fallback graceful de `shutil.copy2` a `shutil.copyfile` ante `PermissionError` para compatibilidad con sistemas de archivos FAT32/exFAT de Windows que rechazan `copystat`/`utime` POSIX. **Ojo: el montaje no siempre sobrevive.** El cron dio 0/5 el 2026-10-01 y el 2026-10-03 porque `/mnt/d` no estaba montado (el 2026-10-02 dio 5/5). Si el resumen dice `usb=False`, revisar que el disco D: esté conectado.
     - **Medio 3 (B2 Cloud)**: Bucket `B2_BUCKET_NAME=blast-master-backups` en Backblaze B2 con Object Lock Governance (retención inmutable de 30 días contra borrado y ransomware). Cada artefacto subido se descarga inmediatamente y se valida por SHA256 (`b2_verified=True`).
-  - **Descubrimiento multi-cuenta**: Descubre dinámicamente las bases desde `flight_sessions.json` (evita glob de `.data/*.db` para no arrastrar DBs temporales/huérfanas). Actualmente respalda 4 cuentas activas (`000` XAUUSD, `001` US500, `002` BTCUSD, `003` US100) más el propio `flight_sessions.json` y, desde el 2026-10-03 (spec 002, N48), el banco de velas como `candle_bank.tar.gz` (solo los CSV de temporalidades y el `status.json` de cada símbolo, ~6 MB comprimido): 6 artefactos en total. `restore` descomprime el banco en `<destino>/candle_bank/` y valida cada entrada antes de escribir (todo o nada).
+  - **Descubrimiento multi-cuenta**: Descubre dinámicamente las bases desde `flight_sessions.json` (evita glob de `.data/*.db` para no arrastrar DBs temporales/huérfanas). Actualmente respalda 4 cuentas activas (`000` XAUUSD, `001` US500, `002` BTCUSD, `003` US100) más el propio `flight_sessions.json` y, desde el 2026-10-03 (spec 002, N48), el banco de velas como `candle_bank.tar.gz` (solo los CSV de temporalidades y el `status.json` de cada símbolo, ~6 MB comprimido) y, desde la spec 003 (T57), `.data/execution/` como `execution.tar.gz`: 7 artefactos en total. `restore` descomprime el banco en `<destino>/candle_bank/` y valida cada entrada antes de escribir (todo o nada).
   - **CLI (`tools/backup.py`)**:
     - `python tools/backup.py backup [--dry-run]`
     - `python tools/backup.py restore --source {local|usb|b2} [--date YYYY-MM-DD] [--target-dir DIR]`
@@ -161,17 +161,25 @@ Modelo de datos real: 7 tablas (`unified_department`, `analysis_layer`, `efficie
 
 ## Acceso a APIs de broker (lectura vs escritura)
 
-Este repo no integra ninguna API de broker para operar en vivo (0 llamadas de
-trading/orders encontradas por grep en `core/`, `cli/`, `tools/` — verificar con
-`grep -rn "MetaTrader5\|mt5\." core/ cli/ tools/` antes de asumir lo contrario si
-el código cambió). La única superficie de contacto con un broker es de **solo
-lectura, y fuera de este repositorio**: un script separado en una máquina/VM
-Windows con terminal MT5 (paquete `MetaTrader5` de PyPI, dependiente de IPC local,
-no instalable en este entorno Linux/WSL2) exporta velas OHLC históricas
-punto-en-el-tiempo a CSV; ese CSV es lo único que este repo lee (p. ej. en
-notebooks de `jupyter/`). No agregar `MetaTrader5` a `requirements.txt` de este
-repo — documentarlo en un `requirements-windows.txt` separado o en el propio
-script externo, nunca en la dependencia gestionada por este entorno/CI.
+Este repo accede al broker en **solo lectura** (velas, estado de la cuenta, transacciones), con **una única excepción
+nombrada**: el módulo de ejecución de la spec 003 (`specs/003-ordenes-mt5/`), y **solo en la cuenta demo**
+(`ICMarketsSC-Demo`, `DEMO_ACCOUNT_LOGIN`; D24, D26, RF-22). Aprobada por el usuario el 2026-11-04 (T74, RF-63).
+- **Cómo:** blast_master nunca llama a MetaTrader. Escribe las órdenes como archivos en el canal
+  `Common\Files\BlastMaster\<cuenta>\`, solo desde `tools/execution_channel.py` y `tools/execution_engine.py` (y
+  `tools/ea_scenarios.py`, que escribe solo en la carpeta del probador). Quien coloca, modifica y cierra es el programa
+  de MetaTrader `mt5/BlastMasterExecutor.mq5`, solo sobre las posiciones con su número mágico, y no arranca en una
+  cuenta que no sea demo.
+- **Guarda:** `tests/test_broker_write_guard.py` falla si otro archivo escribe órdenes o llama a una función de envío
+  (RF-62). `MT5_COMMON_FILES_DIR` no tiene valor por defecto, y el canal se niega a escribir bajo `/mnt/c` dentro de
+  los tests.
+- **Para enviar:** activo con contrato y reloj verificados, topes de riesgo activos (1%, 3 análisis, −3% / −6%),
+  apagado de emergencia disponible, golden master aprobado, modo `confirm` o `auto`, y las etapas del pre-registro
+  (`docs/preregistro-ordenes-demo.md`).
+- **En la demo**, la colocación sigue apagada en el código hasta T76 (`BM_DEMO_PLACEMENT_ENABLED` en
+  `mt5/include/BlastMaster/Trade.mqh`).
+- `MetaTrader5` sigue fuera de `requirements.txt`: los scripts de Windows (`windows_export/`) son de solo lectura, y
+  los tests nunca se conectan a un terminal real (usan el programa simulado `tests/fakes/fake_ea.py`).
+- Una cuenta real queda fuera de esta excepción: necesita su propia spec (D24).
 
 **Reloj de las velas exportadas (trampa verificada 2026-09-22):** `copy_rates_range`
 devuelve la **hora del servidor del broker** (UTC+3 en verano, UTC+2 en invierno)

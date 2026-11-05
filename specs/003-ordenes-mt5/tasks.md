@@ -28,8 +28,8 @@
 
 ## Estado y pendientes (actualizado 2026-11-02, para seguir en otra sesión)
 
-- **Hecho:** T1 a T73b y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
-  revisión externa del 2026-11-01 (sección K2). **Etapa 0 completa el 2026-11-04** (`SPREAD_MAX_PRICE` agregado al `.env` con la aprobación del usuario; `stage0_missing` no encuentra nada). **Sigue:** T74 (excepción de `CLAUDE.md`); de T74 en adelante son
+- **Hecho:** T1 a T74 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
+  revisión externa del 2026-11-01 (sección K2). **Etapa 0 completa el 2026-11-04** (`SPREAD_MAX_PRICE` agregado al `.env` con la aprobación del usuario; `stage0_missing` no encuentra nada). **Sigue:** T74b (la demo en una sesión de prueba); de T74b en adelante son
   🖐 (MetaTrader abierto y el usuario presente).
 - **MetaTrader:** el programa (`mt5/BlastMasterExecutor.mq5`) se instala y compila con `python -m tools.ea_deploy`
   (T58). Un programa ya puesto en un gráfico sigue con la versión vieja hasta quitarlo y volver a ponerlo. En la demo
@@ -1333,8 +1333,14 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       pasos (la carpeta de seguridad y el commit temporal: `feat/ctrl-j-p0-fib-bias-trades` volvió a `50842e3`); quedan
       solo los respaldos de T73. Desde ahora `main` está abierta en el checkout principal: la rama ya no puede adelantar
       `main` con `git fetch . HEAD:main`.
-- [ ] T74. 🖐 Excepción de `CLAUDE.md` (§9 del documento, limitada a la cuenta demo). (RF-63)
+- [x] T74. 🖐 Excepción de `CLAUDE.md` (§9 del documento, limitada a la cuenta demo). (RF-63)
       Hecho cuando: el usuario aprueba el texto y se comitea.
+      **Hecho 2026-11-04:** **Aprobado por el usuario el 2026-11-04.** En `CLAUDE.md`: la sección "Acceso a APIs de
+      broker" pasa a decir solo lectura con una única excepción nombrada, el módulo de ejecución de la spec 003, solo en
+      la cuenta demo (cómo escribe blast_master al canal y quién coloca, la guarda de RF-62, las condiciones para
+      enviar, la colocación apagada en la demo hasta T76, `MetaTrader5` fuera de `requirements.txt`, la cuenta real
+      fuera); el párrafo del reloj de las velas sigue igual. El backup pasa a 7 artefactos (`execution.tar.gz`, T57), y
+      la línea "Idea pendiente ... spec 003, sin empezar" se reemplaza por un puntero al estado de la spec.
 - [ ] T74b. 🖐 Demo en una sesión de prueba con el programa automático simulado: el plan calculado y mostrado sin
       envío, y la verificación de estado al abrir blast_master. (Criterios de finalización de la spec; NFR-3)
       Se puede hacer en cualquier momento antes de T75, en una copia descartable del repo con su propio `.data/`
