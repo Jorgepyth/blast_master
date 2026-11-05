@@ -1,0 +1,155 @@
+---
+spec: 003-ordenes-mt5
+verdict: pending  # T75, 2026-11-05: 74 de los 75 requisitos se cumplen; RF-59 espera las pruebas de la Etapa 2 (T76), que da el veredicto final
+---
+
+# Validación de la spec 003
+
+El recorrido por requisito de T75 y lo que se comprobó con MetaTrader, con datos reales y con el usuario (T58 a T74b).
+Las pruebas a propósito de la Etapa 2 (RF-59) son T76, la última tarea: ahí se da el veredicto final.
+
+## T75. Validación final (2026-11-05)
+
+**SUITE**, en el worktree sin `.data/` (verificado antes y después), sobre `eea5f3d`, igual al checkout principal:
+
+```
+2228 passed, 3 skipped, 511 warnings in 162.49s (0:02:42)
+```
+
+Los 3 `skipped` son las pruebas opcionales contra Windows real (`WINDOWS_INTEROP_TESTS=1`, spec 002). Referencia de
+INV-5 al empezar la spec: 1392 passed y 3 skipped (`4d5a6fc`).
+
+**Cómo se armó la tabla:**
+- Para cada requisito de `spec.md` (63 RF, 8 INV y 4 NFR) se buscaron los tests **de esta spec** que lo citan por
+  nombre: 35 archivos dicen ser de la spec 003. Se filtró así porque la spec 002 usa los mismos números (RF-13, RF-17,
+  …) y una búsqueda sin filtro mezclaba requisitos de las dos.
+- Los que no tienen cita se buscaron por sus tareas (la tabla de trazabilidad de `tasks.md`) y por contenido, y se
+  citan con el test concreto o con su evidencia.
+- La base de comparación de lo que no tenía que cambiar es `870b640`, el commit anterior a T1.
+- "real:" indica que el requisito también se vio con MetaTrader, con datos reales o con el usuario.
+
+## Lo verificado fuera de los tests
+
+- **El programa de MetaTrader en el probador de estrategias** (T62 a T66, XAUUSD, 1 minute OHLC): las verificaciones
+  de RF-28 una por una; la colocación de las dos mitades con stop y objetivo y el cierre con `protection_failed` a los
+  10 s; el stop de la mitad B a la entrada y `breakeven_missed`; la mitad B sola y el reinicio con una operación
+  abierta (el stop se movió una sola vez, con la vela en que llegó a una unidad mientras estaba caído); los cierres del
+  broker y un rechazo por volumen. Las líneas reales del probador se guardaron en `tests/test_ea_tester_events.py` y la
+  ingesta las lee todas.
+- **Golden master** (T67, RF-61): 83 de 83 órdenes históricas colocadas coinciden con la simulación mitad por mitad, al
+  centavo, en los cuatro activos; 1 no se colocó por RF-6 y 2 se guardaron después del fin de la prueba
+  (`exploracion/golden_master_2026-11-04.md`). Por decisión del usuario, `golden_master_passed` se anota al empezar la
+  Etapa 1.
+- **En vivo con la cuenta demo** (T59 a T61): el arranque (cuenta demo, una sola copia, números mágicos), el estado
+  cada 10 s con los datos iguales a `symbol_info` y `account_info`, y las respuestas de velas y transacciones iguales a
+  las del Python de Windows. Sin ninguna orden en la demo: la colocación está apagada ahí hasta T76.
+- **Etapa 0** (T68 a T72): el spread de 14 días de mercado (p99 XAUUSD 0.14, BTCUSD 22.5, US500 0.5, USTEC 1), los
+  horarios, la comisión (0 en los cuatro), stop y objetivo adjuntos permitidos, el pre-registro y la adenda de RF-58,
+  todos aprobados por el usuario. `stage0_missing` no encuentra nada con la configuración real.
+- **Migración e integración** (T73, T73b): las cuatro DBs reales migradas con respaldo, integridad ok y las mismas
+  cantidades; el checkout principal en `main` y, al abrir `trading`, el esquema de las cuatro DBs igual.
+- **Demo con el usuario** (T74b): en una instalación desde cero, el panel del plan en `suggest` y el estado al abrir con
+  una orden simulada. Sus dos hallazgos quedaron arreglados (`4159df2`).
+
+## El Efficiency Audit no cambió (RF-48)
+
+Contra `870b640`:
+- `cli/schemas/audit_efficiency.py` sin cambios.
+- En `cli/main.py`, `flow_pending_audits` (el wizard de Efficiency y el de Tactical manual, con sus gates) sin cambios:
+  la spec tocó solo `cli()`, `start()`, `flow_flight_sessions()`, el gancho después de guardar en `flow_new_analysis`
+  (RF-17, la excepción de INV-1), `log_p2_models_on_save` y `flow_repair_analysis_audits` (RF-47, RF-49), y agregó
+  funciones y comandos nuevos.
+- En `tools/database.py`, la clase `EfficiencyAudit` sin cambios: solo se agregaron las tablas nuevas, las dos columnas
+  de `tactical_audit` y la guarda del esquema.
+- Los tests del Efficiency Audit de antes de la spec siguen en verde (`test_audit_efficiency_schema.py`,
+  `test_efficiency_schema.py`, `test_audit_efficiency_spec002.py`, `test_efficiency_proposals.py`).
+
+## Por requisito
+
+| Requisito | Evidencia | Veredicto |
+|---|---|---|
+| INV-1 | `test_order_plan_hook.py` (en `suggest` sigue la pregunta del Tactical Audit; en `confirm` y `auto` se reemplaza, RF-17), `test_wizard_safety_net.py`; `flow_pending_audits` sin cambios contra `870b640`; real: T74b | Cumple |
+| INV-2 | `test_order_plan_hook.py` (un plan que falla no bloquea el guardado), `test_execution_schema_guard.py` | Cumple |
+| INV-3 | git: `core/math_engine.py`, `cli/schemas/audit_tactical.py` y `core/edge_analysis.py` sin cambios contra `870b640`; `test_tactical_tier_gate.py`, `test_emotional_gate.py` y `test_stop_deviation_journal.py` siguen en verde | Cumple |
+| INV-4 | `test_execution_shadow.py` (ninguna salida del CLI muestra el P0 sistemático ni los registros en paralelo); `tools/p0_level_drift.py` no muestra resultados sin `--resultados` | Cumple |
+| INV-5 | SUITE en verde en cada tarea (hoy 2228 passed); los tests anteriores que cambiaron lo hicieron por su tarea, citándola | Cumple |
+| INV-6 | `requirements.txt` sin cambios contra `870b640`; `test_broker_write_guard.py` | Cumple |
+| INV-7 | `test_database_spec003_schema.py` (las filas existentes se leen `origin = manual`), `test_flow_add_tactical_execution.py`; real: T73 (todas las ejecuciones `manual`) y el código viejo guardó una ejecución en una DB migrada | Cumple |
+| INV-8 | `test_database_spec003_schema.py`, `test_migrate_execution_schema.py` (cantidades sin cambio); real: T73 | Cumple |
+| RF-1 | `test_database_spec003_schema.py`, `test_execution_engine_plan.py`, `test_order_plan_hook.py`; real: T74b | Cumple |
+| RF-2 | `test_execution_engine_plan.py` (sesión de prueba: `test_session`); real: T74b | Cumple |
+| RF-3 | `test_execution_engine_plan.py` (retroactivo: sin orden) | Cumple |
+| RF-4 | `test_order_plan.py` | Cumple |
+| RF-5 | `test_order_plan.py` | Cumple |
+| RF-6 | `test_execution_rules.py`; real: T62 y T67 (`level_already_touched` en el probador) | Cumple |
+| RF-7 | `test_execution_engine.py` (T25, `symbol_check`), `test_execution_channel.py` (`symbols.txt`) | Cumple |
+| RF-8 | `test_order_plan.py` | Cumple |
+| RF-9 | `test_order_plan.py` | Cumple |
+| RF-10 | `test_order_plan.py`, `test_execution_engine_plan.py` (comisión por activo); real: T70 (comisión 0 medida en la demo) | Cumple |
+| RF-11 | `test_order_plan.py`, `test_config_execution.py` | Cumple |
+| RF-12 | `test_execution_rules.py`, `test_execution_engine.py` (T24); real: T60 (contrato igual a `symbol_info`) | Cumple |
+| RF-13 | `exploracion/verify_calculator.py` sobre una copia de los datos reales: 113 análisis, 68 comparados, 0 diferencias (T12) | Cumple |
+| RF-14 | `test_config_execution.py`, `test_execution_engine_plan.py` | Cumple |
+| RF-15 | `test_order_plan_hook.py` | Cumple |
+| RF-16 | `test_execution_engine_plan.py` (T36) | Cumple |
+| RF-17 | `test_order_plan_hook.py` (T41) | Cumple |
+| RF-18 | `test_order_plan_hook.py` | Cumple |
+| RF-19 | `test_execution_rules.py`, `test_execution_engine.py`, `test_execution_engine_plan.py`; real: T60 (desfase con el reloj de Windows medido) | Cumple |
+| RF-20 | `test_execution_rules.py` (T22; con los horarios reales de T69) | Cumple |
+| RF-21 | `test_execution_engine_plan.py`, `test_execution_rules.py`; real: T68 (los topes medidos) | Cumple |
+| RF-22 | `test_config_broker_account.py`; real: T59 (no arranca fuera de la demo) | Cumple |
+| RF-23 | `test_execution_rules.py`, `test_execution_store.py` (T26, T34) | Cumple |
+| RF-24 | `test_execution_rules.py` (T27, topes por día de Guatemala) | Cumple |
+| RF-25 | `test_execution_engine_plan.py`, `test_orders_commands.py` | Cumple |
+| RF-26 | `test_execution_rules.py` (T27: los topes cortan envíos, no cierran lo abierto) | Cumple |
+| RF-27 | `test_execution_rules.py` (`duplicate_check`), `test_execution_engine_plan.py`, `fake_ea.py`; real: T62 (`already_processed` en el probador) | Cumple |
+| RF-28 | `test_execution_channel.py`, `test_execution_engine_plan.py`; real: T62 (las verificaciones en el probador) | Cumple |
+| RF-29 | `test_execution_engine_plan.py`; real: T63 (stop y objetivo adjuntos; `protection_failed` a los 10 s), T70 (permisos de la demo) | Cumple |
+| RF-30 | `test_ea_scenarios.py`; real: T64 (`sl_to_entry` y `breakeven_missed`), T67 | Cumple |
+| RF-31 | `test_ea_tester_events.py`, `test_fake_ea.py` (deslizamiento) | Cumple |
+| RF-32 | `test_fake_ea.py` (llenado parcial con `requested_volume`) | Cumple |
+| RF-33 | `test_ea_tester_events.py`, `test_execution_engine_plan.py`; real: T66 (rechazo por volumen) | Cumple |
+| RF-34 | `test_ea_scenarios.py`; real: T65 (mitad B sola) | Cumple |
+| RF-35 | `test_execution_numbering.py`, `test_mql5_constants.py`; real: T59 | Cumple |
+| RF-36 | `test_ea_scenarios.py`; real: T65 (reinicio: rearmado desde la cuenta, sin repetir nada) | Cumple |
+| RF-37 | `test_database_spec003_schema.py`, `test_ea_tester_events.py`, `test_execution_reconcile.py`; real: T66 | Cumple |
+| RF-38 | `test_execution_channel.py`, `test_mql5_constants.py`, `test_order_status_on_open.py`; real: T60, T61 | Cumple |
+| RF-39 | ningún código cierra por fin de semana ni por el cierre diario (`mt5/include/BlastMaster/Trade.mqh`); real: T65 | Cumple |
+| RF-40 | `test_execution_status.py`, `test_order_status_on_open.py`, `test_orders_commands.py`, `test_ea_tester_events.py`; real: T74b | Cumple |
+| RF-41 | `test_execution_status.py` (`rule_alerts`), `test_order_status_on_open.py` | Cumple |
+| RF-42 | `test_execution_status.py` | Cumple |
+| RF-43 | `test_execution_reconcile.py`, `test_ea_tester_events.py`, `test_execution_status.py` (motivo obligatorio) | Cumple; la intervención manual en la demo es una prueba de T76 |
+| RF-44 | `test_execution_results.py` | Cumple |
+| RF-45 | `test_execution_results.py`, `test_order_status_on_open.py` | Cumple |
+| RF-46 | `test_database_spec003_schema.py`, `test_notion_origin.py`, `test_report_origin.py` | Cumple |
+| RF-47 | `test_execution_reconcile.py`, `test_repair_analysis_audits.py` | Cumple |
+| RF-48 | git contra `870b640` (sección de arriba); tests del Efficiency Audit en verde | Cumple |
+| RF-49 | `test_database_spec003_schema.py`, `test_execution_store.py`, `test_repair_analysis_audits.py` | Cumple |
+| RF-50 | `test_database_spec003_schema.py`, `test_execution_shadow.py`, `test_order_plan.py` | Cumple |
+| RF-51 | `test_execution_shadow.py` (T54) | Cumple |
+| RF-52 | `test_execution_shadow.py` | Cumple |
+| RF-53 | `test_execution_engine_plan.py`, `test_execution_store.py`, `test_orders_commands.py`; real: T62 (`kill_switch` en el probador) | Cumple |
+| RF-54 | `test_execution_engine_plan.py`, `test_execution_store.py` | Cumple |
+| RF-55 | `docs/preregistro-ordenes-demo.md` v1.0, aprobado por el usuario y comiteado antes de la Etapa 1 (`7d4cc77`) | Cumple |
+| RF-56 | `test_measure_spread.py`; real: T68 (`exploracion/spread_2026-11-04.md`) | Cumple |
+| RF-57 | `test_execution_rules.py`; real: T69 (`MARKET_HOURS` en el `.env`) | Cumple |
+| RF-58 | `test_execution_engine.py`, `test_p0_level_drift.py`; adenda aprobada (`a4da8c6`) | Cumple |
+| RF-59 | `test_orders_commands.py` (`orders stage`, `orders record-test`, `orders review-plan`) | **Pendiente de T76**: las 10 pruebas a propósito de la Etapa 2 en la demo, con el usuario |
+| RF-60 | `test_execution_engine_plan.py` (`auto` funciona como `confirm` hasta la Etapa 2) | Cumple |
+| RF-61 | `test_execution_engine_plan.py` (`golden_master_pending`), `test_golden_master.py`; real: T67 (83 de 83) | Cumple; `golden_master_passed` se anota al empezar la Etapa 1 |
+| RF-62 | `test_broker_write_guard.py`, `test_config_broker_account.py`, `test_execution_channel.py` | Cumple |
+| RF-63 | `CLAUDE.md`, sección "Acceso a APIs de broker", aprobada por el usuario (`c82cfe5`) | Cumple |
+| NFR-1 | `test_database_spec003_schema.py`, `test_execution_schema_guard.py`, `test_migrate_execution_schema.py`, `test_backup_execution.py`; real: T73 (ensayo sobre copias, respaldo y aprobación) | Cumple |
+| NFR-2 | `fake_ea.py`, `test_fake_ea.py`; SUITE sin MetaTrader, sin `/mnt/c`, sin `.data/` y sin red; la lógica del programa, también en el probador (T62 a T67) | Cumple |
+| NFR-3 | real: T74b en una copia descartable con el programa simulado; ninguna orden en la demo (`BM_DEMO_PLACEMENT_ENABLED = false`, con `test_mql5_constants.py`) | Cumple hasta la Etapa 2 |
+| NFR-4 | `test_execution_channel.py` (escritura atómica, línea incompleta ignorada), `test_fake_ea.py` | Cumple |
+
+## Para T76
+
+- Las 10 pruebas a propósito de la Etapa 2, en la demo y con el usuario presente (RF-59): apagado de emergencia,
+  reinicio de MetaTrader con una operación abierta, orden duplicada, rechazo del broker, mitad sola, `breakeven_missed`,
+  posición ajena en la cuenta, cambio de cuenta en MetaTrader, una segunda copia del programa y una intervención manual.
+- Antes de la primera: encender la colocación en la demo (`BM_DEMO_PLACEMENT_ENABLED = true` y su test), anotar
+  `golden_master_passed` (`python -m tools.golden_master --approve`), configurar `MT5_COMMON_FILES_DIR` y
+  `DEMO_ACCOUNT_LOGIN`, y pasar por la Etapa 1 (10 planes revisados a mano, D32) antes de `confirm`.
+- Con las 10 anotadas, el veredicto final de esta spec.

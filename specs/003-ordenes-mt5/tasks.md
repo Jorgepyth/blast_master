@@ -28,8 +28,8 @@
 
 ## Estado y pendientes (actualizado 2026-11-02, para seguir en otra sesión)
 
-- **Hecho:** T1 a T74b y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
-  revisión externa del 2026-11-01 (sección K2). **Etapa 0 completa el 2026-11-04** (`SPREAD_MAX_PRICE` agregado al `.env` con la aprobación del usuario; `stage0_missing` no encuentra nada). **Sigue:** T75 (validación final); de T75 en adelante son
+- **Hecho:** T1 a T75 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
+  revisión externa del 2026-11-01 (sección K2). **Etapa 0 completa el 2026-11-04** (`SPREAD_MAX_PRICE` agregado al `.env` con la aprobación del usuario; `stage0_missing` no encuentra nada). **Sigue:** T76 (las 10 pruebas de la Etapa 2 en la demo, la última tarea); de T76 en adelante son
   🖐 (MetaTrader abierto y el usuario presente).
 - **MetaTrader:** el programa (`mt5/BlastMasterExecutor.mq5`) se instala y compila con `python -m tools.ea_deploy`
   (T58). Un programa ya puesto en un gráfico sigue con la versión vieja hasta quitarlo y volver a ponerlo. En la demo
@@ -1367,10 +1367,19 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
 
 ## N. Validación
 
-- [ ] T75. Validación final: recorrido RF por RF, INV e NFR; incluye que el Efficiency Audit no cambió. (Todos;
+- [x] T75. Validación final: recorrido RF por RF, INV e NFR; incluye que el Efficiency Audit no cambió. (Todos;
       RF-48)
       Hecho cuando: `validation.md` da veredicto por cada RF citando su test o su evidencia, y SUITE en verde. Las
       pruebas de la Etapa 2 (RF-59) quedan pendientes de T76, así que el veredicto final de la spec se da en T76.
+      **Hecho 2026-11-05:** `specs/003-ordenes-mt5/validation.md`: veredicto por cada uno de los 75 requisitos (63 RF, 8
+      INV, 4 NFR) con su test o su evidencia. 74 cumplen; **RF-59 queda pendiente de T76** (las 10 pruebas de la Etapa
+      2), así que el `verdict` del archivo es `pending` y el final lo da T76. Los tests se contaron solo entre los 35
+      archivos de la spec 003, porque la spec 002 usa los mismos números de requisito; los sin cita se cubrieron por sus
+      tareas y por contenido. **El Efficiency Audit no cambió** contra `870b640` (el commit anterior a T1):
+      `cli/schemas/audit_efficiency.py`, `flow_pending_audits` y la clase `EfficiencyAudit` sin cambios; tampoco
+      `core/math_engine.py`, `cli/schemas/audit_tactical.py`, `core/edge_analysis.py` ni `requirements.txt`; lo demás de
+      los archivos compartidos solo agrega. SUITE: `2228 passed, 3 skipped, 511 warnings in 162.49s`; `.data/` no existe
+      antes ni después.
 - [ ] T76. 🖐 Las 10 pruebas a propósito de la Etapa 2, en la cuenta demo y con el usuario presente (RF-59; criterios
       de finalización de la spec): apagado de emergencia, reinicio de MetaTrader con una operación abierta, orden
       duplicada, rechazo del broker, mitad sola, `breakeven_missed`, posición ajena en la cuenta, cambio de cuenta en
