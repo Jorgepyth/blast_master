@@ -28,8 +28,8 @@
 
 ## Estado y pendientes (actualizado 2026-11-02, para seguir en otra sesión)
 
-- **Hecho:** T1 a T73 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
-  revisión externa del 2026-11-01 (sección K2). **Sigue:** T73b (integrar la rama al checkout principal); de T73b en adelante son
+- **Hecho:** T1 a T73b y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
+  revisión externa del 2026-11-01 (sección K2). **Sigue:** `SPREAD_MAX_PRICE` en el `.env` y T74 (excepción de `CLAUDE.md`); de T74 en adelante son
   🖐 (MetaTrader abierto y el usuario presente).
 - **MetaTrader:** el programa (`mt5/BlastMasterExecutor.mq5`) se instala y compila con `python -m tools.ea_deploy`
   (T58). Un programa ya puesto en un gráfico sigue con la versión vieja hasta quitarlo y volver a ponerlo. En la demo
@@ -1290,9 +1290,10 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       `tests/test_p0_level_drift.py`. Corrió sobre las DBs reales en 7 s, sin cambiarlas (md5 antes y después): sin
       planes todavía, todo antes de la Etapa 1; línea de base de la distancia mediana al objetivo y al stop: XAUUSD
       0.97% / 0.93% (83 análisis), BTCUSD 1.82% / 1.68% (30), US500 0.43% / 0.54% (19), USTEC 1.06% / 1.02% (10). Con
-      esto la Etapa 0 está completa en el código y la configuración (T32b la reconoce sola: comisión, spread y horario
-      de cada activo, pre-registro y adenda). SUITE: `2216 passed, 3 skipped, 511 warnings in 99.01s`; `.data/` no
-      existe antes ni después.
+      esto quedan el pre-registro y la adenda. **Corrección del 2026-11-04 (T73b):** la Etapa 0 todavía no está completa
+      en la configuración: falta `SPREAD_MAX_PRICE` en el `.env` (los topes del pre-registro), y T32b la lista como
+      faltante hasta que esté. SUITE: `2216 passed, 3 skipped, 511 warnings in 99.01s`; `.data/` no existe antes ni
+      después.
 - [x] T73. 🖐 Migración de las DBs reales con `python -m tools.migrate_execution_schema`, desde `WT`: ensayo sobre
       copias, backup y aprobación. (NFR-1)
       Hecho cuando: el programa tiene su test sobre DBs de prueba en `tmp_path` (SUITE en verde); el ensayo sobre
@@ -1315,9 +1316,23 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       US500 24 / 21 / 24, BTC 32 / 30 / 32, US100 10 / 6 / 10). Respaldos:
       `.data/archives/flight_account_*.db.pre_spec003_20261104_122050`. Una segunda corrida dice `already migrated` en
       las cuatro. SUITE: `2223 passed, 3 skipped, 511 warnings in 126.14s`; `.data/` no existe antes ni después.
-- [ ] T73b. 🖐 Integrar la rama al checkout principal, solo después de T73 y con tu aprobación. (NFR-1)
+- [x] T73b. 🖐 Integrar la rama al checkout principal, solo después de T73 y con tu aprobación. (NFR-1)
       Hecho cuando: el checkout principal tiene la rama integrada y, al abrir `trading`, el esquema de las cuatro DBs
       no cambia (`PRAGMA table_info` igual antes y después), porque ya estaban migradas en T73.
+      **Hecho 2026-11-04:** Con la aprobación del usuario, el checkout principal pasó de
+      `feat/ctrl-j-p0-fib-bias-trades` (`50842e3`, contenida en `main`) a `main` (`6702ab7`). Tenía trabajo sin
+      commitear de otras sesiones (14 archivos con seguimiento, 8 de ellos nuevos en el índice, y 36 sueltos); el único
+      choque era `cli/ui_manager.py` (cambio local en el panel de inicio y la opción `o` de `main`, en partes
+      distintas). Red de seguridad, a pedido del usuario: copia de las cuatro DBs y de `flight_sessions.json`, el
+      esquema de cada DB, parches del índice y del resto, huellas de cada archivo, y un commit temporal local
+      (`702363e`). Después del cambio de rama se aplicaron los dos parches sin conflictos y se comprobó: mismo `git
+      status`, 13 de 14 archivos idénticos byte a byte, `cli/ui_manager.py` = `main` + el cambio local idéntico, los 36
+      sueltos iguales, compila. El usuario abrió `trading` y salió: **el esquema de las cuatro DBs no cambió** (`PRAGMA
+      table_info` de todas las tablas, igual antes y después), integridad ok, mismas cantidades, `order_plan` vacía, sin
+      errores nuevos en `cli_errors.log`, export de velas normal. Luego, a pedido del usuario, se borró todo lo de estos
+      pasos (la carpeta de seguridad y el commit temporal: `feat/ctrl-j-p0-fib-bias-trades` volvió a `50842e3`); quedan
+      solo los respaldos de T73. Desde ahora `main` está abierta en el checkout principal: la rama ya no puede adelantar
+      `main` con `git fetch . HEAD:main`.
 - [ ] T74. 🖐 Excepción de `CLAUDE.md` (§9 del documento, limitada a la cuenta demo). (RF-63)
       Hecho cuando: el usuario aprueba el texto y se comitea.
 - [ ] T74b. 🖐 Demo en una sesión de prueba con el programa automático simulado: el plan calculado y mostrado sin
