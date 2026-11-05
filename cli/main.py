@@ -3235,16 +3235,33 @@ def log_p2_models_on_save(trade_id):
 
 def active_account():
     """Spec 003 (T41): la clave y el archivo de la DB de la cuenta del diario activa (la Flight Session elegida, o la
-    cuenta "001" por defecto, como `get_active_engine`)."""
+    entrada "001" por defecto, como `get_active_engine`). La clave sale de `REAL_ACCOUNTS` por el archivo de la DB, que
+    es la identidad de la cuenta: en una instalación nueva, `get_active_engine` crea la entrada "001" con la DB de oro,
+    que `REAL_ACCOUNTS` tiene como "000" (T74b). Una DB que no está en `REAL_ACCOUNTS` (una sesión de prueba) se queda
+    con la clave de su sesión, y sus planes nunca se envían (`test_session`)."""
+    from config.auto_resolution import REAL_ACCOUNTS
     if ACTIVE_SESSION is not None:
-        return ACTIVE_SESSION["id"], ACTIVE_SESSION["db_name"]
-    sessions = FlightSessionManager.load_sessions()
-    return "001", sessions.get("001", {}).get("db_name", "flight_account_001_xauusd.db")
+        key, db_name = ACTIVE_SESSION["id"], ACTIVE_SESSION["db_name"]
+    else:
+        key = "001"
+        db_name = FlightSessionManager.load_sessions().get("001", {}).get("db_name", "flight_account_001_xauusd.db")
+    return next((k for k, name in REAL_ACCOUNTS.items() if name == db_name), key), db_name
+
+
+def _plan_number_text(value):
+    """Un precio o una cantidad del plan sin los ceros de más de la DB (`4060.00000000` → `4060.00`): al menos dos
+    decimales, y los que tenga el valor (T74b)."""
+    if value is None:
+        return "—"
+    text = f"{Decimal(str(value)).normalize():f}"
+    whole, _, decimals = text.partition(".")
+    return f"{whole}.{decimals.ljust(2, '0')}"
 
 
 def render_order_plan(outcome):
     """Spec 003 (T41): el plan de orden en un panel. Nunca muestra el P0 sistemático ni los registros en paralelo
     (INV-4)."""
+    n = _plan_number_text
     if outcome.reason is None:
         status = "[green]ready[/green]" if outcome.mode != "suggest" else "[green]ok[/green]"
     else:
@@ -3252,11 +3269,13 @@ def render_order_plan(outcome):
                                                                    else "")
     lines = [f"Mode: [bold]{outcome.mode}[/bold]   Plan: {outcome.plan_number}   {status}"]
     if outcome.direction and outcome.entry is not None:
-        lines.append(f"{(outcome.symbol or '')} {outcome.direction.upper()}  entry {outcome.entry}  stop {outcome.stop}")
+        lines.append(f"{(outcome.symbol or '')} {outcome.direction.upper()}  entry {n(outcome.entry)}  "
+                     f"stop {n(outcome.stop)}")
     if outcome.tp_a is not None:
-        lines.append(f"Half A target {outcome.tp_a}   Half B target {outcome.tp_b}   risk unit {outcome.unit}")
+        lines.append(f"Half A target {n(outcome.tp_a)}   Half B target {n(outcome.tp_b)}   risk unit {n(outcome.unit)}")
     if outcome.volume_total is not None:
-        lines.append(f"Size {outcome.volume_total} lots ({outcome.volume_half} per half), balance {outcome.balance}")
+        lines.append(f"Size {n(outcome.volume_total)} lots ({n(outcome.volume_half)} per half), "
+                     f"balance {n(outcome.balance)}")
     console.print(Panel("\n".join(lines), title="Order plan (spec 003)", border_style="cyan"))
 
 

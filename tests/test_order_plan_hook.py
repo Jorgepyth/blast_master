@@ -5,6 +5,7 @@ RF-18, INV-1, INV-2).
 El motor se reemplaza: estos tests miran qué hace el CLI en cada modo, no las reglas (ver
 `tests/test_execution_engine_plan.py`).
 """
+import re
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -200,3 +201,31 @@ def test_a_final_reason_ends_the_screen(mock_select, screen):
 
 def test_the_anxiety_choices_are_one_to_five():
     assert [c.value for c in cli.ANXIETY_CHOICES] == [1, 2, 3, 4, 5]
+
+
+# --- T74b: la clave de la cuenta y los decimales del panel ------------------------------------------------------------
+
+@pytest.mark.parametrize("session, sessions, expected", [
+    (None, {"001": {"db_name": "flight_account_001_xauusd.db"}}, ("000", "flight_account_001_xauusd.db")),  # nueva
+    (None, {"001": {"db_name": "flight_account_000_us500.db"}}, ("001", "flight_account_000_us500.db")),    # la real
+    ({"id": "000", "db_name": "flight_account_001_xauusd.db"}, {}, ("000", "flight_account_001_xauusd.db")),
+    ({"id": "009", "db_name": "flight_account_009_prueba.db"}, {}, ("009", "flight_account_009_prueba.db")),
+])
+def test_the_account_key_comes_from_the_database(monkeypatch, session, sessions, expected):
+    """En una instalación nueva la entrada "001" apunta a la DB de oro, que en `REAL_ACCOUNTS` es "000": la clave sale
+    del archivo. Una sesión de prueba se queda con su clave (sus planes son `test_session`)."""
+    monkeypatch.setattr(cli, "ACTIVE_SESSION", session)
+    monkeypatch.setattr(cli.FlightSessionManager, "load_sessions", staticmethod(lambda: sessions))
+    monkeypatch.setattr("config.auto_resolution.REAL_ACCOUNTS", {"000": "flight_account_001_xauusd.db",
+                                                                 "001": "flight_account_000_us500.db"})
+    assert cli.active_account() == expected
+
+
+def test_the_plan_panel_prints_prices_without_the_database_zeros():
+    plan = replace(outcome("suggest", "suggest_mode"), entry=Decimal("4095.99000000"), stop=Decimal("4060.00000000"),
+                   tp_a=Decimal("4131.98000000"), unit=Decimal("35.99000000"), volume_total=Decimal("0.02000000"))
+    with cli.console.capture() as captured:
+        cli.render_order_plan(plan)
+    text = captured.get()
+    assert "entry 4095.99  stop 4060.00" in text and "risk unit 35.99" in text and "Size 0.02 lots" in text
+    assert not re.search(r"\.\d{3,}", text)           # ningún valor con los 8 decimales de la DB
