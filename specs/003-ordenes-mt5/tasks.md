@@ -28,8 +28,8 @@
 
 ## Estado y pendientes (actualizado 2026-11-02, para seguir en otra sesión)
 
-- **Hecho:** T1 a T74 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
-  revisión externa del 2026-11-01 (sección K2). **Etapa 0 completa el 2026-11-04** (`SPREAD_MAX_PRICE` agregado al `.env` con la aprobación del usuario; `stage0_missing` no encuentra nada). **Sigue:** T74b (la demo en una sesión de prueba); de T74b en adelante son
+- **Hecho:** T1 a T74b y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
+  revisión externa del 2026-11-01 (sección K2). **Etapa 0 completa el 2026-11-04** (`SPREAD_MAX_PRICE` agregado al `.env` con la aprobación del usuario; `stage0_missing` no encuentra nada). **Sigue:** T75 (validación final); de T75 en adelante son
   🖐 (MetaTrader abierto y el usuario presente).
 - **MetaTrader:** el programa (`mt5/BlastMasterExecutor.mq5`) se instala y compila con `python -m tools.ea_deploy`
   (T58). Un programa ya puesto en un gráfico sigue con la versión vieja hasta quitarlo y volver a ponerlo. En la demo
@@ -1341,7 +1341,7 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       enviar, la colocación apagada en la demo hasta T76, `MetaTrader5` fuera de `requirements.txt`, la cuenta real
       fuera); el párrafo del reloj de las velas sigue igual. El backup pasa a 7 artefactos (`execution.tar.gz`, T57), y
       la línea "Idea pendiente ... spec 003, sin empezar" se reemplaza por un puntero al estado de la spec.
-- [ ] T74b. 🖐 Demo en una sesión de prueba con el programa automático simulado: el plan calculado y mostrado sin
+- [x] T74b. 🖐 Demo en una sesión de prueba con el programa automático simulado: el plan calculado y mostrado sin
       envío, y la verificación de estado al abrir blast_master. (Criterios de finalización de la spec; NFR-3)
       Se puede hacer en cualquier momento antes de T75, en una copia descartable del repo con su propio `.data/`
       vacío (nunca en `WT` ni con las DBs reales), con la carpeta del canal en una carpeta temporal y el programa
@@ -1349,6 +1349,21 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       Hecho cuando: el usuario vio en su terminal el panel del plan de un análisis guardado en `suggest`, con su
       motivo, y el estado al abrir con una orden simulada; lo que quiera cambiar queda anotado como tarea; la copia se
       borra.
+      **Hecho 2026-11-05:** Demo con el usuario en una copia descartable del repo (`git archive` de HEAD en
+      `~/blast_master_demo_t74b`), con su propio `.data/` vacío (solo el `status.json` del reloj de XAUUSD), su `.env`
+      (`EXECUTION_MODE=suggest`, `AUTO_EXPORT=false`, canal, export y legacy dentro de la copia, cuenta demo ficticia
+      1234544, y los valores reales de comisión, spread y horarios; sin claves de Notion ni secretos) y el programa
+      simulado de `tests/fakes/fake_ea.py` escribiendo el estado de XAUUSD cada 2 s y respondiendo los pedidos. **Primer
+      intento (2026-11-04):** el panel salió `no order: test_session` y el plan 1000002, porque en una instalación nueva
+      `get_active_engine` crea la entrada "001" con la DB de oro, que `REAL_ACCOUNTS` tiene como "000"; y los precios
+      salían con 8 decimales. **Las dos cosas, aprobadas por el usuario como cambios, quedaron arregladas en
+      `4159df2`:** la clave de `active_account()` sale de `REAL_ACCOUNTS` por el archivo de la DB (sin cambios en la
+      instalación del usuario; una sesión de prueba conserva su clave) y el panel muestra los valores sin los ceros de
+      la DB (2 tests nuevos). **Segundo intento (2026-11-05), instalación desde cero de verdad** (sin
+      `flight_sessions.json` ni activos; el usuario cargó XAUUSDT.P desde Configuration): el usuario vio el panel del
+      plan con `Mode: suggest`, `no order: suggest_mode`, plan 1 de la cuenta 000, compra a 4124.27, stop 4090.00,
+      objetivos 4158.54 / 4180.00, unidad 34.27, 0.02 lotes (0.01 por mitad); con `placed` y `filled` simulados, al
+      volver a abrir vio antes del menú `000 XAUUSD 607b2c0a plan 1: order filled`. Simulador apagado y copia borrada.
 
 ## N. Validación
 
