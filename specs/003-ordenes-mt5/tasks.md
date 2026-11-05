@@ -29,7 +29,7 @@
 ## Estado y pendientes (actualizado 2026-11-02, para seguir en otra sesión)
 
 - **Hecho:** T1 a T73b y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
-  revisión externa del 2026-11-01 (sección K2). **Sigue:** `SPREAD_MAX_PRICE` en el `.env` y T74 (excepción de `CLAUDE.md`); de T74 en adelante son
+  revisión externa del 2026-11-01 (sección K2). **Etapa 0 completa el 2026-11-04** (`SPREAD_MAX_PRICE` agregado al `.env` con la aprobación del usuario; `stage0_missing` no encuentra nada). **Sigue:** T74 (excepción de `CLAUDE.md`); de T74 en adelante son
   🖐 (MetaTrader abierto y el usuario presente).
 - **MetaTrader:** el programa (`mt5/BlastMasterExecutor.mq5`) se instala y compila con `python -m tools.ea_deploy`
   (T58). Un programa ya puesto en un gráfico sigue con la versión vieja hasta quitarlo y volver a ponerlo. En la demo
