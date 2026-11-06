@@ -1381,6 +1381,26 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       `core/math_engine.py`, `cli/schemas/audit_tactical.py`, `core/edge_analysis.py` ni `requirements.txt`; lo demás de
       los archivos compartidos solo agrega. SUITE: `2228 passed, 3 skipped, 511 warnings in 162.49s`; `.data/` no existe
       antes ni después.
+- [ ] T76a. 🖐 Ningún evento del programa se pierde (A1 de la auditoría externa del 2026-11-06). (RF-37, RF-24, RF-25)
+      Un evento que no se pudo escribir se reintenta cada segundo (cola en memoria); las entradas y los cierres del
+      programa llevan el identificador fijo `ea-deal-<transacción>` y la hora de su transacción, y el programa vuelve a
+      anunciar los que falten, también los de motivo `expert`, después de un reinicio; `placed`, `rejected` y
+      `sl_to_entry` llevan también un identificador fijo. Un `filled` cuya transacción todavía no está en el historial
+      se espera, no sale sin precio.
+      Hecho cuando: en el probador, con fallas de escritura simuladas, todos los eventos llegan una sola vez, y un
+      evento anunciado dos veces entra una sola vez en blast_master.
+- [ ] T76b. 🖐 Sin velas no hay orden: `touch_unknown` (M1). (RF-6, RF-28)
+      Si `CopyRates` falla, no devuelve velas o no llega hasta ahora, el programa no coloca y deja `not_placed` con
+      `touch_unknown`, en lugar de revisar solo el precio actual.
+      Hecho cuando: en el probador, con las velas anuladas a propósito, la orden queda `touch_unknown`.
+- [ ] T76c. 🖐 Apagado de emergencia como parámetro del programa (M2). (RF-53)
+      Entrada `InpKillSwitch` que `BmCheckOrder` revisa junto con el archivo bandera; se corrige la frase de RF-53 y la
+      fila de `validation.md`.
+      Hecho cuando: en el probador, con la entrada encendida y sin bandera, la orden queda `kill_switch`.
+- [ ] T76d. 🖐 El programa revisa duplicados por análisis, no por plan (M3). (RF-27)
+      Antes de colocar, mira las órdenes ya procesadas (`processing\`) con el mismo `trade_id` y aplica la comprobación
+      de posiciones y transacciones a los números mágicos de todos sus planes.
+      Hecho cuando: en el probador, dos planes del mismo análisis: el segundo queda `already_processed`.
 - [ ] T76. 🖐 Las 10 pruebas a propósito de la Etapa 2, en la cuenta demo y con el usuario presente (RF-59; criterios
       de finalización de la spec): apagado de emergencia, reinicio de MetaTrader con una operación abierta, orden
       duplicada, rechazo del broker, mitad sola, `breakeven_missed`, posición ajena en la cuenta, cambio de cuenta en
