@@ -1560,6 +1560,11 @@ def orders_review_plan(plan_number, matches, note=None):
     plans = {p["plan_number"] for rows in read_accounts(REAL_ACCOUNTS).values() for p in rows.plans}
     if plan_number not in plans:
         return False, f"[danger]Plan {plan_number} is not in the real accounts.[/danger]"
+    from tools.execution_engine import plans_reviewed_in_a_row
+    from tools.execution_store import read_control_log
+    if matches and plan_number in plans_reviewed_in_a_row(read_control_log()):
+        return True, (f"Plan {plan_number} was already reviewed: it is not counted again. Check the plan number "
+                      "(the whole number of the status line, e.g. 2000001; the first group is the account).")
     append_control(CONTROL_PLAN_REVIEW, at=_now_gt(), plan_number=plan_number, matches=matches, note=note)
     return True, f"Plan {plan_number} reviewed: {'matches' if matches else 'differs'}."
 

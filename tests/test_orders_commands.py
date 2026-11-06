@@ -201,3 +201,11 @@ def test_review_from_the_orders_menu(plan_saved, monkeypatch):
         select.return_value.execute.side_effect = ["review", False, "back"]
         cli.flow_orders_menu()
     assert reviews(plan_saved) == [(1000001, False, "the stop was 1 point off")]
+
+
+def test_a_plan_reviewed_twice_counts_once(run, plan_saved):
+    """2026-11-06: el operador anotó dos veces el mismo plan y la Etapa 1 contaba 2. La segunda no se anota ni suma."""
+    assert run("review-plan", "1000001", "--matches").exit_code == 0
+    again = run("review-plan", "1000001", "--matches")
+    assert again.exit_code == 0 and "already reviewed: it is not counted again" in again.output
+    assert reviews(plan_saved) == [(1000001, True, None)]

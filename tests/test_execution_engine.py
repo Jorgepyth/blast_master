@@ -200,16 +200,20 @@ def test_stage_0_needs_the_two_documents(tmp_path):
         "docs/preregistro-ordenes-demo.md", "RF-58 addendum in docs/p0-reglas-opcion2.md"]
 
 
-def review(matches):
-    return {"kind": "plan_review", "matches": matches}
+def review(matches, plan=1000001):
+    return {"kind": "plan_review", "plan_number": plan, "matches": matches}
+
+
+def reviews(matches, plans):
+    return [review(matches, 1000000 + n) for n in plans]
 
 
 def test_ten_reviews_in_a_row():
-    assert reviewed_plans_in_a_row([review(True)] * 10) == 10
+    assert reviewed_plans_in_a_row(reviews(True, range(1, 11))) == 10
 
 
 def test_a_difference_restarts_the_count():
-    assert reviewed_plans_in_a_row([review(True)] * 6 + [review(False)] + [review(True)] * 4) == 4
+    assert reviewed_plans_in_a_row(reviews(True, range(1, 7)) + [review(False, 1000007)] + reviews(True, range(8, 12))) == 4
     assert reviewed_plans_in_a_row([{"kind": "kill_switch"}, review(True)]) == 1
 
 
@@ -240,3 +244,13 @@ def test_current_stage_shows_what_stage_0_is_missing(tmp_path):
     stage = current_stage(str(tmp_path / "data"), cfg=load_execution_config({}), repo_root=repo(tmp_path),
                           symbol_map=SYMBOLS, real_accounts={})
     assert stage.stage == 0 and stage.criteria[0].detail.startswith("missing: COMMISSION_PER_LOT US500, SPREAD_MAX_PRICE US500")
+
+
+
+def test_the_stage_1_count_is_of_distinct_plans():
+    """D32: 10 planes distintos seguidos. Anotar otra vez un plan no suma; una diferencia vuelve a cero."""
+    from tools.execution_engine import reviewed_plans_in_a_row
+    review = lambda plan, ok=True: {"kind": "plan_review", "plan_number": plan, "matches": ok}  # noqa: E731
+    assert reviewed_plans_in_a_row([review(1), review(1)]) == 1
+    assert reviewed_plans_in_a_row([review(1), review(2000001), review(1), review(1000001)]) == 3
+    assert reviewed_plans_in_a_row([review(1), review(2), review(3, ok=False), review(4)]) == 1

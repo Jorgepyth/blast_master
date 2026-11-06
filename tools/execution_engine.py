@@ -77,7 +77,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Tuple, Set
 
 from sqlalchemy.orm import Session
 
@@ -818,13 +818,19 @@ def stage0_missing(cfg: ExecutionConfig, *, repo_root: str = ROOT_DIR,
     return missing
 
 
-def reviewed_plans_in_a_row(entries: Sequence[Mapping[str, Any]]) -> int:
-    """Los planes revisados a mano sin diferencias, seguidos, desde el último que difirió (Etapa 1)."""
-    count = 0
+def plans_reviewed_in_a_row(entries: Sequence[Mapping[str, Any]]) -> Set[int]:
+    """Los planes distintos revisados a mano sin diferencias desde el último que difirió (Etapa 1, D32). Anotar otra vez
+    un plan que ya está no lo suma: el 2026-11-06 el operador anotó dos veces el mismo plan y el conteo daba 2."""
+    plans: Set[int] = set()
     for entry in entries:
         if entry["kind"] == CONTROL_PLAN_REVIEW:
-            count = count + 1 if entry.get("matches") else 0
-    return count
+            plans = plans | {entry.get("plan_number")} if entry.get("matches") else set()
+    return plans
+
+
+def reviewed_plans_in_a_row(entries: Sequence[Mapping[str, Any]]) -> int:
+    """Cuántos planes distintos van revisados sin diferencias, seguidos (Etapa 1)."""
+    return len(plans_reviewed_in_a_row(entries))
 
 
 def reconciled_orders_without_diff(rows: Mapping[str, Any]) -> int:
