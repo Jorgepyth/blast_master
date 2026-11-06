@@ -31,6 +31,7 @@
 - **Hecho:** T1 a T75 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
   revisión externa del 2026-11-01 (sección K2). **Etapa 0 completa el 2026-11-04** (`SPREAD_MAX_PRICE` agregado al `.env` con la aprobación del usuario; `stage0_missing` no encuentra nada). **Sigue:** T76 (las 10 pruebas de la Etapa 2 en la demo, la última tarea); de T76 en adelante son
   🖐 (MetaTrader abierto y el usuario presente).
+- **Balance de la demo: 20,000 USD (decisión del usuario del 2026-11-05).** Con el 1% y dos mitades de al menos el lote mínimo, la demo de 1,700 dejaba sin orden casi todo el oro: el tamaño mínimo arriesga una mediana de 79 USD en XAUUSD, 61 en USTEC, 28 en BTCUSD y 8 en US500 (90 análisis con dirección desde mayo). Con 20,000 entran los 90; con 5,000, 37 (5 de 49 de oro). Los criterios de la validación están en unidades de riesgo y porcentajes, así que no dependen del balance. Cómo operar una cuenta real más chica (más riesgo, una sola posición u operar solo lo que cabe) es de la spec de la cuenta real (D24). Cambia `DEMO_ACCOUNT_LOGIN` si la demo es una cuenta nueva.
 - **MetaTrader:** el programa (`mt5/BlastMasterExecutor.mq5`) se instala y compila con `python -m tools.ea_deploy`
   (T58). Un programa ya puesto en un gráfico sigue con la versión vieja hasta quitarlo y volver a ponerlo. En la demo
   corre una sola copia, en el gráfico de XAUUSD (las de otros gráficos no arrancan por el candado, T59); las órdenes
