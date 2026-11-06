@@ -282,7 +282,9 @@ void BmPlace(const string dir, const BmOrder &order, const bool attach, const bo
         }
       ulong position = 0;
       double price = 0, volume = 0;
-      if(BmSelectDeal(deal[h]))
+      bool have_deal = BmSelectDeal(deal[h]);
+      datetime deal_time = have_deal ? (datetime)(HistoryDealGetInteger(deal[h], DEAL_TIME) - BmServerOffsetSeconds()) : 0;
+      if(have_deal)
         {
          position = (ulong)HistoryDealGetInteger(deal[h], DEAL_POSITION_ID);
          price = HistoryDealGetDouble(deal[h], DEAL_PRICE);
@@ -307,10 +309,16 @@ void BmPlace(const string dir, const BmOrder &order, const bool attach, const bo
          BmAdd(extra, "tp", BmPrice(order.symbol, PositionGetDouble(POSITION_TP)));
         }
       BmAdd(extra, "deal_reason", "expert");
-      BmEmit(dir, "filled", order.plan_number, half, extra);
-      PrintFormat("BlastMasterExecutor: plan %I64d half %s filled: %s %s at %s, stop %s, target %s",
-                  order.plan_number, half, order.side, BmGet(extra, "volume"), BmGet(extra, "price"),
-                  BmGet(extra, "sl"), BmGet(extra, "tp"));
+      if(have_deal)
+        {
+         BmEmitUid(dir, deal_time, "ea-deal-" + IntegerToString((long)deal[h]), "filled", order.plan_number, half, extra);
+         PrintFormat("BlastMasterExecutor: plan %I64d half %s filled: %s %s at %s, stop %s, target %s",
+                     order.plan_number, half, order.side, BmGet(extra, "volume"), BmGet(extra, "price"),
+                     BmGet(extra, "sl"), BmGet(extra, "tp"));
+        }
+      else                                    // sin la transaccion no hay precio: la revision de cada segundo lo anuncia
+         PrintFormat("BlastMasterExecutor: plan %I64d half %s filled, waiting for its deal in the history",
+                     order.plan_number, half);
       if(half_code != BM_HALF_A || position == 0 || MathAbs(price - asked[h]) < half_tick ||
          !PositionSelectByTicket(position) || PositionGetDouble(POSITION_TP) == 0)
          continue;
@@ -379,7 +387,7 @@ bool BmSetProtection(const ulong ticket, const string symbol, const long magic, 
 //+------------------------------------------------------------------+
 //| Cierra a mercado una posicion propia (ya seleccionada).           |
 //+------------------------------------------------------------------+
-bool BmClosePosition(const ulong ticket, MqlTradeResult &result)
+bool BmClosePosition(const ulong ticket, const string kind, MqlTradeResult &result)
   {
    string symbol = PositionGetString(POSITION_SYMBOL);
    bool buy = PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY;
@@ -396,7 +404,7 @@ bool BmClosePosition(const ulong ticket, MqlTradeResult &result)
    request.price = buy ? tick.bid : tick.ask;
    request.type_filling = BmFilling(symbol);
    request.magic = PositionGetInteger(POSITION_MAGIC);
-   request.comment = "bm protection_failed";
+   request.comment = "bm " + kind;               // la revision de cada segundo lo lee si el evento se pierde (T76a)
    return(OrderSend(request, result) &&
           (result.retcode == TRADE_RETCODE_DONE || result.retcode == TRADE_RETCODE_DONE_PARTIAL));
   }
@@ -412,7 +420,7 @@ bool BmCloseWithEvent(const string dir, const ulong ticket, const long plan, con
   {
    string symbol = PositionGetString(POSITION_SYMBOL);
    MqlTradeResult closed;
-   if(!BmClosePosition(ticket, closed))
+   if(!BmClosePosition(ticket, kind, closed))
      {
       ulong now = GetTickCount64();
       if(g_bm_guard_problem_ms == 0 || now - g_bm_guard_problem_ms >= 60000)
@@ -424,23 +432,25 @@ bool BmCloseWithEvent(const string dir, const ulong ticket, const long plan, con
         }
       return(false);
      }
+   if(!BmSelectDeal(closed.deal))               // sin la transaccion no hay precio: la revision de cada segundo lo anuncia
+     {
+      PrintFormat("BlastMasterExecutor: plan %I64d half %s closed (%s), waiting for its deal in the history", plan,
+                  BmHalfName(half_code), kind);
+      return(true);
+     }
    BmFields extra;
    BmFieldsReset(extra);
    BmAdd(extra, "ticket", IntegerToString((long)ticket));
-   if(BmSelectDeal(closed.deal))
-     {
-      BmAdd(extra, "deal", IntegerToString((long)closed.deal));
-      BmAdd(extra, "price", BmPrice(symbol, HistoryDealGetDouble(closed.deal, DEAL_PRICE)));
-      BmAdd(extra, "volume", BmNum(HistoryDealGetDouble(closed.deal, DEAL_VOLUME), 8));
-      BmAdd(extra, "profit", DoubleToString(HistoryDealGetDouble(closed.deal, DEAL_PROFIT), 2));
-      BmAdd(extra, "commission", DoubleToString(HistoryDealGetDouble(closed.deal, DEAL_COMMISSION), 2));
-      BmAdd(extra, "swap", DoubleToString(HistoryDealGetDouble(closed.deal, DEAL_SWAP), 2));
-     }
-   else
-      BmAdd(extra, "deal", IntegerToString((long)closed.deal) + " not in the history yet");
+   BmAdd(extra, "deal", IntegerToString((long)closed.deal));
+   BmAdd(extra, "price", BmPrice(symbol, HistoryDealGetDouble(closed.deal, DEAL_PRICE)));
+   BmAdd(extra, "volume", BmNum(HistoryDealGetDouble(closed.deal, DEAL_VOLUME), 8));
+   BmAdd(extra, "profit", DoubleToString(HistoryDealGetDouble(closed.deal, DEAL_PROFIT), 2));
+   BmAdd(extra, "commission", DoubleToString(HistoryDealGetDouble(closed.deal, DEAL_COMMISSION), 2));
+   BmAdd(extra, "swap", DoubleToString(HistoryDealGetDouble(closed.deal, DEAL_SWAP), 2));
    BmAdd(extra, "deal_reason", "expert");
    BmAdd(extra, "detail", detail);
-   BmEmit(dir, kind, plan, BmHalfName(half_code), extra);
+   datetime at = (datetime)(HistoryDealGetInteger(closed.deal, DEAL_TIME) - BmServerOffsetSeconds());
+   BmEmitUid(dir, at, "ea-deal-" + IntegerToString((long)closed.deal), kind, plan, BmHalfName(half_code), extra);
    PrintFormat("BlastMasterExecutor: plan %I64d half %s closed at %s: %s (%s)", plan, BmHalfName(half_code),
                BmGet(extra, "price"), kind, detail);
    return(true);
@@ -653,51 +663,17 @@ void BmManageHalfB(const string dir, const int delay_s)
   }
 
 //+------------------------------------------------------------------+
-//| Lo ya anunciado con uid fijo (cierres y cambios a mano). Se arma  |
-//| al arrancar desde events\ (BmLoadReported): asi un reinicio no    |
-//| vuelve a escribir lo mismo, y aunque lo escribiera, blast_master  |
-//| descarta el uid repetido.                                         |
-//+------------------------------------------------------------------+
-string g_bm_reported[];
-int    g_bm_reported_count = 0;
-
-bool BmWasReported(const string uid)
-  {
-   for(int i = 0; i < g_bm_reported_count; i++)
-      if(g_bm_reported[i] == uid)
-         return(true);
-   return(false);
-  }
-
-void BmMarkReported(const string uid)
-  {
-   ArrayResize(g_bm_reported, g_bm_reported_count + 1);
-   g_bm_reported[g_bm_reported_count++] = uid;
-  }
-
-void BmLoadReported(const string dir)
-  {
-   g_bm_reported_count = 0;
-   ArrayResize(g_bm_reported, 0);
-   string found[];
-   string prefixes[2] = {"ea-deal-", "ea-mod-"};
-   for(int p = 0; p < 2; p++)
-     {
-      int n = BmLoggedUids(dir, prefixes[p], found);
-      for(int i = 0; i < n; i++)
-         if(!BmWasReported(found[i]))
-            BmMarkReported(found[i]);
-     }
-  }
-
-//+------------------------------------------------------------------+
-//| Cada segundo: los cierres de posiciones propias que no hizo el    |
-//| programa, de los ultimos 30 dias del historial, cada uno una vez  |
-//| (uid ea-deal-<transaccion>, con la hora de la transaccion; RF-37, |
-//| RF-43). Por el stop: stop; por el objetivo: first_target (A) o    |
-//| final_target (B); por falta de margen: stop_out; a mano o por     |
-//| otro motivo: manual_intervention con action=close. Los cierres    |
-//| que hace el programa ya dejaron su evento al hacerlos.            |
+//| Cada segundo: las transacciones propias de los ultimos 30 dias    |
+//| del historial que todavia no se anunciaron, cada una una vez, con |
+//| su uid ea-deal-<transaccion> y la hora de la transaccion (RF-37,  |
+//| RF-43; T76a). Entradas: filled. Cierres: por el stop, stop; por   |
+//| el objetivo, first_target (A) o final_target (B); por falta de    |
+//| margen, stop_out; a mano o por otro motivo, manual_intervention   |
+//| con action=close; los que hizo el programa (motivo expert), el    |
+//| que dice su comentario (protection_failed o breakeven_missed).    |
+//| Lo que el programa ya anuncio al hacerlo no se repite; lo que se  |
+//| perdio (cola vaciada por un reinicio) vuelve a salir de aca, y    |
+//| blast_master descarta el repetido por su uid.                     |
 //+------------------------------------------------------------------+
 void BmReportCloses(const string dir)
   {
@@ -716,20 +692,38 @@ void BmReportCloses(const string dir)
          continue;
       long entry = HistoryDealGetInteger(deal, DEAL_ENTRY);
       long reason = HistoryDealGetInteger(deal, DEAL_REASON);
-      if((entry != DEAL_ENTRY_OUT && entry != DEAL_ENTRY_OUT_BY) || reason == DEAL_REASON_EXPERT)
+      bool opening = entry == DEAL_ENTRY_IN;
+      if(!opening && entry != DEAL_ENTRY_OUT && entry != DEAL_ENTRY_OUT_BY)
          continue;
       string uid = "ea-deal-" + IntegerToString((long)deal);
       if(BmWasReported(uid))
          continue;
       string kind = "manual_intervention";
-      if(reason == DEAL_REASON_SL)
-         kind = "stop";
+      string detail = "";
+      if(opening)
+         kind = "filled";
       else
-         if(reason == DEAL_REASON_TP)
-            kind = half_code == BM_HALF_A ? "first_target" : "final_target";
+         if(reason == DEAL_REASON_EXPERT)
+           {
+            string comment = HistoryDealGetString(deal, DEAL_COMMENT);
+            if(StringFind(comment, "bm protection_failed") == 0)
+               kind = "protection_failed";
+            else
+               if(StringFind(comment, "bm breakeven_missed") == 0)
+                  kind = "breakeven_missed";
+               else
+                  continue;                   // un cierre del programa sin su comentario: no se sabe cual fue
+            detail = "announced again from the history";
+           }
          else
-            if(reason == DEAL_REASON_SO || reason == DEAL_REASON_VMARGIN)
-               kind = "stop_out";
+            if(reason == DEAL_REASON_SL)
+               kind = "stop";
+            else
+               if(reason == DEAL_REASON_TP)
+                  kind = half_code == BM_HALF_A ? "first_target" : "final_target";
+               else
+                  if(reason == DEAL_REASON_SO || reason == DEAL_REASON_VMARGIN)
+                     kind = "stop_out";
       string symbol = HistoryDealGetString(deal, DEAL_SYMBOL);
       BmFields extra;
       BmFieldsReset(extra);
@@ -739,16 +733,18 @@ void BmReportCloses(const string dir)
       BmAdd(extra, "deal", IntegerToString((long)deal));
       BmAdd(extra, "price", BmPrice(symbol, HistoryDealGetDouble(deal, DEAL_PRICE)));
       BmAdd(extra, "volume", BmNum(HistoryDealGetDouble(deal, DEAL_VOLUME), 8));
-      BmAdd(extra, "profit", DoubleToString(HistoryDealGetDouble(deal, DEAL_PROFIT), 2));
+      if(!opening)
+         BmAdd(extra, "profit", DoubleToString(HistoryDealGetDouble(deal, DEAL_PROFIT), 2));
       BmAdd(extra, "commission", DoubleToString(HistoryDealGetDouble(deal, DEAL_COMMISSION), 2));
-      BmAdd(extra, "swap", DoubleToString(HistoryDealGetDouble(deal, DEAL_SWAP), 2));
+      if(!opening)
+         BmAdd(extra, "swap", DoubleToString(HistoryDealGetDouble(deal, DEAL_SWAP), 2));
       BmAdd(extra, "deal_reason", BmDealReasonText(reason));
+      if(detail != "" || opening)
+         BmAdd(extra, "detail", opening ? "announced again from the history" : detail);
       datetime at = (datetime)(HistoryDealGetInteger(deal, DEAL_TIME) - offset);
-      if(!BmEmitUid(dir, at, uid, kind, plan, BmHalfName(half_code), extra))
-         continue;                            // la vuelta siguiente lo vuelve a intentar
-      BmMarkReported(uid);
-      PrintFormat("BlastMasterExecutor: plan %I64d half %s closed by %s at %s: %s", plan, BmHalfName(half_code),
-                  BmDealReasonText(reason), BmGet(extra, "price"), kind);
+      BmEmitUid(dir, at, uid, kind, plan, BmHalfName(half_code), extra);
+      PrintFormat("BlastMasterExecutor: plan %I64d half %s deal %I64u announced from the history: %s", plan,
+                  BmHalfName(half_code), deal, kind);
      }
   }
 
@@ -805,9 +801,7 @@ void BmReportManualChanges(const string dir)
       BmAdd(extra, "ticket", IntegerToString((long)ticket));
       BmAdd(extra, "sl", BmPrice(symbol, sl));
       BmAdd(extra, "tp", BmPrice(symbol, tp));
-      if(!BmEmitUid(dir, 0, uid, "manual_intervention", plan, BmHalfName(half_code), extra))
-         continue;
-      BmMarkReported(uid);
+      BmEmitUid(dir, 0, uid, "manual_intervention", plan, BmHalfName(half_code), extra);
       PrintFormat("BlastMasterExecutor: plan %I64d half %s: stop %s / target %s were not set by the program "
                   "(manual_intervention, RF-43)", plan, BmHalfName(half_code), BmPrice(symbol, sl), BmPrice(symbol, tp));
      }

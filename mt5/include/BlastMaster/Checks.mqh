@@ -14,6 +14,8 @@
 #include "Requests.mqh"
 
 const string BM_KILL_SWITCH_FILE = "kill_switch.flag";
+const int    BM_CANDLES_MAX_STALE_S = 600;     // T76b: con el mercado abierto, la ultima vela de 1 minuto no es mas vieja
+bool         g_bm_tester_no_candles = false;   // solo probador (T76b): las velas no estan
 
 //+------------------------------------------------------------------+
 //| Una orden leida: los datos que usan las verificaciones y la       |
@@ -197,13 +199,31 @@ bool BmPlanAlreadyTraded(const BmOrder &order, const long offset, string &detail
 //+------------------------------------------------------------------+
 //| Si el precio toco un nivel entre el ancla y ahora, con las velas  |
 //| de 1 minuto propias y el precio actual (RF-6, RF-28). En una      |
-//| compra la validacion esta arriba; en una venta, abajo.            |
+//| compra la validacion esta arriba; en una venta, abajo. Sin velas, |
+//| o con la ultima muy vieja, unknown = true (touch_unknown, T76b).  |
 //+------------------------------------------------------------------+
-bool BmLevelTouched(const BmOrder &order, const long offset, const MqlTick &tick, string &detail)
+bool BmLevelTouched(const BmOrder &order, const long offset, const MqlTick &tick, string &detail, bool &unknown)
   {
+   unknown = false;
    double high = MathMax(tick.bid, tick.ask), low = MathMin(tick.bid, tick.ask);
    MqlRates rates[];
    int count = CopyRates(order.symbol, PERIOD_M1, (datetime)(order.anchor_utc + offset), TimeTradeServer(), rates);
+   int error = GetLastError();
+   if(g_bm_tester_no_candles)                 // solo probador (T76b): como si el historial no estuviera sincronizado
+      count = -1;
+   if(count <= 0)                              // sin velas no se sabe si el precio toco un nivel: no se coloca
+     {
+      unknown = true;
+      detail = StringFormat("no 1-minute candles since the anchor (CopyRates returned %d, error %d)", count, error);
+      return(false);
+     }
+   long stale = (long)(TimeTradeServer() - rates[count - 1].time);
+   if(stale > BM_CANDLES_MAX_STALE_S)         // el mercado esta abierto: la ultima vela no puede ser tan vieja
+     {
+      unknown = true;
+      detail = StringFormat("the last 1-minute candle is %I64d s old (at most %d)", stale, BM_CANDLES_MAX_STALE_S);
+      return(false);
+     }
    for(int i = 0; i < count; i++)
      {
       high = MathMax(high, rates[i].high);
@@ -297,8 +317,11 @@ string BmCheckOrder(const string dir, const BmOrder &order, const long login, co
    long offset = BmServerOffsetSeconds();
    if(BmPlanAlreadyTraded(order, offset, detail))
       return("already_processed");
-   if(BmLevelTouched(order, offset, tick, detail))
+   bool unknown;
+   if(BmLevelTouched(order, offset, tick, detail, unknown))
       return("level_already_touched");
+   if(unknown)
+      return("touch_unknown");
    double risk = 2 * order.volume_half * (unit * order.contract_size + order.commission_per_lot);
    double cap = order.risk_pct / 100.0 * AccountInfoDouble(ACCOUNT_BALANCE) * (1 + order.risk_cap_tolerance);
    if(risk > cap + 1e-9)

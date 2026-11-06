@@ -1387,11 +1387,13 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       anunciar los que falten, también los de motivo `expert`, después de un reinicio; `placed`, `rejected` y
       `sl_to_entry` llevan también un identificador fijo. Un `filled` cuya transacción todavía no está en el historial
       se espera, no sale sin precio.
+      Código en la versión 1.10 del programa (`Events.mqh`, `Trade.mqh`); falta la verificación en el probador.
       Hecho cuando: en el probador, con fallas de escritura simuladas, todos los eventos llegan una sola vez, y un
       evento anunciado dos veces entra una sola vez en blast_master.
 - [ ] T76b. 🖐 Sin velas no hay orden: `touch_unknown` (M1). (RF-6, RF-28)
       Si `CopyRates` falla, no devuelve velas o no llega hasta ahora, el programa no coloca y deja `not_placed` con
       `touch_unknown`, en lugar de revisar solo el precio actual.
+      Código en la versión 1.10 (`Checks.mqh`): sin velas, o con la última de más de 10 minutos, `touch_unknown`; falta la verificación en el probador.
       Hecho cuando: en el probador, con las velas anuladas a propósito, la orden queda `touch_unknown`.
 - [ ] T76c. 🖐 Apagado de emergencia como parámetro del programa (M2). (RF-53)
       Entrada `InpKillSwitch` que `BmCheckOrder` revisa junto con el archivo bandera; se corrige la frase de RF-53 y la
