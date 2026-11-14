@@ -194,3 +194,28 @@ def test_an_analysis_saved_after_the_end_of_the_test_is_not_a_failure(tmp_path):
     run_in_tester(tmp_path, [])
     rows = gm.compare(str(tmp_path), BARS, "XAUUSD", end_server=datetime(2026, 10, 28, 1, 1, 35))
     assert [(r.plan_number, r.status) for r in rows] == [(998000001, gm.NO_RESULT), (998000002, gm.AFTER_THE_TEST)]
+
+
+def test_the_schedule_can_size_each_order_by_risk():
+    """Backtest para ver el balance: el tamaño sale de `order_plan.compute_size`. Compra de oro con entrada 4061.66 y stop
+    4022: unidad 39.66, riesgo por lote 3966; el 1% de 20 000 son 200, o 0.0504 lotes, que va a 0.04 (múltiplo de 2
+    pasos hacia abajo): 0.02 por mitad."""
+    schedule = gm.build_schedule([analysis("buy-1", "2026-10-27 16:02:30")], BARS, "XAUUSD",
+                                 sizing=(D("20000"), D("1")))
+    assert (schedule[0].reason, schedule[0].volume_half, schedule[0].symbol) == (None, D("0.02"), "XAUUSD")
+    unsized = gm.build_schedule([analysis("buy-1", "2026-10-27 16:02:30")], BARS, "XAUUSD")
+    assert unsized[0].volume_half is None
+    small = gm.build_schedule([analysis("buy-1", "2026-10-27 16:02:30")], BARS, "XAUUSD", sizing=(D("1000"), D("1")))
+    assert (small[0].reason, small[0].plan_number) == ("lot_below_minimum", None)
+
+
+def test_one_backtest_schedule_for_all_the_symbols_in_date_order(tmp_path):
+    gold = analysis("gold-1", "2026-10-27 16:03:10")
+    index = analysis("index-1", "2026-10-27 16:02:30", asset="US500", validation="4100", invalidation="3900")
+    schedule = gm.build_backtest_schedule([gold, index], {"XAUUSD": BARS, "US500": BARS}, (D("20000"), D("1")))
+    placed = [i for i in schedule if i.reason is None]
+    assert [(i.plan_number, i.symbol, i.analysis.trade_id) for i in placed] == [
+        (998000001, "US500", "index-1"), (998000002, "XAUUSD", "gold-1")]
+    gm.write_schedule(str(tmp_path), schedule, None, ACCOUNT)
+    orders = gm.read_schedule(str(tmp_path))
+    assert [(o["symbol"], o["volume_half"]) for _, o in sorted(orders.items())] == [("US500", "0.6"), ("XAUUSD", "0.02")]

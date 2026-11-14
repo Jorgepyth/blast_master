@@ -40,7 +40,7 @@ import os
 import shutil
 import sqlite3
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Dict, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Tuple
@@ -173,11 +173,16 @@ class Scheduled:
     tp_a: Optional[Decimal] = None
     tp_b: Optional[Decimal] = None
     send_at_server: Optional[datetime] = None
+    symbol: Optional[str] = None                 # el símbolo de MetaTrader (para el calendario de varios activos)
+    volume_half: Optional[Decimal] = None        # con tamaño por riesgo; sin él, el lote mínimo
 
 
 def build_schedule(analyses: Sequence[Analysis], bars: Sequence[Bar], symbol: str,
-                   symbol_map: Optional[Mapping[str, str]] = None) -> List[Scheduled]:
-    """Los análisis del activo, en orden de guardado: los que el sistema opera con su plan, y el resto con su motivo."""
+                   symbol_map: Optional[Mapping[str, str]] = None,
+                   sizing: Optional[Tuple[Decimal, Decimal]] = None) -> List[Scheduled]:
+    """Los análisis del activo, en orden de guardado: los que el sistema opera con su plan, y el resto con su motivo.
+    `sizing`: (balance, % de riesgo): el tamaño de cada orden como lo calcula blast_master (`order_plan.compute_size`,
+    el 1% con las dos mitades iguales y redondeado hacia abajo) sobre ese balance fijo; sin él, el lote mínimo."""
     symbol_map = ar_cfg.MT5_SYMBOL_MAP if symbol_map is None else symbol_map
     mine = sorted((a for a in analyses if symbol_map.get(a.asset) == symbol), key=lambda a: (a.created_at, a.trade_id))
     out, n = [], 0
@@ -194,10 +199,34 @@ def build_schedule(analyses: Sequence[Analysis], bars: Sequence[Bar], symbol: st
             out.append(Scheduled(a, check.reason))
             continue
         targets = order_plan.compute_targets(check.direction, entry, a.validation, a.invalidation)
+        half = None
+        if sizing is not None:
+            spec = CONTRACT_SPECS[symbol]
+            size = order_plan.compute_size(entry, targets.stop, balance=sizing[0], risk_pct=sizing[1],
+                                           contract_size=spec["contract_size"], commission_per_lot=Decimal("0"),
+                                           min_volume=spec["min_volume"], volume_step=spec["volume_step"])
+            if size.reason is not None:
+                out.append(Scheduled(a, size.reason))
+                continue
+            half = size.volume_half
         n += 1
         out.append(Scheduled(a, None, plan_number_for(GOLDEN_ACCOUNT_KEY, n), check.direction, entry, targets.stop,
-                             targets.tp_a, targets.tp_b, gt_to_server(a.created_at)))
+                             targets.tp_a, targets.tp_b, gt_to_server(a.created_at), symbol, half))
     return out
+
+
+def build_backtest_schedule(analyses: Sequence[Analysis], bars_by_symbol: Mapping[str, Sequence[Bar]],
+                            sizing: Tuple[Decimal, Decimal],
+                            symbol_map: Optional[Mapping[str, str]] = None) -> List[Scheduled]:
+    """Los cuatro activos en un solo calendario, con tamaño por riesgo, en orden de fecha de guardado: los planes se
+    numeran de nuevo en ese orden, porque el programa suelta las órdenes por número de plan (RF-61, T67)."""
+    placed, left = [], []
+    for symbol, bars in bars_by_symbol.items():
+        for item in build_schedule(analyses, bars, symbol, symbol_map, sizing):
+            (placed if item.reason is None else left).append(item)
+    placed.sort(key=lambda i: (i.send_at_server, i.analysis.trade_id))
+    placed = [replace(i, plan_number=plan_number_for(GOLDEN_ACCOUNT_KEY, n)) for n, i in enumerate(placed, 1)]
+    return placed + left
 
 
 def instruction_for(item: Scheduled, symbol: str, login: str) -> Instruction:
@@ -209,7 +238,8 @@ def instruction_for(item: Scheduled, symbol: str, login: str) -> Instruction:
                                                         item.analysis.is_backdated)))
     return Instruction(
         plan_number=item.plan_number, trade_id=item.analysis.trade_id, account_login=login, symbol=symbol,
-        side=item.side, volume_half=spec["min_volume"], stop=item.stop, tp_a=item.tp_a, tp_b=item.tp_b,
+        side=item.side, volume_half=item.volume_half or spec["min_volume"], stop=item.stop, tp_a=item.tp_a,
+        tp_b=item.tp_b,
         level_validation=item.analysis.validation, level_invalidation=item.analysis.invalidation, anchor_utc=anchor,
         saved_utc=send, risk_pct=Decimal("100"), balance_used=Decimal("10000.00"), caps_checked_utc=send,
         spread_max_price=Decimal("1000000"), spread_max_pct_of_risk=Decimal("100"), max_exposed_analyses=1000,
@@ -218,15 +248,16 @@ def instruction_for(item: Scheduled, symbol: str, login: str) -> Instruction:
         protection_timeout_s=CONFIG.protection_timeout_s)
 
 
-def write_schedule(common_files_dir: str, schedule: Sequence[Scheduled], symbol: str, login: str) -> List[str]:
-    """Las órdenes en `tester/golden/`, después de vaciar la corrida anterior. Devuelve qué escribió."""
+def write_schedule(common_files_dir: str, schedule: Sequence[Scheduled], symbol: Optional[str], login: str) -> List[str]:
+    """Las órdenes en `tester/golden/`, después de vaciar la corrida anterior. Devuelve qué escribió. Sin `symbol`, el
+    calendario es de varios activos y cada orden lleva el suyo."""
     channel = tester_channel(common_files_dir)
     clear(channel)
     shutil.rmtree(os.path.join(channel.root, GOLDEN_DIR), ignore_errors=True)
     placed = [s for s in schedule if s.reason is None]
     for item in placed:
         send = as_tester_utc(item.send_at_server)
-        fields = instruction_fields(instruction_for(item, symbol, login), written_utc=send,
+        fields = instruction_fields(instruction_for(item, symbol or item.symbol, login), written_utc=send,
                                     expires_utc=send + timedelta(seconds=CONFIG.instruction_max_age_s))
         fields[SEND_AT_KEY] = utc_text(send)
         channel.write_message(f"{GOLDEN_DIR}/{item.plan_number}", fields)
@@ -234,11 +265,11 @@ def write_schedule(common_files_dir: str, schedule: Sequence[Scheduled], symbol:
     for s in schedule:
         if s.reason is not None:
             left[s.reason] = left.get(s.reason, 0) + 1
-    lines = [f"{symbol}: {len(placed)} orders in {GOLDEN_DIR}/, {sum(left.values())} analyses left out "
+    lines = [f"{symbol or 'ALL'}: {len(placed)} orders in {GOLDEN_DIR}/, {sum(left.values())} analyses left out "
              f"({', '.join(f'{k} {v}' for k, v in sorted(left.items())) or 'none'})"]
     if placed:
-        lines.append(f"strategy tester: {symbol}, 1 minute OHLC, from {placed[0].send_at_server:%Y.%m.%d} to a day "
-                     f"after today, input InpTesterGolden = true")
+        lines.append(f"strategy tester: {symbol or 'any of the symbols'}, 1 minute OHLC, from "
+                     f"{placed[0].send_at_server:%Y.%m.%d} to a day after today, input InpTesterGolden = true")
     return lines
 
 
@@ -506,7 +537,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     step.add_argument("--schedule", action="store_true", help="write the historical orders for the tester")
     step.add_argument("--compare", action="store_true", help="compare the tester events with the simulation")
     step.add_argument("--approve", action="store_true", help="record golden_master_passed in the control log")
-    parser.add_argument("--symbol", help="the MetaTrader symbol (XAUUSD, BTCUSD, US500, USTEC)")
+    parser.add_argument("--symbol", help="the MetaTrader symbol (XAUUSD, BTCUSD, US500, USTEC), or ALL with --schedule "
+                                         "--balance for the four in one backtest")
+    parser.add_argument("--balance", type=Decimal, help="with --schedule: size each order by risk on this balance")
+    parser.add_argument("--risk-pct", type=Decimal, default=Decimal("1"), help="with --balance: % of the balance at risk")
     parser.add_argument("--login", help="the account number the tester runs with (--schedule)")
     parser.add_argument("--end", help="server time the test ended, 2026-11-04T00:00 (--compare)")
     parser.add_argument("--data-dir", default=ar_cfg.ACCOUNTS_DATA_DIR, help="the journal accounts, read only")
@@ -523,11 +557,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
     if not args.symbol:
         parser.error("--symbol is required")
+    if args.schedule and args.symbol == "ALL":
+        if not args.login or args.balance is None:
+            parser.error("--login and --balance are required with --symbol ALL")
+        symbols = sorted(set(ar_cfg.MT5_SYMBOL_MAP.values()))
+        schedule = build_backtest_schedule(read_analyses(args.data_dir, ar_cfg.REAL_ACCOUNTS),
+                                           {s: read_bars(args.bank_dir, s) for s in symbols},
+                                           (args.balance, args.risk_pct))
+        print("\n".join(write_schedule(common, schedule, None, args.login)))
+        return 0
     bars = read_bars(args.bank_dir, args.symbol)
     if args.schedule:
         if not args.login:
             parser.error("--login is required with --schedule")
-        schedule = build_schedule(read_analyses(args.data_dir, ar_cfg.REAL_ACCOUNTS), bars, args.symbol)
+        sizing = None if args.balance is None else (args.balance, args.risk_pct)
+        schedule = build_schedule(read_analyses(args.data_dir, ar_cfg.REAL_ACCOUNTS), bars, args.symbol, sizing=sizing)
         print("\n".join(write_schedule(common, schedule, args.symbol, args.login)))
         return 0
     end = datetime.strptime(args.end, "%Y-%m-%dT%H:%M") if args.end else None
