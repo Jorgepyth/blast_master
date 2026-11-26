@@ -32,6 +32,40 @@
   revisión externa del 2026-11-01 (sección K2). **Etapa 0 completa el 2026-11-04** (`SPREAD_MAX_PRICE` agregado al `.env` con la aprobación del usuario; `stage0_missing` no encuentra nada). **Sigue:** T76 (las 10 pruebas de la Etapa 2 en la demo, la última tarea); de T76 en adelante son
   🖐 (MetaTrader abierto y el usuario presente).
 - **Balance de la demo: 20,000 USD (decisión del usuario del 2026-11-05).** Con el 1% y dos mitades de al menos el lote mínimo, la demo de 1,700 dejaba sin orden casi todo el oro: el tamaño mínimo arriesga una mediana de 79 USD en XAUUSD, 61 en USTEC, 28 en BTCUSD y 8 en US500 (90 análisis con dirección desde mayo). Con 20,000 entran los 90; con 5,000, 37 (5 de 49 de oro). Los criterios de la validación están en unidades de riesgo y porcentajes, así que no dependen del balance. Cómo operar una cuenta real más chica (más riesgo, una sola posición u operar solo lo que cabe) es de la spec de la cuenta real (D24). Cambia `DEMO_ACCOUNT_LOGIN` si la demo es una cuenta nueva.
+- **Traspaso del 2026-11-26 (para seguir en otro chat; leer esto primero).**
+  - **Hecho:** T1 a T75 y la validación (74 de 75); el golden master (83 de 83) y el backtest completo del 2026-11-14 en el
+    probador (99 de 99 operaciones iguales a la simulación, +5,142 USD sobre 20,000, caída máxima 4.7%, riesgo medio por
+    operación 0.87%, ninguna sobre 1% del balance del momento). La demo tiene unos 21,700 USD. `EXECUTION_MODE=suggest`,
+    `golden_master_passed` anotado, Etapa 0 completa.
+  - **Pendiente de código y pruebas, en este orden:**
+    1. **T76a y T76b:** el código está (versión 1.10, `5d4bb99`); faltan **tres corridas del probador con el usuario**
+       (cola de eventos con 6 escrituras que fallan; cola descartada; sin velas). Orden de prueba: `python -m
+       tools.ea_scenarios t64 --start 2026-10-28T01:00 --price 4062 --login 53056544`; XAUUSD M1, 1 minute OHLC, del
+       2026.10.28 al 2026.10.29. Entradas nuevas del probador en la pestaña Inputs (volver a elegir el experto).
+    2. **T76c** (entrada `InpKillSwitch`) y **T76d** (duplicados por análisis): sin empezar.
+    3. **Etapa 1:** 3 de 10 planes revisados; **hay 24 planes sin revisar** (9 con orden posible, en US500 y BTCUSD). Revisar
+       cada uno con el usuario y anotarlo en `o` → [8] con el número completo del plan.
+    4. **T76:** encender la colocación en la demo (`BM_DEMO_PLACEMENT_ENABLED`, su test), `EXECUTION_MODE=confirm`, 30
+       órdenes conciliadas y las 10 pruebas a propósito; después el veredicto final de `validation.md`.
+  - **Hallazgos de la Etapa 1 que piden una decisión del usuario (no se resolvieron):**
+    - **Oro y el tope de spread:** de 9 planes de XAUUSD, **ninguno tuvo orden**: 4 `spread_too_wide` (spread 0.16 a 0.21
+      contra el tope de 0.14 del pre-registro, el p99 de 14 días; a las 06:40-07:15 GT, que es cuando el usuario guarda), 1
+      `stale_data` y 2 `lot_below_minimum` (stops de 110 y 126 dólares: el lote mínimo arriesga más del 1%) y 2 Choppy. Si
+      sigue así, la Etapa 3 casi no tendría oro, que es la mayor parte de la ganancia del backtest. Opciones: medir de nuevo
+      el spread de los últimos días y por hora (`windows_export/measure_spread.py`), un tope por hora, o aceptar que el oro se
+      opera menos. Cambiar el tope es una versión nueva del pre-registro (`docs/preregistro-ordenes-demo.md`), antes de la Etapa 3.
+    - **`stale_data`:** 2 planes (11-11) con MetaTrader sin informar hace más de 60 s: MetaTrader tiene que estar abierto cuando se
+      guarda el análisis.
+    - **Corregir niveles después de guardar no recalcula el plan** (caso del análisis de US500 del 06-11). Posible tarea nueva:
+      recalcular si se corrigen dentro de los 15 minutos de `confirm`.
+    - **Análisis contrarios del mismo activo:** la spec dice que cada uno es una operación independiente (cobertura). Falta, si
+      el usuario quiere, aclararlo en el pre-registro (versión 1.1).
+  - **Otros pendientes:** `NOTION_ORIGIN_PROPERTY` en el `.env` (las operaciones automáticas esperan hasta tenerla); el push de
+    `main` a GitHub (lo hace el usuario, unos 140 commits); la versión 1.10 del programa en el gráfico de MetaTrader (quitar
+    la copia y volver a arrastrarla; MetaTrader carga la última versión compilada al abrirse).
+  - **Reglas de trabajo:** integrar con `git -C /home/jorgecg/projects/trading/blast_master merge --ff-only
+    claude/spec-003-ordenes-mt5-b048db` (nunca `git fetch . HEAD:main`); el checkout principal tiene 14 cambios sin
+    comitear y 36 archivos sueltos de otras sesiones que no se tocan; nunca correr el CLI dentro del worktree; los datos del diario no van al repo.
 - **MetaTrader:** el programa (`mt5/BlastMasterExecutor.mq5`) se instala y compila con `python -m tools.ea_deploy`
   (T58). Un programa ya puesto en un gráfico sigue con la versión vieja hasta quitarlo y volver a ponerlo. En la demo
   corre una sola copia, en el gráfico de XAUUSD (las de otros gráficos no arrancan por el candado, T59); las órdenes
