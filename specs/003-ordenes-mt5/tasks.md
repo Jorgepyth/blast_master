@@ -28,7 +28,7 @@
 
 ## Estado y pendientes (actualizado 2026-11-02, para seguir en otra sesión)
 
-- **Hecho:** T1 a T75 y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
+- **Hecho:** T1 a T76d y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
   revisión externa del 2026-11-01 (sección K2). **Etapa 0 completa el 2026-11-04** (`SPREAD_MAX_PRICE` agregado al `.env` con la aprobación del usuario; `stage0_missing` no encuentra nada). **Sigue:** T76 (las 10 pruebas de la Etapa 2 en la demo, la última tarea); de T76 en adelante son
   🖐 (MetaTrader abierto y el usuario presente).
 - **Balance de la demo: 20,000 USD (decisión del usuario del 2026-11-05).** Con el 1% y dos mitades de al menos el lote mínimo, la demo de 1,700 dejaba sin orden casi todo el oro: el tamaño mínimo arriesga una mediana de 79 USD en XAUUSD, 61 en USTEC, 28 en BTCUSD y 8 en US500 (90 análisis con dirección desde mayo). Con 20,000 entran los 90; con 5,000, 37 (5 de 49 de oro). Los criterios de la validación están en unidades de riesgo y porcentajes, así que no dependen del balance. Cómo operar una cuenta real más chica (más riesgo, una sola posición u operar solo lo que cabe) es de la spec de la cuenta real (D24). Cambia `DEMO_ACCOUNT_LOGIN` si la demo es una cuenta nueva.
@@ -38,22 +38,9 @@
     operación 0.87%, ninguna sobre 1% del balance del momento). La demo tiene unos 21,700 USD. `EXECUTION_MODE=suggest`,
     `golden_master_passed` anotado, Etapa 0 completa.
   - **Pendiente de código y pruebas, en este orden:**
-    1. **T76a a T76d: el código está (programa versión 1.11, `5ceb637`); faltan cinco corridas del probador con el usuario,
-       en una sola sesión.** Antes: quitar el programa del gráfico de la demo y volver a arrastrarlo (versión 1.11). En el
-       probador: XAUUSD, M1, 1 minute OHLC, del 2026.10.28 al 2026.10.29, 10000 USD; volver a elegir el experto para ver las
-       entradas nuevas y apretar Enter después de cada valor; las que no se nombran quedan como vienen. Se leen los
-       eventos con `python -m tools.ea_scenarios results` y el registro del probador (`Tester/logs`).
-       - **(1) A1, cola:** `t64` (`python -m tools.ea_scenarios t64 --start 2026-10-28T01:00 --price 4062 --login 53056544`)
-         con "las primeras N escrituras de eventos fallan" = 6: llegan los 6 eventos (placed, filled A y B, sl_to_entry,
-         first_target, stop), una vez cada uno.
-       - **(2) A1, historial:** lo mismo y "la cola se descarta" = true: se pierden placed y sl_to_entry; filled A y B,
-         first_target y stop reaparecen desde el historial ("announced again from the history").
-       - **(3) M1:** `t64` con "sin velas de 1 minuto" = true: la orden queda `touch_unknown` y no hay posición.
-       - **(4) M2:** `t64` con `InpKillSwitch` = true y sin bandera: queda `kill_switch` y no hay posición.
-       - **(5) M3:** `python -m tools.ea_scenarios t76d` (mismos parámetros): se coloca 999000051 y 999000052 queda
-         `already_processed`.
-       Con las cinco: registrar T76a a T76d (con la salida real), corregir la frase de RF-53 y la fila de `validation.md`
-       (T76c), y comitear.
+    1. **T76a a T76d: hechas el 2026-11-27** (programa versión 1.11, `5ceb637`; las cinco corridas del probador, con sus
+       líneas reales en `tests/test_ea_tester_events.py`, y RF-53 y `validation.md` corregidos). Falta solo poner la
+       versión 1.11 en el gráfico de la demo: quitar el programa y volver a arrastrarlo.
     2. **Etapa 1: cumplida el 2026-11-27** (12 planes distintos revisados, todos `matches`; ver abajo).
     3. **T76:** encender la colocación en la demo (`BM_DEMO_PLACEMENT_ENABLED`, su test), `EXECUTION_MODE=confirm`, 30
        órdenes conciliadas y las 10 pruebas a propósito; después el veredicto final de `validation.md`.
@@ -1461,30 +1448,51 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       `core/math_engine.py`, `cli/schemas/audit_tactical.py`, `core/edge_analysis.py` ni `requirements.txt`; lo demás de
       los archivos compartidos solo agrega. SUITE: `2228 passed, 3 skipped, 511 warnings in 162.49s`; `.data/` no existe
       antes ni después.
-- [ ] T76a. 🖐 Ningún evento del programa se pierde (A1 de la auditoría externa del 2026-11-06). (RF-37, RF-24, RF-25)
+- [x] T76a. 🖐 Ningún evento del programa se pierde (A1 de la auditoría externa del 2026-11-06). (RF-37, RF-24, RF-25)
       Un evento que no se pudo escribir se reintenta cada segundo (cola en memoria); las entradas y los cierres del
       programa llevan el identificador fijo `ea-deal-<transacción>` y la hora de su transacción, y el programa vuelve a
       anunciar los que falten, también los de motivo `expert`, después de un reinicio; `placed`, `rejected` y
       `sl_to_entry` llevan también un identificador fijo. Un `filled` cuya transacción todavía no está en el historial
       se espera, no sale sin precio.
-      Código en la versión 1.10 del programa (`Events.mqh`, `Trade.mqh`); falta la verificación en el probador.
       Hecho cuando: en el probador, con fallas de escritura simuladas, todos los eventos llegan una sola vez, y un
       evento anunciado dos veces entra una sola vez en blast_master.
-- [ ] T76b. 🖐 Sin velas no hay orden: `touch_unknown` (M1). (RF-6, RF-28)
+      **Hecho 2026-11-27:** Código en `Events.mqh` y `Trade.mqh` (versión 1.11). Probador del 2026-11-27, XAUUSD, orden
+      de T64, dos corridas. (1) Con "las primeras N escrituras fallan" = 6: los 6 eventos (`placed`, `filled` A y B,
+      `sl_to_entry`, `first_target` de A, `stop` de B) llegaron una vez cada uno, sin uid repetido; los tres primeros
+      fallaron, esperaron en la cola y salieron a los 2 s; `first_target` y `stop` salieron de la revisión del
+      historial. Una corrida anterior con las fechas de otra prueba (se empezó el 26-05) ya había mostrado un evento
+      esperando 6 s en la cola y saliendo una sola vez. (2) Con N = 6 y la cola descartada: se perdió solo `placed` (no
+      sale de una transacción); `filled` A y B reaparecieron del historial con "announced again from the history", y
+      `sl_to_entry`, `first_target` y `stop` llegaron: 5 líneas, sin repetidos. Un evento anunciado dos veces entra una
+      sola vez en blast_master (`test_a_lost_event_comes_back_with_its_fixed_id_and_enters_once`). Saldo final 20,000.35
+      en las dos. Límite: `placed`, `rejected` y `sl_to_entry` no tienen respaldo en el historial. SUITE: `2236 passed, 3 skipped, 511 warnings in 118.10s`; `.data/` no existe antes ni después.
+- [x] T76b. 🖐 Sin velas no hay orden: `touch_unknown` (M1). (RF-6, RF-28)
       Si `CopyRates` falla, no devuelve velas o no llega hasta ahora, el programa no coloca y deja `not_placed` con
       `touch_unknown`, en lugar de revisar solo el precio actual.
-      Código en la versión 1.10 (`Checks.mqh`): sin velas, o con la última de más de 10 minutos, `touch_unknown`; falta la verificación en el probador.
       Hecho cuando: en el probador, con las velas anuladas a propósito, la orden queda `touch_unknown`.
-- [ ] T76c. 🖐 Apagado de emergencia como parámetro del programa (M2). (RF-53)
+      **Hecho 2026-11-27:** Código en `Checks.mqh` (`BmLevelTouched` con `unknown`). Probador del 2026-11-27, orden de
+      T64 con "sin velas de 1 minuto" = true: `not_placed` con `touch_unknown` y el detalle `no 1-minute candles since
+      the anchor (CopyRates returned -1, error 0)`; ninguna posición, saldo 20,000.00. La línea real está en
+      `tests/test_ea_tester_events.py`. SUITE: `2236 passed, 3 skipped, 511 warnings in 118.10s`; `.data/` no existe antes ni después.
+- [x] T76c. 🖐 Apagado de emergencia como parámetro del programa (M2). (RF-53)
       Entrada `InpKillSwitch` que `BmCheckOrder` revisa junto con el archivo bandera; se corrige la frase de RF-53 y la
       fila de `validation.md`.
-      Código en la versión 1.11 (`5ceb637`: `InpKillSwitch` en `Checks.mqh` y `BlastMasterExecutor.mq5`); falta la verificación en el probador y corregir RF-53 y `validation.md`.
       Hecho cuando: en el probador, con la entrada encendida y sin bandera, la orden queda `kill_switch`.
-- [ ] T76d. 🖐 El programa revisa duplicados por análisis, no por plan (M3). (RF-27)
+      **Hecho 2026-11-27:** Entrada `InpKillSwitch` en `BlastMasterExecutor.mq5`, leída por `BmCheckOrder`
+      (`g_bm_kill_switch_param`). Probador del 2026-11-27, orden de T64 con la entrada en true y **sin archivo
+      bandera**: el registro avisó al arrancar y la orden quedó `not_placed` con `kill_switch` (`the program's
+      InpKillSwitch input is on`); ninguna posición, saldo 20,000.00. Corregidas la frase de RF-53 en `spec.md` y la
+      fila de `validation.md`. SUITE: `2236 passed, 3 skipped, 511 warnings in 118.10s`; `.data/` no existe antes ni después.
+- [x] T76d. 🖐 El programa revisa duplicados por análisis, no por plan (M3). (RF-27)
       Antes de colocar, mira las órdenes ya procesadas (`processing\`) con el mismo `trade_id` y aplica la comprobación
       de posiciones y transacciones a los números mágicos de todos sus planes.
-      Código en la versión 1.11 (`5ceb637`: `BmPlansOfTheAnalysis` y `BmPlanAlreadyTraded` en `Checks.mqh`, escenario `t76d`); falta la verificación en el probador.
       Hecho cuando: en el probador, dos planes del mismo análisis: el segundo queda `already_processed`.
+      **Hecho 2026-11-27:** Código en `Checks.mqh` (`BmPlansOfTheAnalysis`, `BmPlanAlreadyTraded` con `dir`; `trade_id`
+      en `BmOrder`; escenario `t76d`). Probador del 2026-11-27, planes 999000051 y 999000052 del mismo análisis: el 51
+      se colocó (`placed`, `filled` A y B) y el 52 quedó `not_placed` con `already_processed` y el detalle `open
+      position with magic 310290000511 (plan 999000051 of the same analysis)`; una sola operación de dos mitades (saldo
+      final 20,010.78: estas órdenes tienen el objetivo de A lejos y se cierran al terminar la prueba, como en T63).
+      SUITE: `2236 passed, 3 skipped, 511 warnings in 118.10s`; `.data/` no existe antes ni después.
 - [ ] T76. 🖐 Las 10 pruebas a propósito de la Etapa 2, en la cuenta demo y con el usuario presente (RF-59; criterios
       de finalización de la spec): apagado de emergencia, reinicio de MetaTrader con una operación abierta, orden
       duplicada, rechazo del broker, mitad sola, `breakeven_missed`, posición ajena en la cuenta, cambio de cuenta en

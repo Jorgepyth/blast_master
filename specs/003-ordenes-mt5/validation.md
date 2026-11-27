@@ -102,7 +102,7 @@ Contra `870b640`:
 | RF-24 | `test_execution_rules.py` (T27, topes por día de Guatemala) | Cumple |
 | RF-25 | `test_execution_engine_plan.py`, `test_orders_commands.py` | Cumple |
 | RF-26 | `test_execution_rules.py` (T27: los topes cortan envíos, no cierran lo abierto) | Cumple |
-| RF-27 | `test_execution_rules.py` (`duplicate_check`), `test_execution_engine_plan.py`, `fake_ea.py`; real: T62 (`already_processed` en el probador) | Cumple |
+| RF-27 | `test_execution_rules.py` (`duplicate_check`), `test_execution_engine_plan.py`, `fake_ea.py`, `test_ea_tester_events.py`; real: T62 (`already_processed` en el probador) y T76d (dos planes del mismo análisis: el segundo, `already_processed` con la posición del primero) | Cumple, con la segunda línea del programa por análisis desde T76d (hallazgo M3) |
 | RF-28 | `test_execution_channel.py`, `test_execution_engine_plan.py`; real: T62 (las verificaciones en el probador) | Cumple |
 | RF-29 | `test_execution_engine_plan.py`; real: T63 (stop y objetivo adjuntos; `protection_failed` a los 10 s), T70 (permisos de la demo) | Cumple |
 | RF-30 | `test_ea_scenarios.py`; real: T64 (`sl_to_entry` y `breakeven_missed`), T67 | Cumple |
@@ -128,7 +128,7 @@ Contra `870b640`:
 | RF-50 | `test_database_spec003_schema.py`, `test_execution_shadow.py`, `test_order_plan.py` | Cumple |
 | RF-51 | `test_execution_shadow.py` (T54) | Cumple |
 | RF-52 | `test_execution_shadow.py` | Cumple |
-| RF-53 | `test_execution_engine_plan.py`, `test_execution_store.py`, `test_orders_commands.py`; real: T62 (`kill_switch` en el probador) | Cumple |
+| RF-53 | `test_execution_engine_plan.py`, `test_execution_store.py`, `test_orders_commands.py`, `test_ea_tester_events.py`; real: T62 (la bandera) y T76c (el parámetro `InpKillSwitch`, sin bandera: `kill_switch`) | Cumple en las tres formas desde T76c (hallazgo M2: antes faltaba el parámetro y esta fila decía "Cumple") |
 | RF-54 | `test_execution_engine_plan.py`, `test_execution_store.py` | Cumple |
 | RF-55 | `docs/preregistro-ordenes-demo.md` v1.0, aprobado por el usuario y comiteado antes de la Etapa 1 (`7d4cc77`) | Cumple |
 | RF-56 | `test_measure_spread.py`; real: T68 (`exploracion/spread_2026-11-04.md`) | Cumple |
@@ -143,6 +143,22 @@ Contra `870b640`:
 | NFR-2 | `fake_ea.py`, `test_fake_ea.py`; SUITE sin MetaTrader, sin `/mnt/c`, sin `.data/` y sin red; la lógica del programa, también en el probador (T62 a T67) | Cumple |
 | NFR-3 | real: T74b en una copia descartable con el programa simulado; ninguna orden en la demo (`BM_DEMO_PLACEMENT_ENABLED = false`, con `test_mql5_constants.py`) | Cumple hasta la Etapa 2 |
 | NFR-4 | `test_execution_channel.py` (escritura atómica, línea incompleta ignorada), `test_fake_ea.py` | Cumple |
+
+## Auditoría externa del 2026-11-06 (A1, M1, M2, M3), corregida el 2026-11-27
+
+Los cuatro hallazgos se verificaron contra el código y eran ciertos; se corrigieron en las tareas T76a a T76d (programa de
+MetaTrader versión 1.11) y se probaron en el probador con cinco corridas (XAUUSD, 1 minute OHLC, 2026.10.28 a 2026.10.29;
+las líneas reales están en `tests/test_ea_tester_events.py`).
+
+| Hallazgo | Corrección | Evidencia del probador |
+|---|---|---|
+| A1: un evento puede perderse | Cola de reintento cada segundo; entradas y cierres con uid `ea-deal-<transacción>` y la hora de su transacción; la revisión de cada segundo vuelve a anunciar los que falten, también los del propio programa (el comentario de la orden dice cuál fue) | Con 6 escrituras que fallan, llegan los 6 eventos una vez cada uno; con la cola descartada se pierde solo `placed` y el resto reaparece del historial |
+| M1: sin velas seguía con el precio actual | `touch_unknown` si `CopyRates` falla, no devuelve velas o la última tiene más de 10 minutos | `not_placed touch_unknown`, sin posición |
+| M2: faltaba el parámetro del apagado | Entrada `InpKillSwitch` | `not_placed kill_switch` sin archivo bandera |
+| M3: duplicados por plan | El programa busca en `processing\` los planes del mismo `trade_id` | El plan 51 se coloca y el 52 queda `already_processed` |
+
+Límite conocido: `placed`, `rejected` y `sl_to_entry` están protegidos por la cola, pero no por el historial; si el programa se
+reinicia con uno de ellos en la cola, se pierde. No afecta a los topes, que salen de las entradas y los cierres.
 
 ## Para T76
 

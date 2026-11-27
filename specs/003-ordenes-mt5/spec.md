@@ -415,9 +415,10 @@ las reglas funcionan fuera de muestra. La cuenta real queda para una spec futura
 
 - **RF-53:** CUANDO el operador active el apagado de emergencia, por un comando del CLI, un archivo bandera o un
   parámetro del programa automático, EL SISTEMA cancelará los planes que esperan confirmación, bloqueará los envíos
-  nuevos y registrará la activación. El programa automático lee el archivo bandera antes de cada colocación (RF-28),
-  así que una orden ya escrita no se coloca. El comando del CLI escribe ese archivo bandera, que es lo único que lee
-  el programa automático. Las posiciones abiertas siguen con su stop y su objetivo.
+  nuevos y registrará la activación. El programa automático lee el archivo bandera y su parámetro `InpKillSwitch`
+  antes de cada colocación (RF-28), así que una orden ya escrita no se coloca. El comando del CLI escribe el archivo
+  bandera; el parámetro se enciende en las propiedades del programa en MetaTrader y sirve aunque el canal o blast_master
+  no respondan (T76c, 2026-11-27). Las posiciones abiertas siguen con su stop y su objetivo.
 - **RF-54:** EL SISTEMA solo volverá a enviar cuando el operador desactive el apagado de forma explícita.
 
 ### Etapa 0: prerrequisitos (sin ninguna orden)
