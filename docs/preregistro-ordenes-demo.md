@@ -1,6 +1,7 @@
 # Pre-registro de las órdenes automáticas en la cuenta demo
 
-- **Versión 1.1 — 2026-11-27** (cambia solo el tope de spread del oro, sección 3; ver "Historial").
+- **Versión 1.2 — 2026-11-27** (aclara dos casos en la sección 3; no cambia ninguna regla; ver "Historial").
+  **Versión 1.1 — 2026-11-27** (cambia solo el tope de spread del oro, sección 3; ver "Historial").
   **Versión 1.0 — 2026-11-04.** Spec 003 (`specs/003-ordenes-mt5/`), RF-55, decisiones D31, D33 y D39.
 - **Se comitea antes de la Etapa 1** (`suggest`) y no se cambia después de ver una operación de la Etapa 3. Un cambio es
   una versión nueva, con fecha y motivo, comiteada antes de los datos a los que se aplica; nunca un arreglo.
@@ -43,6 +44,14 @@
 - **Comisión por lote, por activo:** 0 en los cuatro. La demo no cobra comisión: el costo va en el spread (verificado
   el 2026-11-04 con sus transacciones, spec RF-10).
 - **Exposición:** como máximo 3 análisis con posiciones a la vez (D7).
+- **Análisis contrarios del mismo activo (versión 1.2).** Un análisis cuya dirección es contraria a la de un análisis
+  anterior del mismo activo que sigue abierto es una operación independiente. La cuenta es de cobertura: las
+  posiciones no se compensan ni se cierran entre sí, y cada una lleva su propio número mágico. Las dos cuentan para
+  el tope de 3 análisis (D7), arriesgan cada una su 1% (D4), pagan cada una su spread, y entran por separado en el
+  criterio de la fase de validación y en los topes de pérdida. El sistema no las une, no las cancela ni pide una
+  confirmación extra.
+- **El plan es el del guardado (versión 1.2).** El plan de un análisis es el que se calculó al guardarlo. Corregir un
+  nivel después no genera ni cambia una orden.
 - **Topes de pérdida:** −3% del balance al empezar el día y −6% del balance al empezar la semana, con el día y la
   semana de lunes a domingo en hora de Guatemala, sumando el resultado neto de las operaciones cerradas (D10, D19,
   D30). La pausa semanal se levanta solo a mano, con motivo, hasta el lunes siguiente (D29).
@@ -137,3 +146,4 @@ sistemático.
 |---|---|---|
 | 1.0 | 2026-11-04 | Primera versión, antes de la Etapa 1 |
 | 1.1 | 2026-11-27 | Tope de spread de XAUUSD de 0.14 a 0.24: el 0.14 se midió en el historial de ticks y el sistema valida contra la cotización del terminal, que en el oro es 0.10 más ancha. Antes de la Etapa 3 y de cualquier operación; no cambia ninguna otra regla ni activo |
+| 1.2 | 2026-11-27 | Aclara dos casos, ninguno cambia una regla: los análisis contrarios del mismo activo son operaciones independientes (cuenta de cobertura), y el plan es el del guardado. Antes de la Etapa 3 y de cualquier operación |
