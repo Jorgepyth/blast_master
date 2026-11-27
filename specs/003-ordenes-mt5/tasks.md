@@ -54,6 +54,19 @@
       sigue así, la Etapa 3 casi no tendría oro, que es la mayor parte de la ganancia del backtest. Opciones: medir de nuevo
       el spread de los últimos días y por hora (`windows_export/measure_spread.py`), un tope por hora, o aceptar que el oro se
       opera menos. Cambiar el tope es una versión nueva del pre-registro (`docs/preregistro-ordenes-demo.md`), antes de la Etapa 3.
+    - **Resuelto el 2026-11-27 (decisión del usuario: preparar la versión 1.1).** No era la hora ni la suerte: el 0.14 salió
+      del historial de ticks (`copy_ticks_range`), y la orden se valida contra la cotización del terminal
+      (`SymbolInfoTick`: `status.txt` y `Checks.mqh`), que en el oro es 0.10 más ancha (bid −0.05, ask +0.05). Medido de 06:58 a
+      07:35 de Guatemala, 2,213 muestras de 1 s: spread del sistema mínimo 0.15, mediana 0.20, p99 0.23, máximo 0.27; en el
+      historial de la misma ventana, mediana 0.10 y p99 0.14; diferencia media 0.100; 1 de 206 cotizaciones del estado existía
+      en la historia. Con 0.14 el oro no habría enviado ninguna orden. **Pre-registro 1.1: tope del oro 0.24** (0.14 + 0.10, la
+      regla de D39 sobre lo que ve el sistema). No hace falta un tope por hora (solo 14:00–15:59 GT es distinto, y sigue
+      bloqueado). El efecto se comprobó solo en el oro. **Falta:** (a) el cambio de `SPREAD_MAX_PRICE` del oro en el `.env`
+      (requiere el permiso del usuario y un respaldo previo); (b) repetir la medición del estado otro día, para confirmar los
+      0.10 y el p99; (c) preguntar al chat del probador qué spread usó el backtest (+5,142 USD), por si fue el del historial
+      y no el del terminal. Los 2 `lot_below_minimum` (stops de 110 y 131 dólares) siguen siendo por el balance de 21,700 USD:
+      el lote mínimo exige un balance de 22,032 y 26,136 USD; sin decisión de cambiar el balance.
+    - **Etapa 1 cumplida el 2026-11-27:** 12 planes distintos revisados, todos `matches`.
     - **`stale_data`:** 2 planes (11-11) con MetaTrader sin informar hace más de 60 s: MetaTrader tiene que estar abierto cuando se
       guarda el análisis.
     - **Corregir niveles después de guardar no recalcula el plan** (caso del análisis de US500 del 06-11). Posible tarea nueva:
