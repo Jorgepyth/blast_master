@@ -82,10 +82,16 @@
     - **Etapa 1 cumplida el 2026-11-27:** 12 planes distintos revisados, todos `matches`.
     - **`stale_data`:** 2 planes (11-11) con MetaTrader sin informar hace más de 60 s: MetaTrader tiene que estar abierto cuando se
       guarda el análisis.
-    - **Corregir niveles después de guardar no recalcula el plan** (caso del análisis de US500 del 06-11). Posible tarea nueva:
-      recalcular si se corrigen dentro de los 15 minutos de `confirm`.
-    - **Análisis contrarios del mismo activo:** la spec dice que cada uno es una operación independiente (cobertura). Falta, si
-      el usuario quiere, aclararlo en el pre-registro (versión 1.1).
+    - **Corregir niveles después de guardar no recalcula el plan: resuelto el 2026-11-27 (decisión del usuario, opción A: el plan
+      es el del guardado, sin recalcular).** El caso que lo motivó (US500, 06-11) se corrigió unas 5 horas después, fuera de los
+      15 minutos, y era el único de 30 planes con ese motivo. Recalcular entraría a otro precio que el del guardado (D16, D18) y
+      con información posterior; costaba código en el motor y en la CLI, una regla nueva en la spec, y chocaba con T76d.
+      Escrito en el pre-registro 1.2. Sin tarea nueva.
+    - **Análisis contrarios del mismo activo: resuelto el 2026-11-27 (decisión del usuario).** Cada uno es una operación
+      independiente (cuenta de cobertura, número mágico propio por plan y mitad, `Magic.mqh`); cuentan por separado para el tope
+      de 3, el 1%, el spread, el criterio de validación y los topes de pérdida. Ya ocurre: 5 cambios de dirección consecutivos en
+      los planes con dirección de la Etapa 1 (3 en el oro, 2 en US500). Se descartaron bloquear el contrario (código nuevo y
+      contradice D1) y netear (no sirve en cobertura). Escrito en el pre-registro 1.2.
   - **Otros pendientes:** `NOTION_ORIGIN_PROPERTY` en el `.env` (las operaciones automáticas esperan hasta tenerla); el push de
     `main` a GitHub (lo hace el usuario, unos 140 commits); la versión 1.10 del programa en el gráfico de MetaTrader (quitar
     la copia y volver a arrastrarla; MetaTrader carga la última versión compilada al abrirse).
