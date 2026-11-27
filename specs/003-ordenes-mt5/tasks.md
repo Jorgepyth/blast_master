@@ -38,14 +38,24 @@
     operación 0.87%, ninguna sobre 1% del balance del momento). La demo tiene unos 21,700 USD. `EXECUTION_MODE=suggest`,
     `golden_master_passed` anotado, Etapa 0 completa.
   - **Pendiente de código y pruebas, en este orden:**
-    1. **T76a y T76b:** el código está (versión 1.10, `5d4bb99`); faltan **tres corridas del probador con el usuario**
-       (cola de eventos con 6 escrituras que fallan; cola descartada; sin velas). Orden de prueba: `python -m
-       tools.ea_scenarios t64 --start 2026-10-28T01:00 --price 4062 --login 53056544`; XAUUSD M1, 1 minute OHLC, del
-       2026.10.28 al 2026.10.29. Entradas nuevas del probador en la pestaña Inputs (volver a elegir el experto).
-    2. **T76c** (entrada `InpKillSwitch`) y **T76d** (duplicados por análisis): sin empezar.
-    3. **Etapa 1:** 3 de 10 planes revisados; **hay 24 planes sin revisar** (9 con orden posible, en US500 y BTCUSD). Revisar
-       cada uno con el usuario y anotarlo en `o` → [8] con el número completo del plan.
-    4. **T76:** encender la colocación en la demo (`BM_DEMO_PLACEMENT_ENABLED`, su test), `EXECUTION_MODE=confirm`, 30
+    1. **T76a a T76d: el código está (programa versión 1.11, `5ceb637`); faltan cinco corridas del probador con el usuario,
+       en una sola sesión.** Antes: quitar el programa del gráfico de la demo y volver a arrastrarlo (versión 1.11). En el
+       probador: XAUUSD, M1, 1 minute OHLC, del 2026.10.28 al 2026.10.29, 10000 USD; volver a elegir el experto para ver las
+       entradas nuevas y apretar Enter después de cada valor; las que no se nombran quedan como vienen. Se leen los
+       eventos con `python -m tools.ea_scenarios results` y el registro del probador (`Tester/logs`).
+       - **(1) A1, cola:** `t64` (`python -m tools.ea_scenarios t64 --start 2026-10-28T01:00 --price 4062 --login 53056544`)
+         con "las primeras N escrituras de eventos fallan" = 6: llegan los 6 eventos (placed, filled A y B, sl_to_entry,
+         first_target, stop), una vez cada uno.
+       - **(2) A1, historial:** lo mismo y "la cola se descarta" = true: se pierden placed y sl_to_entry; filled A y B,
+         first_target y stop reaparecen desde el historial ("announced again from the history").
+       - **(3) M1:** `t64` con "sin velas de 1 minuto" = true: la orden queda `touch_unknown` y no hay posición.
+       - **(4) M2:** `t64` con `InpKillSwitch` = true y sin bandera: queda `kill_switch` y no hay posición.
+       - **(5) M3:** `python -m tools.ea_scenarios t76d` (mismos parámetros): se coloca 999000051 y 999000052 queda
+         `already_processed`.
+       Con las cinco: registrar T76a a T76d (con la salida real), corregir la frase de RF-53 y la fila de `validation.md`
+       (T76c), y comitear.
+    2. **Etapa 1: cumplida el 2026-11-27** (12 planes distintos revisados, todos `matches`; ver abajo).
+    3. **T76:** encender la colocación en la demo (`BM_DEMO_PLACEMENT_ENABLED`, su test), `EXECUTION_MODE=confirm`, 30
        órdenes conciliadas y las 10 pruebas a propósito; después el veredicto final de `validation.md`.
   - **Hallazgos de la Etapa 1 que piden una decisión del usuario (no se resolvieron):**
     - **Oro y el tope de spread:** de 9 planes de XAUUSD, **ninguno tuvo orden**: 4 `spread_too_wide` (spread 0.16 a 0.21
@@ -93,11 +103,15 @@
       los planes con dirección de la Etapa 1 (3 en el oro, 2 en US500). Se descartaron bloquear el contrario (código nuevo y
       contradice D1) y netear (no sirve en cobertura). Escrito en el pre-registro 1.2.
   - **Otros pendientes:** `NOTION_ORIGIN_PROPERTY` en el `.env` (las operaciones automáticas esperan hasta tenerla); el push de
-    `main` a GitHub (lo hace el usuario, unos 140 commits); la versión 1.10 del programa en el gráfico de MetaTrader (quitar
-    la copia y volver a arrastrarla; MetaTrader carga la última versión compilada al abrirse).
+    `main` a GitHub (lo hace el usuario, unos 140 commits); la versión 1.11 del programa en el gráfico de MetaTrader (quitar
+    la copia y volver a arrastrarla; MetaTrader carga la última versión compilada al abrirse); la tercera medición del
+    spread del oro, otra mañana (por ejemplo un lunes, de 06:30 a 07:30 GT).
   - **Reglas de trabajo:** integrar con `git -C /home/jorgecg/projects/trading/blast_master merge --ff-only
     claude/spec-003-ordenes-mt5-b048db` (nunca `git fetch . HEAD:main`); el checkout principal tiene 14 cambios sin
     comitear y 36 archivos sueltos de otras sesiones que no se tocan; nunca correr el CLI dentro del worktree; los datos del diario no van al repo.
+    **Varios agentes:** cada uno en su propio worktree, nunca dos en el mismo (el 2026-11-27 un `tasks.md` quedó a medias en el
+    worktree y la rama quedó por detrás de `main`); antes de editar, `git merge --ff-only main` (o `git rebase main` si ya
+    hay commits propios) y comitear en seguida; quien toca `mt5/` o `tasks.md` lo avisa, porque son los archivos donde se pisan.
 - **MetaTrader:** el programa (`mt5/BlastMasterExecutor.mq5`) se instala y compila con `python -m tools.ea_deploy`
   (T58). Un programa ya puesto en un gráfico sigue con la versión vieja hasta quitarlo y volver a ponerlo. En la demo
   corre una sola copia, en el gráfico de XAUUSD (las de otros gráficos no arrancan por el candado, T59); las órdenes
@@ -1464,10 +1478,12 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
 - [ ] T76c. 🖐 Apagado de emergencia como parámetro del programa (M2). (RF-53)
       Entrada `InpKillSwitch` que `BmCheckOrder` revisa junto con el archivo bandera; se corrige la frase de RF-53 y la
       fila de `validation.md`.
+      Código en la versión 1.11 (`5ceb637`: `InpKillSwitch` en `Checks.mqh` y `BlastMasterExecutor.mq5`); falta la verificación en el probador y corregir RF-53 y `validation.md`.
       Hecho cuando: en el probador, con la entrada encendida y sin bandera, la orden queda `kill_switch`.
 - [ ] T76d. 🖐 El programa revisa duplicados por análisis, no por plan (M3). (RF-27)
       Antes de colocar, mira las órdenes ya procesadas (`processing\`) con el mismo `trade_id` y aplica la comprobación
       de posiciones y transacciones a los números mágicos de todos sus planes.
+      Código en la versión 1.11 (`5ceb637`: `BmPlansOfTheAnalysis` y `BmPlanAlreadyTraded` en `Checks.mqh`, escenario `t76d`); falta la verificación en el probador.
       Hecho cuando: en el probador, dos planes del mismo análisis: el segundo queda `already_processed`.
 - [ ] T76. 🖐 Las 10 pruebas a propósito de la Etapa 2, en la cuenta demo y con el usuario presente (RF-59; criterios
       de finalización de la spec): apagado de emergencia, reinicio de MetaTrader con una operación abierta, orden
