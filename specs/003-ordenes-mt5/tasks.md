@@ -1504,6 +1504,12 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       impide hasta entonces (T63).
       Hecho cuando: las 10 están anotadas con `orders record-test` (`orders stage` las muestra hechas), cada una con su
       evidencia en `validation.md`, y `validation.md` tiene su veredicto final.
+      **Avance 2026-11-27 (T76 sigue abierta):** primer paso hecho en código: `BM_DEMO_PLACEMENT_ENABLED = true`, el test
+      cambiado a `test_the_program_places_on_the_demo_since_t76`, versión del programa 1.12 (para distinguirla de la 1.11
+      en el gráfico). SUITE: `2236 passed, 3 skipped, 511 warnings in 107.79s`; `.data/` no existe antes ni después.
+      **Nada desplegado ni enviado:** falta `python -m tools.ea_deploy` y volver a arrastrar el programa (con el usuario),
+      `EXECUTION_MODE=confirm` en el `.env` (lo cambia el usuario) y las órdenes, cada una confirmada por el usuario.
+      Con `suggest` el programa 1.12 no coloca nada aunque la constante esté encendida (no recibe órdenes).
 
 ## Trazabilidad RF → Tarea
 

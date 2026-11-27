@@ -9,10 +9,11 @@
 //| lee las ordenes con sus verificaciones (T62), coloca las dos      |
 //| mitades, cierra la que no quede con stop y objetivo (T63) y lleva |
 //| el stop de la mitad B a la entrada (T64), tambien con una mitad   |
-//| sola y despues de un reinicio (T65). En la cuenta demo no         |
-//| coloca ni cierra nada hasta T76 (BM_DEMO_PLACEMENT_ENABLED en     |
-//| Trade.mqh): por ahora opera solo en el probador. Desde T66        |
-//| anuncia tambien los cierres del broker y los cambios a mano.      |
+//| sola y despues de un reinicio (T65). En la cuenta demo coloca y   |
+//| cierra desde T76 (BM_DEMO_PLACEMENT_ENABLED en Trade.mqh, 1.12);  |
+//| solo si blast_master escribe una orden (modo confirm o auto).     |
+//| Desde T66 anuncia tambien los cierres del broker y los cambios a  |
+//| mano.                                                             |
 //|                                                                   |
 //| El protocolo con blast_master (archivos key=value en              |
 //| Common\Files\BlastMaster\<cuenta>\) esta en                       |
@@ -23,7 +24,7 @@
 //| archivo sin marca de codificacion como ANSI.                      |
 //+------------------------------------------------------------------+
 #property copyright   "blast_master"
-#property version     "1.11"
+#property version     "1.12"
 #property description "blast_master: ordenes de la cuenta demo (spec 003). En la demo todavia no opera."
 
 #include <BlastMaster/Magic.mqh>

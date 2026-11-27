@@ -54,7 +54,8 @@ def test_message_names_and_version_match_python():
                                                                               execution_channel.REQUEST_DEALS)
 
 
-def test_the_program_does_not_place_on_the_demo_before_t76():
-    """T63: el programa coloca en el probador; en la demo, recién desde T76 (convención de tasks.md: ninguna tarea
-    coloca una orden en la demo salvo T76). T76 cambia este test junto con la constante."""
-    assert constants("Trade.mqh")["BM_DEMO_PLACEMENT_ENABLED"] is False
+def test_the_program_places_on_the_demo_since_t76():
+    """T76 (2026-11-27): la colocación en la demo está encendida (antes, T63 la exigía apagada: ninguna tarea
+    colocaba en la demo salvo T76). Sigue sin enviar nada si el modo no es `confirm` o `auto`, si falta el golden
+    master o si el apagado de emergencia está activo; y el programa no arranca en una cuenta que no sea demo."""
+    assert constants("Trade.mqh")["BM_DEMO_PLACEMENT_ENABLED"] is True

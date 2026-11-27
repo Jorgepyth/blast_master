@@ -23,9 +23,9 @@
 //| asi que despues de un reinicio retoma sin repetir nada. Nunca     |
 //| cierra por el fin de semana ni por el cierre diario (RF-39).      |
 //|                                                                   |
-//| En la cuenta demo la colocacion y el cierre estan apagados hasta  |
-//| T76 (BM_DEMO_PLACEMENT_ENABLED): por ahora opera solo en el       |
-//| probador. Desde T66 tambien anuncia los cierres que no hizo el    |
+//| En la cuenta demo la colocacion y el cierre estan encendidos desde|
+//| T76 (BM_DEMO_PLACEMENT_ENABLED): opera en el probador y en la     |
+//| demo, nunca en otra cuenta. Desde T66 tambien anuncia los cierres que no hizo el    |
 //| programa (stop, objetivos, falta de margen, a mano), los cambios  |
 //| a mano, el deslizamiento y el llenado parcial.                    |
 //+------------------------------------------------------------------+
@@ -39,7 +39,7 @@
 #include "Events.mqh"
 #include "Checks.mqh"
 
-const bool   BM_DEMO_PLACEMENT_ENABLED = false;   // T76 la enciende: antes, ninguna tarea coloca en la demo
+const bool   BM_DEMO_PLACEMENT_ENABLED = true;    // T76 (2026-11-27): encendida. Solo la cuenta demo (el programa no arranca en otra)
 
 ulong g_bm_guard_problem_ms = 0;                  // cuando se aviso el ultimo cierre que no se pudo hacer
 

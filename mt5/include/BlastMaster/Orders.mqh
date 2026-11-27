@@ -9,9 +9,9 @@
 //| motivo y el archivo se borra. Una que pasa todas se marca         |
 //| procesada (se mueve a processing\) antes de cualquier colocacion. |
 //|                                                                   |
-//| La colocacion esta en Trade.mqh (T63). En la demo sigue apagada   |
-//| hasta T76: una orden que pasa todo deja not_placed con el motivo  |
-//| placement_disabled.                                               |
+//| La colocacion esta en Trade.mqh (T63). En la demo esta encendida  |
+//| desde T76; con BM_DEMO_PLACEMENT_ENABLED en false, una orden que  |
+//| pasa todo deja not_placed con el motivo placement_disabled.       |
 //+------------------------------------------------------------------+
 #ifndef BLASTMASTER_ORDERS_MQH
 #define BLASTMASTER_ORDERS_MQH
