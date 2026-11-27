@@ -1,6 +1,7 @@
 # Pre-registro de las órdenes automáticas en la cuenta demo
 
-- **Versión 1.0 — 2026-11-04.** Spec 003 (`specs/003-ordenes-mt5/`), RF-55, decisiones D31, D33 y D39.
+- **Versión 1.1 — 2026-11-27** (cambia solo el tope de spread del oro, sección 3; ver "Historial").
+  **Versión 1.0 — 2026-11-04.** Spec 003 (`specs/003-ordenes-mt5/`), RF-55, decisiones D31, D33 y D39.
 - **Se comitea antes de la Etapa 1** (`suggest`) y no se cambia después de ver una operación de la Etapa 3. Un cambio es
   una versión nueva, con fecha y motivo, comiteada antes de los datos a los que se aplica; nunca un arreglo.
 - **Qué fija:** las reglas con que el sistema opera la cuenta demo, las de riesgo, los criterios de la fase de
@@ -51,13 +52,27 @@
 
   | Activo | Tope fijo (p99) |
   |---|---|
-  | XAUUSD | 0.14 |
+  | XAUUSD | 0.24 (versión 1.1; la 1.0 decía 0.14) |
   | BTCUSD | 22.5 |
   | US500 | 0.5 |
   | USTEC | 1 |
 
-  En XAUUSD, de 14:00 a 15:59 de Guatemala (antes del cierre diario) el p99 sube a 0.40: con el tope de 0.14, un
-  análisis guardado en ese rato en general no se envía (`spread_too_wide`).
+  **Corrección de la versión 1.1 (solo XAUUSD).** El 0.14 salió del historial de ticks (`copy_ticks_range`), pero la
+  orden se valida contra la cotización del terminal (`SymbolInfoTick`, la misma del estado `status.txt` y del
+  programa de MetaTrader), y en el oro esa cotización es más ancha que el historial: el bid queda unos 0.05 más abajo
+  y el ask unos 0.05 más arriba, +0.10 de spread. Medido el 2026-11-27 de 06:58 a 07:35 de Guatemala, con una
+  muestra por segundo (2,213 muestras): el spread del sistema fue de 0.15 como mínimo (mediana 0.20, p95 0.22, p99
+  0.23, máximo 0.27), contra una mediana de 0.10 y un p99 de 0.14 en el historial de ticks de la misma ventana; la
+  diferencia media fue de 0.100 y solo 1 de 206 cotizaciones del estado existía en la historia. Con el tope de 0.14,
+  ninguna orden de oro podía enviarse nunca: en la Etapa 1, los 7 planes de oro con dirección quedaron por encima.
+  El tope sigue la misma regla de D39 (percentil 99 de lo que ve el sistema): 0.14 del historial + 0.10 de la
+  diferencia medida = **0.24**. Se vuelve a medir con otra muestra (la causa de los 0.10 no se conoce) y, si el p99
+  del estado cambia de forma clara, es una versión nueva. US500, BTCUSD y USTEC no cambian: no se vio la diferencia
+  en los planes de la Etapa 1 de US500 y BTCUSD, y USTEC no se midió con este método.
+
+  En XAUUSD, de 14:00 a 15:59 de Guatemala (antes del cierre diario) el p99 del historial sube a 0.40 (unos 0.50 en la
+  cotización del terminal): con el tope de 0.24, un análisis guardado en ese rato en general no se envía
+  (`spread_too_wide`).
 - **Apagado de emergencia:** el operador lo enciende en cualquier momento; mientras está encendido no se envía nada, y
   solo se vuelve a enviar cuando el operador lo apaga (RF-53, RF-54).
 
@@ -121,3 +136,4 @@ sistemático.
 | Versión | Fecha | Cambio |
 |---|---|---|
 | 1.0 | 2026-11-04 | Primera versión, antes de la Etapa 1 |
+| 1.1 | 2026-11-27 | Tope de spread de XAUUSD de 0.14 a 0.24: el 0.14 se midió en el historial de ticks y el sistema valida contra la cotización del terminal, que en el oro es 0.10 más ancha. Antes de la Etapa 3 y de cualquier operación; no cambia ninguna otra regla ni activo |
