@@ -61,11 +61,24 @@
       historial de la misma ventana, mediana 0.10 y p99 0.14; diferencia media 0.100; 1 de 206 cotizaciones del estado existía
       en la historia. Con 0.14 el oro no habría enviado ninguna orden. **Pre-registro 1.1: tope del oro 0.24** (0.14 + 0.10, la
       regla de D39 sobre lo que ve el sistema). No hace falta un tope por hora (solo 14:00–15:59 GT es distinto, y sigue
-      bloqueado). El efecto se comprobó solo en el oro. **Falta:** (a) el cambio de `SPREAD_MAX_PRICE` del oro en el `.env`
-      (requiere el permiso del usuario y un respaldo previo); (b) repetir la medición del estado otro día, para confirmar los
-      0.10 y el p99; (c) preguntar al chat del probador qué spread usó el backtest (+5,142 USD), por si fue el del historial
-      y no el del terminal. Los 2 `lot_below_minimum` (stops de 110 y 131 dólares) siguen siendo por el balance de 21,700 USD:
-      el lote mínimo exige un balance de 22,032 y 26,136 USD; sin decisión de cambiar el balance.
+      bloqueado). El efecto se comprobó solo en el oro.
+      - **(a) `.env`:** el usuario cambió `SPREAD_MAX_PRICE` del oro a `XAUUSD=0.24` el 2026-11-27.
+      - **(b) Segunda medición del estado, el mismo día** (07:44 a 08:25 GT, 2,460 muestras): spread mínimo 0.15, mediana
+        0.19, p99 0.20, máximo 0.21; diferencia media con el historial 0.100 (bid −0.05, ask +0.05); 0 de 232 cotizaciones del
+        estado existían en la historia. Confirma el +0.10, pero **no es una muestra independiente** (mismo día): falta otra
+        mañana (por ejemplo un lunes) antes de dar el p99 por firme. Con las dos ventanas (4,673 muestras) el máximo fue 0.27,
+        así que 0.24 bloquea unos pocos momentos (10 de 2,213 en la primera ventana, 0 en la segunda).
+      - **(c) Respuesta del chat del probador** (solo lectura, backtest del 2026-11-14): el probador usó un spread de entre
+        0.05 y 0.10 (las 27 ventas de oro entran exactamente al bid; las 19 compras, de 0.05 a 0.10 sobre el bid, mediana
+        0.07), cerca del de las barras y no del 0.20 del terminal. El tope de spread estaba **desactivado** en esa corrida
+        (`spread_max_price=1000000`, `spread_max_pct_of_risk=100`, también sin topes de exposición ni de riesgo), y no hubo
+        ningún `spread_too_wide`. De las 46 operaciones de oro, con el spread del terminal (historial + 0.10, entre 0.15 y
+        0.21): con el tope de 0.14 pasan 0 de 46, con 0.24 pasan 46 de 46. Pagar 0.10 más por operación cuesta unos 18 USD
+        sobre los 2,652 del oro (0.7%; 0.4% del total de +5,142) y del 0.10% al 0.45% de la unidad de riesgo por operación.
+        Apoya el 0.24. Margen a vigilar: el máximo del backtest fue 0.21 y el p99 en vivo 0.20–0.23; revisar los
+        `spread_too_wide` del oro en las primeras semanas de `confirm`.
+      - **`lot_below_minimum` del oro (stops de 110 y 131 dólares): decisión del usuario del 2026-11-27, se dejan como están.**
+        Siguen siendo por el balance de 21,700 USD (el lote mínimo exige 22,032 y 26,136); sin cambio de balance.
     - **Etapa 1 cumplida el 2026-11-27:** 12 planes distintos revisados, todos `matches`.
     - **`stale_data`:** 2 planes (11-11) con MetaTrader sin informar hace más de 60 s: MetaTrader tiene que estar abierto cuando se
       guarda el análisis.
