@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 from tests.fakes.fake_ea import FakeEA
-from tools.ea_scenarios import results, write_t62, write_t63, write_t64, write_t65, write_t66
+from tools.ea_scenarios import results, write_t62, write_t63, write_t64, write_t65, write_t66, write_t76d
 from tools.ea_scenarios import tester_channel as channel_in  # pytest no lo toma por un test
 from tools.execution_channel import FileChannel
 
@@ -97,3 +97,14 @@ def test_the_t66_orders_put_the_rejection_first(tmp_path):
     assert write_t66(str(tmp_path), start=START, price=Decimal("4062"), login="53056544", breakeven_missed=True) == [
         "999000042 valid: buy 0.01 + 0.01, stop 4022, targets 4062.10 / 4162"]
     assert files_under(tmp_path) == ["BlastMaster/tester/instructions/999000042.txt"]
+
+
+def test_the_t76d_plans_are_two_attempts_at_the_same_analysis(tmp_path):
+    """T76d: dos planes con distinto número y el mismo `trade_id`; el programa los trata como un solo caso."""
+    assert write_t76d(str(tmp_path), start=START, price=Decimal("4062"), login="53056544") == [
+        "999000051 valid: buy 0.01 + 0.01, same analysis (tester-t76d-same-analysis)",
+        "999000052 valid: buy 0.01 + 0.01, same analysis (tester-t76d-same-analysis)"]
+    channel = channel_in(str(tmp_path))
+    first, second = (channel.read_message(f"instructions/{n}") for n in (999000051, 999000052))
+    assert first["trade_id"] == second["trade_id"] == "tester-t76d-same-analysis"
+    assert first["plan_number"] != second["plan_number"]

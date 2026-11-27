@@ -40,7 +40,6 @@
 #include "Checks.mqh"
 
 const bool   BM_DEMO_PLACEMENT_ENABLED = false;   // T76 la enciende: antes, ninguna tarea coloca en la demo
-const string BM_PROCESSING_DIR         = "processing";
 
 ulong g_bm_guard_problem_ms = 0;                  // cuando se aviso el ultimo cierre que no se pudo hacer
 

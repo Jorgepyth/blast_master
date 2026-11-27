@@ -31,6 +31,9 @@ por el broker (volumen de más), 999000042 compra con el primer objetivo a 0.10 
 entrada y stop), 999000043 venta con los dos objetivos junto al precio (primer objetivo y objetivo final) y 999000044
 venta con el stop a 0.70 (stop de las dos). El rechazo va primero: después, tres análisis con posiciones llegarían al
 máximo de exposición. Con `--breakeven-missed`, solo la compra 999000042, para correrla con la espera de T64.
+`python -m tools.ea_scenarios t76d --start ... --price ... --login <cuenta>`: dos planes del mismo análisis (999000051 y
+999000052): el programa coloca el primero y deja el segundo `already_processed` (T76d). Para T76c, la orden de `t64` con
+la entrada `InpKillSwitch` del programa encendida y sin bandera: queda `kill_switch`.
 `python -m tools.ea_scenarios results` muestra los eventos que dejó el programa en esa carpeta.
 """
 import argparse
@@ -160,6 +163,18 @@ def write_t66(common_files_dir: str, *, start: datetime, price: Decimal, login: 
             f"targets {o.tp_a} / {o.tp_b}" for o in orders]
 
 
+def write_t76d(common_files_dir: str, *, start: datetime, price: Decimal, login: str) -> List[str]:
+    """La prueba de T76d: dos planes del mismo análisis (un reintento), los dos válidos. El primero se coloca; el
+    segundo, que es el mismo caso, queda `already_processed` aunque su número de plan sea otro. Devuelve qué escribió."""
+    channel = tester_channel(common_files_dir)
+    clear(channel)
+    orders = [replace(_order(plan, start, price, login), trade_id="tester-t76d-same-analysis") for plan in (51, 52)]
+    for order in orders:
+        _write(channel, order, written=start, expires=start + timedelta(days=1))
+    return [f"{o.plan_number} valid: {o.side} {o.volume_half} + {o.volume_half}, same analysis ({o.trade_id})"
+            for o in orders]
+
+
 def results(common_files_dir: str) -> List[str]:
     events = tester_channel(common_files_dir).read_events()
     lines = [f"{e.plan_number} {e.kind} {e.fields.get('reason', '')} {e.fields.get('detail', '')}".rstrip()
@@ -179,7 +194,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     t62.add_argument("--kill-switch", action="store_true")
     for command, text in (("t63", "the order for the T63 placement checks in the strategy tester"),
                           ("t64", "the order for the T64 half B checks in the strategy tester"),
-                          ("t65", "the order for the T65 single half and restart checks in the strategy tester")):
+                          ("t65", "the order for the T65 single half and restart checks in the strategy tester"),
+                          ("t76d", "two plans of the same analysis for the T76d duplicate check in the strategy tester")):
         one = sub.add_parser(command, help=text)
         for name in ("--start", "--price", "--login"):
             one.add_argument(name, required=True, type=Decimal if name == "--price" else str)
@@ -200,8 +216,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.command == "t66":
         lines = write_t66(CONFIG.mt5_common_files_dir, start=start, price=args.price, login=args.login,
                           breakeven_missed=args.breakeven_missed)
-    elif args.command in ("t63", "t64", "t65"):
-        write = {"t63": write_t63, "t64": write_t64, "t65": write_t65}[args.command]
+    elif args.command in ("t63", "t64", "t65", "t76d"):
+        write = {"t63": write_t63, "t64": write_t64, "t65": write_t65, "t76d": write_t76d}[args.command]
         lines = write(CONFIG.mt5_common_files_dir, start=start, price=args.price, login=args.login)
     else:
         lines = write_t62(CONFIG.mt5_common_files_dir, start=start, price=args.price, login=args.login,

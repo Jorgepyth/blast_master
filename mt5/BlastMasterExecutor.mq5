@@ -23,7 +23,7 @@
 //| archivo sin marca de codificacion como ANSI.                      |
 //+------------------------------------------------------------------+
 #property copyright   "blast_master"
-#property version     "1.10"
+#property version     "1.11"
 #property description "blast_master: ordenes de la cuenta demo (spec 003). En la demo todavia no opera."
 
 #include <BlastMaster/Magic.mqh>
@@ -34,6 +34,11 @@
 
 // Cada cuanto corre OnTimer, en segundos (plan 1: temporizador de 1 s).
 #define BM_TIMER_SECONDS    1
+
+// Apagado de emergencia desde el programa (RF-53, T76c): encendido, no se coloca ninguna orden nueva; las posiciones
+// abiertas siguen con su stop y su objetivo. Sirve aunque el canal o blast_master no respondan. Cambiarlo en
+// Propiedades del programa (F7) reinicia el programa y toma el valor nuevo.
+input bool     InpKillSwitch            = false;  // Apagado de emergencia: no coloca ordenes nuevas (RF-53)
 
 // Entradas solo para las pruebas del probador (T63 a T67). Fuera del probador no hacen nada.
 // T63: las mitades salen sin stop ni objetivo y no se les ponen, para ver el cierre con protection_failed.
@@ -131,6 +136,9 @@ bool BmStart(string &reason)
                          : "BlastMasterExecutor: InpTesterGolden only works in the tester: ignored (%d)",
                   tester ? BmGoldenLoad(g_channel) : 0);
    BmLoadReported(g_channel);
+   g_bm_kill_switch_param = InpKillSwitch;
+   if(InpKillSwitch)
+      Print("BlastMasterExecutor: InpKillSwitch is on: no new order will be placed (RF-53, T76c)");
    g_bm_tester_event_failures = tester ? InpTesterEventFailures : 0;
    g_bm_tester_drop_queue = tester && InpTesterDropQueue;
    g_bm_tester_no_candles = tester && InpTesterNoCandles;
