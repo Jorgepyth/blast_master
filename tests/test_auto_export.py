@@ -78,7 +78,7 @@ def _lock(bank_root, symbol, pid=None):
 
 def test_saving_an_analysis_launches_one_background_export_and_does_not_wait(env, db, clock, capsys):
     popen, data, _ = env
-    record = _run(db, _xau_selects(), texts=("4568", "4584", "4520"))
+    record = _run(db, _xau_selects(), texts=("4584", "4520"))
     out = capsys.readouterr().out
     _saved_and_finished(out)
     assert record.asset == "XAUUSDT.P"
@@ -101,7 +101,7 @@ def test_with_auto_export_off_saving_launches_nothing_and_reads_nothing(env, db,
         raise AssertionError("symbols looked up with AUTO_EXPORT off")
 
     monkeypatch.setattr(auto_export, "symbols_for_assets", not_called)
-    _run(db, _xau_selects(), texts=("4568", "4584", "4520"))
+    _run(db, _xau_selects(), texts=("4584", "4520"))
     out = capsys.readouterr().out
     _saved_and_finished(out)
     assert popen.calls == [] and "Candle export" not in out
@@ -110,7 +110,7 @@ def test_with_auto_export_off_saving_launches_nothing_and_reads_nothing(env, db,
 def test_an_export_already_running_is_not_launched_again(env, db, clock, capsys):
     popen, _, bank_root = env
     _lock(bank_root, "XAUUSD")
-    _run(db, _xau_selects(), texts=("4568", "4584", "4520"))
+    _run(db, _xau_selects(), texts=("4584", "4520"))
     out = capsys.readouterr().out
     _saved_and_finished(out)
     assert popen.calls == [] and "Candle export already running: XAUUSD" in out
@@ -118,10 +118,10 @@ def test_an_export_already_running_is_not_launched_again(env, db, clock, capsys)
 
 def test_a_launch_that_fails_never_blocks_the_save(env, db, clock, capsys, monkeypatch):
     monkeypatch.setattr(auto_export, "Popen", FakePopen(error=FileNotFoundError("python not found")))
-    record = _run(db, _xau_selects(), texts=("4568", "4584", "4520"))
+    record = _run(db, _xau_selects(), texts=("4584", "4520"))
     out = capsys.readouterr().out
     _saved_and_finished(out)
-    assert float(record.mark_price) == 4568
+    assert float(record.edge_validation_price) == 4584
     assert "Candle export skipped: sync_not_launched: python not found" in out
 
 
@@ -130,16 +130,16 @@ def test_an_unexpected_error_in_the_trigger_never_blocks_the_save(env, db, clock
         raise RuntimeError("bank unreadable")
 
     monkeypatch.setattr(auto_export, "start_export", broken)
-    record = _run(db, _xau_selects(), texts=("4568", "4584", "4520"))
+    record = _run(db, _xau_selects(), texts=("4584", "4520"))
     out = capsys.readouterr().out
     _saved_and_finished(out)
-    assert float(record.mark_price) == 4568
+    assert float(record.edge_validation_price) == 4584
     assert "Candle export skipped: RuntimeError: bank unreadable" in out
 
 
 def test_an_asset_without_mt5_symbol_launches_nothing(env, db, clock, capsys):
     popen, _, _ = env
-    _run(db, _selects(), texts=("4568", "4584", "4520"))  # asset "XAU/USD"
+    _run(db, _selects(), texts=("4584", "4520"))  # asset "XAU/USD"
     _saved_and_finished(capsys.readouterr().out)
     assert popen.calls == []
 

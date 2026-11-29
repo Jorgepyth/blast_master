@@ -106,6 +106,15 @@ def _isolated_cwd(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
 
 
+@pytest.fixture(autouse=True)
+def _no_real_metatrader_channel(monkeypatch):
+    """T76f: el Mark Price de un análisis nuevo se lee del canal de MetaTrader. Ningún test lee el canal real del `.env`
+    de quien corre la suite: la cuenta del broker queda sin canal (sin login ni carpeta). Un test que necesita un canal
+    arma el suyo con `monkeypatch.setattr("config.execution.BROKER_ACCOUNT", ...)`."""
+    from config.execution import broker_account_from_config, load_execution_config
+    monkeypatch.setattr("config.execution.BROKER_ACCOUNT", broker_account_from_config(load_execution_config({})))
+
+
 @pytest.fixture
 def unverified_symbol(monkeypatch):
     """Un símbolo NO VERIFICADO de prueba (`TESTUNV`, alias `TESTUNV.P`). Desde el 2026-10-20 todos los símbolos reales
