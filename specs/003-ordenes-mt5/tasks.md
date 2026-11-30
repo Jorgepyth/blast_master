@@ -1534,6 +1534,16 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
         el primer objetivo a ~0.10 de la entrada; la A cierra en su objetivo y el precio ya pasó la entrada: esperado la
         B cerrada a mercado y `breakeven_missed` (RF-30). Antes de escribir la herramienta se define con el usuario el
         método exacto de (7) y (8).
+      **Diseño escrito el 2026-11-30 en `specs/003-ordenes-mt5/diseno-ordenes-t76.md`, pendiente de aprobación del
+      usuario.** Las entradas del probador (`InpTesterRejectPlan`, `InpTesterOnlyHalfB`, `InpTesterBreakevenDelayS`) no
+      sirven en la demo: el programa las ignora fuera del probador. Resumen: módulo nuevo `tools/demo_t76_orders.py`
+      (no se amplía `ea_scenarios.py`, que tiene el invariante de escribir solo en la carpeta del probador) y
+      `WRITERS` de `tests/test_broker_write_guard.py` con un nombre más; `duplicate_order` reescribe el plan 1000012
+      tal cual (riesgo cero, eventos de un plan que existe); `broker_rejection` y `single_half` con el stop o `tp_b`
+      del lado equivocado (el programa no revisa los lados: lo rechaza el broker), que es la limitación honesta del
+      método; `breakeven_missed` con el programa fuera del gráfico mientras el precio vuelve. Pendiente de decisión del
+      usuario: qué hacer con los avisos de `ingest_events` por los planes reservados `998……` (archivar esas líneas o
+      convivir con el aviso en cada apertura).
       **Hallazgo del 2026-11-30 en la prueba `manual_intervention` (programa 1.12):** al cerrar a mano la mitad B de BTC
       (posición 2132583688, 17:42:30 UTC), el programa no anunció ningún evento. Causa: la transacción de cierre hecha en la
       terminal queda con `DEAL_MAGIC = 0` (se confirmó con el historial: `magic 0, reason client`), y `BmReportCloses`
