@@ -1514,6 +1514,26 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       (US500, compra, 2×1.3 lotes, 0.96% de riesgo), enviada y llenada sin deslizamiento. **Prueba 1 de 10 hecha:
       `kill_switch`** (evidencia en `validation.md`, anotada con `orders record-test`). `orders stage`: órdenes
       conciliadas 0/30, pruebas 1/10. Faltan 9 pruebas y las 30 órdenes.
+      **Plan de las 9 pruebas que faltan (propuesto 2026-11-30, orden y cómo se provoca cada una):**
+      - *Sin código nuevo, con MetaTrader y el usuario:* (1) `second_program_copy`: arrastrar otra copia a otro gráfico;
+        esperado `did not start: another copy is already running ... error 5004` y la copia original sigue (ya se vio sin
+        querer el 2026-11-27 12:47). (2) `foreign_position`: abrir a mano una posición mínima (número mágico 0) y reiniciar el
+        programa; esperado `N others left alone` en el arranque y ninguna acción sobre ella. (3) `account_change`: entrar en
+        MetaTrader a OTRA cuenta demo (nunca una real) y volver; esperado: el programa se detiene o no actúa y blast_master
+        no envía; al volver a 53056544 se vuelve a arrastrar. (4) `mt5_restart_with_open_trade`: con una operación propia
+        abierta (hoy, plan 1000012 de US500), cerrar y reabrir MetaTrader; esperado: `own positions, rebuilt from the
+        account`, sin eventos repetidos (mismos `ea-deal-*`) ni colocación nueva. (5) `manual_intervention`, después de
+        la 4: cerrar a mano una mitad propia; esperado: evento de cierre manual y, al abrir blast_master, el motivo
+        obligatorio (RF-43), sin bloquear nada.
+      - *Necesitan órdenes escritas a mano en el canal de la demo (herramienta nueva, cada orden con confirmación del
+        usuario; hay que ampliar `WRITERS` en `tests/test_broker_write_guard.py`, a la vista y con aprobación):*
+        (6) `duplicate_order`: un segundo plan con el `trade_id` de una operación ya colocada; esperado `already_processed`.
+        (7) `broker_rejection`: volumen que el broker rechace (como el `INVALID_VOLUME` del probador); esperado `rejected`
+        en las dos mitades y `not sent: broker_rejected`. (8) `single_half`: una sola mitad entra (la otra rechazada o
+        sin enviar); esperado `incomplete` y la mitad sola con su objetivo (RF-34). (9) `breakeven_missed`: XAUUSD 0.01 con
+        el primer objetivo a ~0.10 de la entrada; la A cierra en su objetivo y el precio ya pasó la entrada: esperado la
+        B cerrada a mercado y `breakeven_missed` (RF-30). Antes de escribir la herramienta se define con el usuario el
+        método exacto de (7) y (8).
 
 ## Trazabilidad RF → Tarea
 
