@@ -24,7 +24,7 @@
 //| archivo sin marca de codificacion como ANSI.                      |
 //+------------------------------------------------------------------+
 #property copyright   "blast_master"
-#property version     "1.12"
+#property version     "1.13"
 #property description "blast_master: ordenes de la cuenta demo (spec 003). En la demo todavia no opera."
 
 #include <BlastMaster/Magic.mqh>

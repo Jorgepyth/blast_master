@@ -1534,6 +1534,13 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
         el primer objetivo a ~0.10 de la entrada; la A cierra en su objetivo y el precio ya pasó la entrada: esperado la
         B cerrada a mercado y `breakeven_missed` (RF-30). Antes de escribir la herramienta se define con el usuario el
         método exacto de (7) y (8).
+      **Hallazgo del 2026-11-30 en la prueba `manual_intervention` (programa 1.12):** al cerrar a mano la mitad B de BTC
+      (posición 2132583688, 17:42:30 UTC), el programa no anunció ningún evento. Causa: la transacción de cierre hecha en la
+      terminal queda con `DEAL_MAGIC = 0` (se confirmó con el historial: `magic 0, reason client`), y `BmReportCloses`
+      descartaba toda transacción cuyo número mágico no fuera propio; el probador no lo vio porque no cierra "a mano". Arreglo
+      (versión 1.13): `BmReportCloses` toma el número mágico de la transacción de entrada de la misma posición. Compilado
+      sin errores ni advertencias; suite `2236 passed, 3 skipped, 511 warnings in 128.00s`. Falta ponerla en el gráfico
+      (con ella, el cierre de hoy se anuncia desde el historial, `ea-deal-1716121603`) y anotar la prueba.
 
 ## Trazabilidad RF → Tarea
 
