@@ -169,3 +169,9 @@ reinicia con uno de ellos en la cola, se pierde. No afecta a los topes, que sale
   `golden_master_passed` (`python -m tools.golden_master --approve`), configurar `MT5_COMMON_FILES_DIR` y
   `DEMO_ACCOUNT_LOGIN`, y pasar por la Etapa 1 (10 planes revisados a mano, D32) antes de `confirm`.
 - Con las 10 anotadas, el veredicto final de esta spec.
+
+### Pruebas de la Etapa 2 hechas (T76)
+
+| Prueba | Fecha | Evidencia |
+|---|---|---|
+| `kill_switch` (RF-53, RF-54) | 2026-11-30 | Demo `53056544`, programa 1.12, modo `confirm`, con la operación del plan 1000012 (US500, dos mitades de 1.3) abierta. El plan 11 (XAUUSD venta, 0.02 lotes) esperaba confirmación; `orders kill-switch on` a las 06:43:04 lo canceló (`Cancelled plans: 11`, evento `kill_switch` en `order_event`) y escribió `kill_switch.flag` en el canal. Al confirmar después, el wizard recalculó el plan 12 con `no order: kill_switch`; no se escribió nada en `requests/`, `instructions/` ni `processing/`. `orders kill-switch off` a las 06:44:22 borró el archivo bandera (registro de control: `on` y `off`, por `cli`). Las dos posiciones de US500 conservaron su stop y su objetivo. Anotada con `orders record-test kill_switch`. Observación: el wizard sigue preguntando "Send this order?" y la ansiedad con el interruptor encendido; el rechazo llega al recalcular (seguro, mejorable). |

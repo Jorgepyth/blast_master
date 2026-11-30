@@ -1510,6 +1510,10 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       **Nada desplegado ni enviado:** falta `python -m tools.ea_deploy` y volver a arrastrar el programa (con el usuario),
       `EXECUTION_MODE=confirm` en el `.env` (lo cambia el usuario) y las órdenes, cada una confirmada por el usuario.
       Con `suggest` el programa 1.12 no coloca nada aunque la constante esté encendida (no recibe órdenes).
+      **2026-11-30:** programa 1.12 en el gráfico de la demo y `EXECUTION_MODE=confirm`. Primera orden real: plan 1000012
+      (US500, compra, 2×1.3 lotes, 0.96% de riesgo), enviada y llenada sin deslizamiento. **Prueba 1 de 10 hecha:
+      `kill_switch`** (evidencia en `validation.md`, anotada con `orders record-test`). `orders stage`: órdenes
+      conciliadas 0/30, pruebas 1/10. Faltan 9 pruebas y las 30 órdenes.
 
 ## Trazabilidad RF → Tarea
 
