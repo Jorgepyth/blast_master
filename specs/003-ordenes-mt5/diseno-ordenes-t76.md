@@ -1,7 +1,8 @@
 # Diseño: órdenes a mano en la demo para las 4 pruebas que faltan de T76
 
-- **Fecha:** 2026-11-30. **Estado: propuesta, pendiente de la aprobación del usuario.** Nada de esto está escrito en
-  código todavía.
+- **Fecha:** 2026-11-30. **Estado: aprobado por el usuario el 2026-12-01 y escrito** en `tools/demo_t76_orders.py` +
+  `tests/test_demo_t76_orders.py` (20 tests, suite completa `2256 passed, 3 skipped`). Un detalle de `duplicate_order`
+  se refinó al escribir el código — ver la nota en §3(1). Aún no se usó contra la demo real.
 - **Para qué:** las 4 pruebas de la Etapa 2 que faltan (`duplicate_order`, `broker_rejection`, `single_half`,
   `breakeven_missed`) necesitan situaciones que los análisis de cada mañana no producen. En el probador se forzaron con
   entradas del programa (`InpTesterRejectPlan`, `InpTesterOnlyHalfB`, `InpTesterBreakevenDelayS`), y esas entradas
@@ -36,14 +37,16 @@ son 1 USD por cada dólar de oro: las pérdidas o ganancias de estas pruebas son
 
 ### (1) `duplicate_order` — orden duplicada (RF-27)
 
-- **Cómo:** se vuelve a escribir **la misma orden del plan 1000012** (US500, el de hoy, con sus dos posiciones
-  abiertas), copiada tal cual de `processing/1000012.txt`, solo con `written_utc` y `expires_utc` nuevos.
-- **Esperado:** `not_placed` con `already_processed`, con el detalle de la posición abierta con el número mágico de ese
-  plan. No se coloca nada, no se abre ninguna posición.
-- **Ventaja:** es la prueba más limpia de las cuatro. No crea ninguna posición y sus eventos pertenecen a un plan que
-  **sí** existe en la DB, así que blast_master los ingiere sin problemas.
-- **Requisito:** `anchor_utc` tiene que ser el real del plan (12:25Z de hoy), para que la revisión del historial de
-  transacciones abarque las entradas de hoy. Al copiar el archivo, sale solo.
+- **Cómo (refinado al escribir el código, 2026-12-01):** no se reescribe el plan real tal cual — eso arriesgaba chocar
+  con el archivo que ya está en `processing/`. En su lugar, un plan **nuevo, reservado** (998000001) con el **mismo
+  `trade_id`** que un plan real ya colocado (lo elige el operador, por `--trade-id`/`--symbol`/`--side`). El programa
+  busca en `processing/` los planes del mismo análisis por `trade_id` (`BmPlansOfTheAnalysis`), encuentra el plan real
+  con una posición abierta, y rechaza el nuevo. Es exactamente el mecanismo que T76d ya probó en el probador (dos
+  planes de un mismo análisis, el segundo `already_processed`), así que no es un camino nuevo sin verificar.
+- **Esperado:** `not_placed` con `already_processed`, con el detalle de la posición abierta con el número mágico del
+  plan real. No se coloca nada, no se abre ninguna posición.
+- **Ventaja:** es la prueba más limpia de las cuatro. No crea ninguna posición, y el único evento que deja
+  (`not_placed`) es de un plan reservado, no de uno real.
 
 ### (2) `broker_rejection` — el broker rechaza las dos mitades (RF-33)
 

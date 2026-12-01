@@ -1548,16 +1548,28 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
         el primer objetivo a ~0.10 de la entrada; la A cierra en su objetivo y el precio ya pasó la entrada: esperado la
         B cerrada a mercado y `breakeven_missed` (RF-30). Antes de escribir la herramienta se define con el usuario el
         método exacto de (7) y (8).
-      **Diseño escrito el 2026-11-30 en `specs/003-ordenes-mt5/diseno-ordenes-t76.md`, pendiente de aprobación del
-      usuario.** Las entradas del probador (`InpTesterRejectPlan`, `InpTesterOnlyHalfB`, `InpTesterBreakevenDelayS`) no
-      sirven en la demo: el programa las ignora fuera del probador. Resumen: módulo nuevo `tools/demo_t76_orders.py`
-      (no se amplía `ea_scenarios.py`, que tiene el invariante de escribir solo en la carpeta del probador) y
-      `WRITERS` de `tests/test_broker_write_guard.py` con un nombre más; `duplicate_order` reescribe el plan 1000012
-      tal cual (riesgo cero, eventos de un plan que existe); `broker_rejection` y `single_half` con el stop o `tp_b`
+      **Diseño escrito el 2026-11-30 en `specs/003-ordenes-mt5/diseno-ordenes-t76.md`, aprobado por el usuario el
+      2026-12-01.** Las entradas del probador (`InpTesterRejectPlan`, `InpTesterOnlyHalfB`, `InpTesterBreakevenDelayS`)
+      no sirven en la demo: el programa las ignora fuera del probador. Módulo nuevo `tools/demo_t76_orders.py` (no se
+      amplía `ea_scenarios.py`, que tiene el invariante de escribir solo en la carpeta del probador) y `WRITERS` de
+      `tests/test_broker_write_guard.py` con un nombre más. `broker_rejection` y `single_half` con el stop o `tp_b`
       del lado equivocado (el programa no revisa los lados: lo rechaza el broker), que es la limitación honesta del
-      método; `breakeven_missed` con el programa fuera del gráfico mientras el precio vuelve. Pendiente de decisión del
-      usuario: qué hacer con los avisos de `ingest_events` por los planes reservados `998……` (archivar esas líneas o
-      convivir con el aviso en cada apertura).
+      método; `breakeven_missed` con el programa fuera del gráfico mientras el precio vuelve. **Refinado al escribir
+      el código:** `duplicate_order` no reescribe el plan real tal cual (riesgo de choque con el archivo que ya está en
+      `processing/`) — escribe un plan nuevo, reservado (998000001), con el mismo `trade_id` que el plan real ya
+      colocado; es el mismo mecanismo que ya probó T76d en el probador (dos planes, un análisis), así que no es un
+      método nuevo sin verificar. Pendiente de decisión del usuario: qué hacer con los avisos de `ingest_events` por
+      los planes reservados `998……` (el comando `cleanup` del módulo los archiva con backup, o se puede convivir con
+      el aviso en cada apertura).
+      **Escrita 2026-12-01: `tools/demo_t76_orders.py` + `tests/test_demo_t76_orders.py` (20 tests) + `WRITERS` de
+      `tests/test_broker_write_guard.py` con el nombre nuevo.** Cada escenario usa el volumen mínimo real del activo
+      (`config/contract_specs.py`), toma el estado/config en vivo igual que `send_plan` (sin copiar la fórmula), y
+      pasa por las guardas del diseño (cuenta demo, estado fresco ≤60s, mercado abierto, sin posición sintética ya
+      abierta) antes de mostrar la orden; sin `--apply` solo la muestra, con `--apply` pide escribir `APPLY`.
+      `duplicate_order` recibe `--trade-id`/`--symbol`/`--side` del plan real a duplicar, por la terminal (no
+      hardcodeado). Subcomandos `status` y `cleanup` (archiva, con backup, las líneas 998…… del log de eventos de
+      hoy). Suite completa: `2256 passed, 3 skipped, 511 warnings in 117.43s`; `.data/` no existe antes ni después.
+      Aún sin usar contra la demo real: siguen las 4 pruebas.
       **Hallazgo del 2026-11-30 en la prueba `manual_intervention` (programa 1.12):** al cerrar a mano la mitad B de BTC
       (posición 2132583688, 17:42:30 UTC), el programa no anunció ningún evento. Causa: la transacción de cierre hecha en la
       terminal queda con `DEAL_MAGIC = 0` (se confirmó con el historial: `magic 0, reason client`), y `BmReportCloses`
