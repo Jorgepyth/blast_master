@@ -89,6 +89,20 @@
       de 3, el 1%, el spread, el criterio de validación y los topes de pérdida. Ya ocurre: 5 cambios de dirección consecutivos en
       los planes con dirección de la Etapa 1 (3 en el oro, 2 en US500). Se descartaron bloquear el contrario (código nuevo y
       contradice D1) y netear (no sirve en cobertura). Escrito en el pre-registro 1.2.
+  - **A validar más adelante (anotado 2026-12-01, pedido del usuario, sin tocar código):** un error de tecleo en el
+    precio de validación (BTCUSD, puso 6,400 en vez de 64,000) y la reparación posterior dejaron el análisis sin poder
+    enviar orden, con el motivo `levels_contradict_direction` (`core/order_plan.py:_levels_ok`, no
+    `level_already_touched`, que es un chequeo distinto y anterior en `core/execution_rules.py`, RF-6). Revisado en la
+    DB: el análisis quedó con `market_bias=Bullish`, `edge_validation_price=64000` (reparado),
+    `structural_invalidation=59000`, pero `mark_price=64153` — ya por encima del objetivo reparado. El chequeo exige
+    `stop < entry < target` en una compra; con el precio de entrada ya pasado del objetivo, la relación es imposible
+    para un long y el sistema tiene razón en no dejar enviar. La reparación tardó unos 9 minutos (12:37 a 12:46 GT) y
+    en ese rato el precio subió de debajo de 64,000 a 64,153: la ventana para que el nivel corregido siguiera siendo
+    válido ya se había cerrado antes de terminar de repararlo. Queda para más adelante evaluar, sin implementar nada
+    todavía: (a) si el mensaje debería distinguir este caso ("el precio ya pasó el nivel corregido") del de un dato mal
+    cargado sin relación con el tiempo, y (b) si el flujo de reparación debería avisar cuanto antes que el precio se
+    movió, en vez de dejar que el operador lo descubra al terminar. No es un bug del gate: es, en este caso, el gate
+    funcionando con datos que ya no describen el mercado actual.
   - **Otros pendientes:** `NOTION_ORIGIN_PROPERTY` en el `.env` (las operaciones automáticas esperan hasta tenerla); el push de
     `main` a GitHub (lo hace el usuario, unos 140 commits); la versión 1.11 del programa en el gráfico de MetaTrader (quitar
     la copia y volver a arrastrarla; MetaTrader carga la última versión compilada al abrirse); la tercera medición del
