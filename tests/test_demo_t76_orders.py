@@ -159,14 +159,17 @@ def test_single_half_puts_only_tp_b_on_the_wrong_side(tmp_path):
     assert instruction.tp_b < Decimal("3650.20")                     # B: del lado que no corresponde
 
 
-def test_breakeven_missed_has_a_near_first_target_and_a_far_stop(tmp_path):
+def test_breakeven_missed_has_a_near_first_target_matching_the_stop_distance(tmp_path):
+    """tp_a consistente con el stop (RF-9/RF-31: el programa recalcula el primer objetivo a una unidad de ganancia,
+    |entry-stop|, sin pasar tp_b) y tp_b lejos, para que la B no alcance su propio objetivo junto con la A."""
     ea(tmp_path)
     status = live_status(channel(tmp_path), now=NOW, account=account())
     instruction = plan_breakeven_missed(status, now=NOW, account=account(), cfg=cfg())
     assert instruction.plan_number == 998_000_004
     entry = Decimal("3650.20")
-    assert instruction.tp_a - entry == Decimal("0.30")
-    assert entry - instruction.stop == 6
+    assert instruction.tp_a - entry == 3
+    assert entry - instruction.stop == 3
+    assert instruction.tp_b - entry == 20
 
 
 # --- confirm_and_write: sin --apply no escribe; con --apply, solo si se escribe APPLY -----------------------------------

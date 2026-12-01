@@ -166,13 +166,19 @@ def plan_single_half(status, *, now: datetime, account: BrokerAccount, cfg: Exec
 
 
 def plan_breakeven_missed(status, *, now: datetime, account: BrokerAccount, cfg: ExecutionConfig) -> Instruction:
-    """998000004: XAUUSD, compra, primer objetivo a 0.30 (que la A cierre pronto) y stop a 6 (que la B no se cierre
-    por su cuenta). No fuerza el `breakeven_missed`: eso depende de que el precio vuelva a bajar de la entrada
-    mientras el programa está fuera del gráfico (ver el aviso que imprime `main`)."""
+    """998000004: XAUUSD, compra. `tp_a` consistente con el stop (RF-9/RF-31: el programa siempre recalcula el
+    primer objetivo a una unidad de ganancia — `|entry-stop|` — sin pasar `tp_b`; un `tp_a` que no respete eso se
+    sobrescribe en el primer llenado con deslizamiento, por mínimo que sea, casi inevitable en una cuenta real).
+    Unidad de 3 (stop a 3): bastante cerca para cerrar en minutos con el oro moviéndose como hoy. `tp_b` lejos (20),
+    para que la B no alcance su propio objetivo al mismo tiempo que la A — eso fue lo que pasó en el primer intento
+    de esta prueba (2026-12-01, ~16:28 UTC): con `tp_b` a solo 3, la A recalculada y la B llegaron juntas, sin que el
+    `breakeven_missed` tuviera ninguna chance de dispararse. No fuerza el resultado: depende de que el precio vuelva
+    a bajar de la entrada mientras el programa está fuera del gráfico (ver el aviso que imprime `main`)."""
     tick = symbol_status(status, "XAUUSD")
-    entry, stop, tp_a = tick.ask, tick.ask - 6, tick.ask + Decimal("0.30")
+    entry, unit = tick.ask, Decimal("3")
+    stop, tp_a = entry - unit, entry + unit
     return _base_instruction(plan_number=PLAN_OF["breakeven_missed"], trade_id="demo-t76-breakeven-missed",
-                             symbol="XAUUSD", side="buy", stop=stop, tp_a=tp_a, tp_b=entry + 3,
+                             symbol="XAUUSD", side="buy", stop=stop, tp_a=tp_a, tp_b=entry + 20,
                              level_validation=entry + 200, level_invalidation=entry - 200,
                              anchor_utc=now - timedelta(minutes=1), status=status, account=account, cfg=cfg)
 
