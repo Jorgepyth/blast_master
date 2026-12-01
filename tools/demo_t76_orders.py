@@ -108,6 +108,27 @@ def no_synthetic_position_open(status, plan_number: int) -> None:
                                f"close it, or pick a different reserved plan, before writing another one")
 
 
+def next_free_plan(channel: FileChannel, preferred: int) -> int:
+    """El número de plan reservado a usar: `preferred` si ningún archivo lo usó todavía (en `instructions/` o
+    `processing/`, los dos nunca se borran), o el siguiente libre. Un plan ya usado una vez queda `already_processed`
+    para siempre (`Orders.mqh:67`) — un reintento de la misma prueba necesita un número nuevo."""
+    used = set()
+    for folder in ("instructions", "processing"):
+        path = os.path.join(channel.root, folder)
+        if not os.path.isdir(path):
+            continue
+        for name in os.listdir(path):
+            stem = name[:-4] if name.endswith(".txt") else None
+            if stem and stem.isdigit() and RESERVED_FIRST <= int(stem) <= RESERVED_LAST:
+                used.add(int(stem))
+    plan = preferred
+    while plan in used:
+        plan += 1
+    if plan > RESERVED_LAST:
+        raise GuardRefused(f"no free reserved plan number left ({RESERVED_FIRST}-{RESERVED_LAST})")
+    return plan
+
+
 def _base_instruction(*, plan_number: int, trade_id: str, symbol: str, side: str, stop: Decimal, tp_a: Decimal,
                       tp_b: Decimal, level_validation: Decimal, level_invalidation: Decimal, anchor_utc: datetime,
                       status, account: BrokerAccount, cfg: ExecutionConfig) -> Instruction:
@@ -128,7 +149,7 @@ def _base_instruction(*, plan_number: int, trade_id: str, symbol: str, side: str
 
 # --- Los cuatro escenarios --------------------------------------------------------------------------------------------
 
-def plan_duplicate_order(status, *, trade_id: str, symbol: str, side: str, now: datetime,
+def plan_duplicate_order(status, *, plan_number: int, trade_id: str, symbol: str, side: str, now: datetime,
                          account: BrokerAccount, cfg: ExecutionConfig) -> Instruction:
     """998000001: mismo `trade_id` que un plan real ya colocado; niveles lejos del precio, así solo se juzga la
     duplicación (RF-27), nunca el toque de un nivel."""
@@ -136,36 +157,39 @@ def plan_duplicate_order(status, *, trade_id: str, symbol: str, side: str, now: 
     entry = tick.ask if side == "buy" else tick.bid
     far = entry * Decimal("0.2")
     stop, target = (entry - far, entry + far) if side == "buy" else (entry + far, entry - far)
-    return _base_instruction(plan_number=PLAN_OF["duplicate_order"], trade_id=trade_id, symbol=symbol, side=side,
+    return _base_instruction(plan_number=plan_number, trade_id=trade_id, symbol=symbol, side=side,
                              stop=stop, tp_a=target, tp_b=target, level_validation=target, level_invalidation=stop,
                              anchor_utc=now - timedelta(minutes=1), status=status, account=account, cfg=cfg)
 
 
-def plan_broker_rejection(status, *, now: datetime, account: BrokerAccount, cfg: ExecutionConfig) -> Instruction:
+def plan_broker_rejection(status, *, plan_number: int, now: datetime, account: BrokerAccount,
+                          cfg: ExecutionConfig) -> Instruction:
     """998000002: XAUUSD, compra, con el stop por encima del precio (el lado que no corresponde a una compra): el
     programa no revisa de qué lado queda el stop, así que la envía, y el broker la rechaza (INVALID_STOPS, RF-33).
     Los niveles de validación/invalidación van lejos, para no disparar `level_already_touched` antes."""
     tick = symbol_status(status, "XAUUSD")
     wrong_stop = tick.ask + 5
-    return _base_instruction(plan_number=PLAN_OF["broker_rejection"], trade_id="demo-t76-broker-rejection",
+    return _base_instruction(plan_number=plan_number, trade_id="demo-t76-broker-rejection",
                              symbol="XAUUSD", side="buy", stop=wrong_stop, tp_a=wrong_stop + 1, tp_b=wrong_stop + 2,
                              level_validation=tick.ask + 200, level_invalidation=tick.ask - 200,
                              anchor_utc=now - timedelta(minutes=1), status=status, account=account, cfg=cfg)
 
 
-def plan_single_half(status, *, now: datetime, account: BrokerAccount, cfg: ExecutionConfig) -> Instruction:
+def plan_single_half(status, *, plan_number: int, now: datetime, account: BrokerAccount,
+                     cfg: ExecutionConfig) -> Instruction:
     """998000003: XAUUSD, compra, con el stop y el primer objetivo (A) del lado correcto, y el objetivo de B por
     debajo del precio (el lado que no corresponde): la A entra, la B la rechaza el broker (RF-34)."""
     tick = symbol_status(status, "XAUUSD")
     stop, tp_a = tick.ask - 5, tick.ask + 2
     wrong_tp_b = tick.ask - 1
-    return _base_instruction(plan_number=PLAN_OF["single_half"], trade_id="demo-t76-single-half", symbol="XAUUSD",
+    return _base_instruction(plan_number=plan_number, trade_id="demo-t76-single-half", symbol="XAUUSD",
                              side="buy", stop=stop, tp_a=tp_a, tp_b=wrong_tp_b, level_validation=tick.ask + 200,
                              level_invalidation=tick.ask - 200, anchor_utc=now - timedelta(minutes=1), status=status,
                              account=account, cfg=cfg)
 
 
-def plan_breakeven_missed(status, *, now: datetime, account: BrokerAccount, cfg: ExecutionConfig) -> Instruction:
+def plan_breakeven_missed(status, *, plan_number: int, now: datetime, account: BrokerAccount,
+                          cfg: ExecutionConfig) -> Instruction:
     """998000004: XAUUSD, compra. `tp_a` consistente con el stop (RF-9/RF-31: el programa siempre recalcula el
     primer objetivo a una unidad de ganancia — `|entry-stop|` — sin pasar `tp_b`; un `tp_a` que no respete eso se
     sobrescribe en el primer llenado con deslizamiento, por mínimo que sea, casi inevitable en una cuenta real).
@@ -177,7 +201,7 @@ def plan_breakeven_missed(status, *, now: datetime, account: BrokerAccount, cfg:
     tick = symbol_status(status, "XAUUSD")
     entry, unit = tick.ask, Decimal("3")
     stop, tp_a = entry - unit, entry + unit
-    return _base_instruction(plan_number=PLAN_OF["breakeven_missed"], trade_id="demo-t76-breakeven-missed",
+    return _base_instruction(plan_number=plan_number, trade_id="demo-t76-breakeven-missed",
                              symbol="XAUUSD", side="buy", stop=stop, tp_a=tp_a, tp_b=entry + 20,
                              level_validation=entry + 200, level_invalidation=entry - 200,
                              anchor_utc=now - timedelta(minutes=1), status=status, account=account, cfg=cfg)
@@ -293,12 +317,14 @@ def _run_scenario(name: str, args) -> int:
     now = datetime.now(timezone.utc)
     try:
         status = live_status(channel, now=now)
-        no_synthetic_position_open(status, PLAN_OF[name])
+        plan_number = next_free_plan(channel, PLAN_OF[name])
+        no_synthetic_position_open(status, plan_number)
         if name == "duplicate_order":
-            instruction = plan_duplicate_order(status, trade_id=args.trade_id, symbol=args.symbol, side=args.side,
-                                               now=now, account=BROKER_ACCOUNT, cfg=CONFIG)
+            instruction = plan_duplicate_order(status, plan_number=plan_number, trade_id=args.trade_id,
+                                               symbol=args.symbol, side=args.side, now=now, account=BROKER_ACCOUNT,
+                                               cfg=CONFIG)
         else:
-            instruction = BUILDERS[name](status, now=now, account=BROKER_ACCOUNT, cfg=CONFIG)
+            instruction = BUILDERS[name](status, plan_number=plan_number, now=now, account=BROKER_ACCOUNT, cfg=CONFIG)
     except GuardRefused as e:
         print(f"refused: {e}", file=sys.stderr)
         return 1
