@@ -134,3 +134,20 @@ def test_2f_unverified_symbol_nulls_all_money_fields(unverified_symbol):
     assert ta.pnl_and_cost is None
     assert ta.risk_usd is None
     assert ta.notional_size_usd is None
+
+
+# 2026-12-02 -- el validator asigna Decimal a los campos monetarios; con la
+# anotación `float`, model_dump() avisaba "Expected `float` but got `Decimal`"
+# al guardar cualquier Tactical Audit de un símbolo VERIFICADO (también el de
+# "No Trade Taken", con todos los precios en 0.0).
+@pytest.mark.parametrize("over", [
+    dict(),                                                    # trade con cierre
+    dict(closing_price=2750.00, cost=0.5),
+    dict(asset="US500", entry_price=0.0, stop_loss=0.0,        # No Trade Taken
+         take_profit=0.0, size=0.0),
+])
+def test_model_dump_has_no_decimal_serializer_warning(over, recwarn):
+    dump = _mk(**over).model_dump()
+    assert not [w for w in recwarn if "serializ" in str(w.message)]
+    for k in ("notional_size_usd", "risk_usd", "notional_size", "capital_at_risk"):
+        assert isinstance(dump[k], Decimal), k

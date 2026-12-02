@@ -1,6 +1,7 @@
 import logging
 from enum import Enum
 from typing import Optional, List, Any
+from decimal import Decimal
 from datetime import datetime, timezone, timedelta
 from pydantic import BaseModel, Field, model_serializer, model_validator
 
@@ -300,14 +301,18 @@ class TacticalAudit(BaseModel):
     trade_decision: Optional[str] = None
     r_r: Optional[float] = None
     r_multiple: Optional[float] = None
-    notional_size_usd: Optional[float] = None
-    risk_usd: Optional[float] = None
-    notional_size: Optional[float] = None
-    capital_at_risk: Optional[float] = None
+    # Campos monetarios: el validator de abajo los calcula con Decimal (precio ·
+    # size · contract_size, exacto). Se declaran Decimal para que model_dump() no
+    # avise "Expected `float` but got `Decimal`" al guardar (2026-12-02). Las
+    # columnas son Numeric(18, 8), que ya recibían el Decimal tal cual.
+    notional_size_usd: Optional[Decimal] = None
+    risk_usd: Optional[Decimal] = None
+    notional_size: Optional[Decimal] = None
+    capital_at_risk: Optional[Decimal] = None
     dist_to_sl: Optional[float] = None
     dist_to_tp: Optional[float] = None
-    pnl: Optional[float] = None
-    pnl_and_cost: Optional[float] = None
+    pnl: Optional[Decimal] = None
+    pnl_and_cost: Optional[Decimal] = None
     trade_duration: Optional[str] = None
     session: Optional[str] = None
     captured_mfe: Optional[float] = None
