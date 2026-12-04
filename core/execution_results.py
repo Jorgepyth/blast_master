@@ -73,6 +73,9 @@ class AccountDeal(Protocol):
     profit: Optional[Decimal]
     commission: Optional[Decimal]
     swap: Optional[Decimal]
+    position_id: Optional[int]  # 2026-12-04: un cierre hecho a mano en la terminal deja magic=0 en su transacción de
+                                # salida (mismo hallazgo que BmReportCloses en Trade.mqh, T76, 2026-11-30); la salida
+                                # se reconoce por compartir la posición con la entrada, no por su propio magic.
 
 
 @dataclass(frozen=True)
@@ -106,7 +109,14 @@ def reconcile(plan_number: int, halves: Sequence[HalfResult], deals: Sequence[Ac
     missing = False
     for half in halves:
         magic = magic_for(plan_number, half.half)
-        found = _from_deals([d for d in deals if d.magic == magic])
+        # Las transacciones propias de esta mitad: por su número mágico, más las que comparten la posición de una
+        # transacción de entrada con ese mágico aunque su propio magic sea otro (0 en un cierre hecho a mano en la
+        # terminal — 2026-12-04, visto en una operación real de BTCUSD sin reconciliar).
+        own_positions = {d.position_id for d in deals
+                        if d.magic == magic and d.entry == "in" and d.position_id is not None}
+        matched = [d for d in deals if d.magic == magic or
+                  (d.position_id is not None and d.position_id in own_positions)]
+        found = _from_deals(matched)
         if found is None:
             missing = True
             continue
