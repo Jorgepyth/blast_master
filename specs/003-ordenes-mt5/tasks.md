@@ -1534,6 +1534,17 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       criterio de la Etapa 2: 30 órdenes conciliadas sin diferencias (hoy 2/30) — eso llega solo, con cada análisis
       real de los próximos días. Cuando llegue a 30, falta el veredicto final de `validation.md` para cerrar T76 y la
       spec.
+      **Bug real encontrado y arreglado el 2026-12-04, al investigar por qué el conteo no subía de 2/30:** el plan
+      2000012 (BTCUSD real) quedó `unreconciled` para siempre. Causa: su mitad B se cerró a mano en la terminal
+      (2026-11-30); esa transacción de salida queda con `magic=0` (mismo hallazgo que `BmReportCloses` en
+      `Trade.mqh`, T76, pero del lado de Python) — `core/execution_results.py:reconcile()` buscaba las transacciones
+      de cada mitad solo por su número mágico, así que nunca encontraba la salida de esa mitad y la dejaba `missing`
+      para siempre. Arreglado: ahora también cuenta una transacción que comparta la posición (`position_id`) de la
+      entrada de esa mitad, aunque su propio magic sea otro. 4 tests nuevos en `tests/test_execution_results.py`
+      (el caso real, uno que confirma que el magic 0 de otra posición no cuela, y compatibilidad sin `position_id`);
+      `tests/test_execution_reconcile.py` ganó el campo en su `Deal` de prueba. Suite completa: `2265 passed,
+      3 skipped, 161.83s`. Pendiente: correr `orders status` otra vez con MetaTrader abierto para confirmar que
+      `2000012` concilia de verdad con el arreglo.
       **Plan de las 9 pruebas que faltan (propuesto 2026-11-30, orden y cómo se provoca cada una):**
       - *Sin código nuevo, con MetaTrader y el usuario:* (1) `second_program_copy`: arrastrar otra copia a otro gráfico;
         esperado `did not start: another copy is already running ... error 5004` y la copia original sigue (ya se vio sin
