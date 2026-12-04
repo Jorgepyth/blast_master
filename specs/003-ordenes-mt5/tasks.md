@@ -1528,6 +1528,12 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       (US500, compra, 2×1.3 lotes, 0.96% de riesgo), enviada y llenada sin deslizamiento. **Prueba 1 de 10 hecha:
       `kill_switch`** (evidencia en `validation.md`, anotada con `orders record-test`). `orders stage`: órdenes
       conciliadas 0/30, pruebas 1/10. Faltan 9 pruebas y las 30 órdenes.
+      **Las 10 pruebas a propósito quedaron hechas el 2026-12-04** (`breakeven_missed` por decisión explícita del
+      usuario, sin reproducir el caso exacto en vivo tras 8 intentos — detalle y motivo en `validation.md`; las otras
+      9, con su evidencia real). `orders stage` ya no tiene ninguna pendiente en esa lista. **Sigue faltando** el otro
+      criterio de la Etapa 2: 30 órdenes conciliadas sin diferencias (hoy 2/30) — eso llega solo, con cada análisis
+      real de los próximos días. Cuando llegue a 30, falta el veredicto final de `validation.md` para cerrar T76 y la
+      spec.
       **Plan de las 9 pruebas que faltan (propuesto 2026-11-30, orden y cómo se provoca cada una):**
       - *Sin código nuevo, con MetaTrader y el usuario:* (1) `second_program_copy`: arrastrar otra copia a otro gráfico;
         esperado `did not start: another copy is already running ... error 5004` y la copia original sigue (ya se vio sin
