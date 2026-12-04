@@ -203,10 +203,25 @@ def test_breakeven_missed_has_a_near_first_target_matching_the_stop_distance(tmp
     status = live_status(channel(tmp_path), now=NOW, account=account())
     instruction = plan_breakeven_missed(status, plan_number=998_000_004, now=NOW, account=account(), cfg=cfg())
     assert instruction.plan_number == 998_000_004
+    assert instruction.side == "buy"
     entry = Decimal("3650.20")
     assert instruction.tp_a - entry == 3
     assert entry - instruction.stop == 3
     assert instruction.tp_b - entry == 20
+
+
+def test_breakeven_missed_sell_has_the_near_target_and_the_stop_on_the_mirrored_sides(tmp_path):
+    """--side sell (2026-12-04): la misma prueba, pero con el objetivo abajo y el stop arriba; favorece una A que
+    llegue primero cuando el precio está bajando."""
+    ea(tmp_path)
+    status = live_status(channel(tmp_path), now=NOW, account=account())
+    instruction = plan_breakeven_missed(status, plan_number=998_000_004, side="sell", now=NOW, account=account(),
+                                        cfg=cfg())
+    assert instruction.side == "sell"
+    entry = Decimal("3650.00")  # bid
+    assert entry - instruction.tp_a == 3
+    assert instruction.stop - entry == 3
+    assert entry - instruction.tp_b == 20
 
 
 # --- confirm_and_write: sin --apply no escribe; con --apply, solo si se escribe APPLY -----------------------------------

@@ -188,22 +188,28 @@ def plan_single_half(status, *, plan_number: int, now: datetime, account: Broker
                              account=account, cfg=cfg)
 
 
-def plan_breakeven_missed(status, *, plan_number: int, now: datetime, account: BrokerAccount,
+def plan_breakeven_missed(status, *, plan_number: int, side: str = "buy", now: datetime, account: BrokerAccount,
                           cfg: ExecutionConfig) -> Instruction:
-    """998000004: XAUUSD, compra. `tp_a` consistente con el stop (RF-9/RF-31: el programa siempre recalcula el
-    primer objetivo a una unidad de ganancia — `|entry-stop|` — sin pasar `tp_b`; un `tp_a` que no respete eso se
+    """998000004+: XAUUSD. `tp_a` consistente con el stop (RF-9/RF-31: el programa siempre recalcula el primer
+    objetivo a una unidad de ganancia — `|entry-stop|` — sin pasar `tp_b`; un `tp_a` que no respete eso se
     sobrescribe en el primer llenado con deslizamiento, por mínimo que sea, casi inevitable en una cuenta real).
-    Unidad de 3 (stop a 3): bastante cerca para cerrar en minutos con el oro moviéndose como hoy. `tp_b` lejos (20),
-    para que la B no alcance su propio objetivo al mismo tiempo que la A — eso fue lo que pasó en el primer intento
-    de esta prueba (2026-12-01, ~16:28 UTC): con `tp_b` a solo 3, la A recalculada y la B llegaron juntas, sin que el
-    `breakeven_missed` tuviera ninguna chance de dispararse. No fuerza el resultado: depende de que el precio vuelva
-    a bajar de la entrada mientras el programa está fuera del gráfico (ver el aviso que imprime `main`)."""
+    Unidad de 3: bastante cerca para cerrar en minutos con el oro moviéndose como hoy. `tp_b` lejos (20), para que la
+    B no alcance su propio objetivo al mismo tiempo que la A — eso fue lo que pasó en el primer intento de esta
+    prueba (2026-12-01, ~16:28 UTC). `side` (2026-12-04, tras 3 intentos consecutivos donde el oro bajaba y una
+    compra nunca llegó a su objetivo antes del stop): elegirlo a favor del movimiento del momento no cambia la
+    prueba (RF-30 no distingue compra de venta), solo mejora la chance de que la A llegue primero. No fuerza el
+    resultado final: depende de que el precio vuelva a cruzar la entrada mientras el programa está fuera del
+    gráfico (ver el aviso que imprime `main`)."""
     tick = symbol_status(status, "XAUUSD")
-    entry, unit = tick.ask, Decimal("3")
-    stop, tp_a = entry - unit, entry + unit
+    entry, unit = (tick.ask, Decimal("3")) if side == "buy" else (tick.bid, Decimal("3"))
+    if side == "buy":
+        stop, tp_a, tp_b = entry - unit, entry + unit, entry + 20
+    else:
+        stop, tp_a, tp_b = entry + unit, entry - unit, entry - 20
     return _base_instruction(plan_number=plan_number, trade_id="demo-t76-breakeven-missed",
-                             symbol="XAUUSD", side="buy", stop=stop, tp_a=tp_a, tp_b=entry + 20,
-                             level_validation=entry + 200, level_invalidation=entry - 200,
+                             symbol="XAUUSD", side=side, stop=stop, tp_a=tp_a, tp_b=tp_b,
+                             level_validation=entry + (200 if side == "buy" else -200),
+                             level_invalidation=entry - (200 if side == "buy" else -200),
                              anchor_utc=now - timedelta(minutes=1), status=status, account=account, cfg=cfg)
 
 
@@ -323,6 +329,9 @@ def _run_scenario(name: str, args) -> int:
             instruction = plan_duplicate_order(status, plan_number=plan_number, trade_id=args.trade_id,
                                                symbol=args.symbol, side=args.side, now=now, account=BROKER_ACCOUNT,
                                                cfg=CONFIG)
+        elif name == "breakeven_missed":
+            instruction = plan_breakeven_missed(status, plan_number=plan_number, side=args.side, now=now,
+                                                account=BROKER_ACCOUNT, cfg=CONFIG)
         else:
             instruction = BUILDERS[name](status, plan_number=plan_number, now=now, account=BROKER_ACCOUNT, cfg=CONFIG)
     except GuardRefused as e:
@@ -343,6 +352,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             p.add_argument("--trade-id", required=True, help="trade_id of the real, already-placed plan to duplicate")
             p.add_argument("--symbol", required=True)
             p.add_argument("--side", required=True, choices=("buy", "sell"))
+        if name == "breakeven_missed":
+            p.add_argument("--side", default="buy", choices=("buy", "sell"),
+                           help="pick the side that favors the current move, for a better chance at the target")
 
     sub.add_parser("status")
     sub.add_parser("cleanup")
