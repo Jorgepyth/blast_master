@@ -28,6 +28,26 @@
 
 ## Estado y pendientes (actualizado 2026-11-02, para seguir en otra sesión)
 
+- **Traspaso del 2026-12-07 — leer esto primero, antes del traspaso del 2026-11-26 de abajo (ya superado).**
+  - **Hecho: las 10 pruebas a propósito de la Etapa 2 (T76).** Las 9 con evidencia real en `validation.md`;
+    `breakeven_missed` cerrada por decisión explícita del usuario el 2026-12-04 después de 8 intentos reales (la
+    mecánica ya estaba verificada de forma determinística en el probador, T64) — detalle completo en `validation.md`.
+    `orders stage` no tiene ninguna prueba pendiente.
+  - **El otro criterio de la Etapa 2, 30 órdenes conciliadas sin diferencias, sigue en curso.** Estaba trabado en
+    2/30 por un bug real en `core/execution_results.py:reconcile()` (una mitad cerrada a mano en la terminal queda con
+    `magic=0` en su transacción de salida, y la conciliación la buscaba solo por el número mágico — nunca la
+    encontraba). Arreglado y comiteado el 2026-12-04 (`351ddeb`, 4 tests nuevos), confirmado en vivo el 2026-12-07
+    (subió a 6/30). Desde entonces sube solo, con cada análisis real que se guarda y cierra.
+  - **Si el usuario dice que ya tiene las 30:** correr `/home/jorgecg/miniconda3/envs/blast_master/bin/python
+    cli/main.py orders stage` desde el checkout principal (nunca desde un worktree) con MetaTrader abierto, para que
+    la conciliación corra y el conteo quede al día antes de confirmarlo. Si de verdad da 30/30 (y las 10 pruebas
+    siguen `done`), **lo único que falta es escribir el veredicto final de `validation.md`** (RF por RF, INV por INV,
+    NFR por NFR — ya hay un borrador de la mayoría, hecho en T75) y cerrar T76. Con T76 cerrada, la spec 003 completa
+    queda cerrada: falta solo RF-63 (a mano, con aprobación del usuario, reemplazar la sección "Acceso a APIs de
+    broker" de `CLAUDE.md` por la excepción nombrada de spec.md §9).
+  - **Esta rama (`claude/spec-003-t76-continuation-fe1f7f`, en este worktree) no está integrada a `main` todavía**, y
+    `main` tiene commits propios que esta rama no tiene (de otra sesión). Antes de cerrar la spec, alguien tiene que
+    resolver esa integración — no se hizo en esta sesión porque el usuario pidió no tocarla todavía.
 - **Hecho:** T1 a T76d y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
   revisión externa del 2026-11-01 (sección K2). **Etapa 0 completa el 2026-11-04** (`SPREAD_MAX_PRICE` agregado al `.env` con la aprobación del usuario; `stage0_missing` no encuentra nada). **Sigue:** T76 (las 10 pruebas de la Etapa 2 en la demo, la última tarea); de T76 en adelante son
   🖐 (MetaTrader abierto y el usuario presente).
