@@ -46,7 +46,14 @@
     queda cerrada: falta solo RF-63 (a mano, con aprobación del usuario, reemplazar la sección "Acceso a APIs de
     broker" de `CLAUDE.md` por la excepción nombrada de spec.md §9).
   - **Esta rama (`claude/spec-003-t76-continuation-fe1f7f`, en este worktree) no está integrada a `main` todavía**, y
-    `main` tiene commits propios que esta rama no tiene (de otra sesión). Antes de cerrar la spec, alguien tiene que
+    `main` tiene commits propios que esta rama no tiene (de otra sesión). **Además hay otra rama sin integrar que
+    choca de lleno con esta zona:** `claude/blast-master-confidence-intervals-5d552a` (worktree
+    `blast-master-confidence-intervals-5d552a`) tiene el commit `8147f73` del 2026-11-29 — T76e (detalle de rechazo
+    en `order_plan`) y T76f (Mark Price desde el estado en vivo de MetaTrader) — que no está en esta rama ni en
+    `main`. Encontrado el 2026-12-07 al revisar con otra sesión (`Blastmaster worktrees cleanup`) qué había sin
+    comitear en todos los worktrees. Antes de integrar cualquiera de las dos ramas a `main`, alguien tiene que
+    reconciliarlas a propósito (las dos tocan `order_plan` y este mismo `tasks.md`) — no mergear ninguna sin que el
+    usuario lo decida explícitamente. Antes de cerrar la spec, alguien tiene que
     resolver esa integración — no se hizo en esta sesión porque el usuario pidió no tocarla todavía.
 - **Hecho:** T1 a T76d y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
   revisión externa del 2026-11-01 (sección K2). **Etapa 0 completa el 2026-11-04** (`SPREAD_MAX_PRICE` agregado al `.env` con la aprobación del usuario; `stage0_missing` no encuentra nada). **Sigue:** T76 (las 10 pruebas de la Etapa 2 en la demo, la última tarea); de T76 en adelante son
