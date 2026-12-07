@@ -1545,6 +1545,8 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       `tests/test_execution_reconcile.py` ganó el campo en su `Deal` de prueba. Suite completa: `2265 passed,
       3 skipped, 161.83s`. Pendiente: correr `orders status` otra vez con MetaTrader abierto para confirmar que
       `2000012` concilia de verdad con el arreglo.
+      **Confirmado el 2026-12-07:** con MetaTrader abierto, `orders status` conciliò `2000012` (fila `demo_auto`,
+      +0.71R) y el conteo subió de 2/30 a 6/30 — liberó otras operaciones reales que estaban en la misma situación.
       **Plan de las 9 pruebas que faltan (propuesto 2026-11-30, orden y cómo se provoca cada una):**
       - *Sin código nuevo, con MetaTrader y el usuario:* (1) `second_program_copy`: arrastrar otra copia a otro gráfico;
         esperado `did not start: another copy is already running ... error 5004` y la copia original sigue (ya se vio sin
