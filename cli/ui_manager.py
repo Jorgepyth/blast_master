@@ -148,15 +148,21 @@ class CLIState:
         self.daemon_status = "OFFLINE"
         self.total_records = 0
         self.tracked_assets = []
-        
+        self.active_db_name = "unknown"
+
     def refresh_metrics(self, engine=None):
         try:
             self.pending_records = get_records_by_state(LifecycleState.PENDING_AUDITS, engine=engine)
         except Exception:
             self.pending_records = []
-            
+
         self.daemon_status = check_daemon_status()
         self.total_records = get_total_records_count(engine=engine)
+
+        try:
+            self.active_db_name = os.path.basename(engine.url.database) if engine is not None else "unknown"
+        except Exception:
+            self.active_db_name = "unknown"
         
         try:
             self.tracked_assets = get_assets(engine=engine)
@@ -281,8 +287,7 @@ def build_welcome_body(state: CLIState) -> Panel:
     state_table.add_column("Metric", style="cyan")
     state_table.add_column("Value", style="bold white")
     
-    db_name = f"{state.active_session.get('db_name', state.active_session['id']+'.db')}" if state.active_session else "flight_account_001_xauusd.db"
-    state_table.add_row("Active DB", f"{db_name} ({'Flight Session' if state.active_session else 'Main Account'})")
+    state_table.add_row("Active DB", f"{state.active_db_name} ({'Flight Session' if state.active_session else 'Main Account'})")
     state_table.add_row("Total records", f"{state.total_records:,}")
     state_table.add_row("Pending Audits", f"[bold warning]{len(state.pending_records)}[/bold warning]")
 
