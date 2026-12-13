@@ -1848,6 +1848,17 @@ encabezado de 1B (§6.1), 2A (§6.2) y 3B con el caso TP1 = TP2 (§6.3).
       aprobación del usuario en ese momento.
       Hecho cuando: test del `cleanup` con fecha; después de correrlo, `orders status --technical` ya no lista eventos
       `998…` y las demás líneas de esos archivos quedan iguales (comparadas contra el respaldo).
+      **Código hecho 2026-12-13 (la corrida real, pendiente):** `cleanup --date AAAAMMDD` (repetible; sin fecha, hoy).
+      El candado, elegido por el usuario: `cleanup` se niega a correr si el programa de MetaTrader está en marcha (su
+      estado de hace menos de 60 s; lo escribe cada 10 s), porque mientras corre agrega líneas al archivo del día.
+      6 tests nuevos en `tests/test_demo_t76_orders.py` (un día pasado sin tocar los otros, dos fechas con las demás
+      líneas iguales al respaldo, la negativa con el programa vivo, la fecha mal escrita). SUITE: 2377 passed, 3 skipped.
+      **Hallazgo, pendiente de decisión del usuario:** al arrancar, el programa vuelve a cargar de `events\` los
+      identificadores `ea-deal-…` ya anunciados (`BmLoadReported`, `Events.mqh:241`), y cada segundo anuncia las
+      transacciones de los últimos 30 días que no estén en esa lista (`BmReportCloses`, `Trade.mqh:676`). De las 53
+      líneas `998…` de esos dos archivos (31 del 01-12 y 22 del 04-12), 34 son `ea-deal-…`. Si se archivan antes de que
+      esas transacciones salgan de la ventana de 30 días (alrededor del 2027-01-04), el próximo arranque del programa
+      las vuelve a escribir en el archivo de ese día y los avisos vuelven.
 - [ ] U9. 🖐 Verificación del usuario en su uso real, en el checkout principal, después de integrar: las tres pantallas
       con sus datos (apertura con y sin urgencias, una intervención manual, un plan con dos objetivos y, cuando ocurra,
       uno con TP1 = TP2). Las diferencias que encuentre se anotan aquí y se corrigen antes de cerrar la sección.

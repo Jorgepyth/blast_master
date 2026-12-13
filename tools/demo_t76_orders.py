@@ -25,9 +25,11 @@ la palabra `APPLY` para confirmar antes de escribir (mismo patrón que `python c
 
 `python -m tools.demo_t76_orders status`: la cuenta configurada, el estado en vivo y qué posiciones o archivos
 sintéticos (998……) hay ahora.
-`python -m tools.demo_t76_orders cleanup`: archiva las líneas de eventos de los planes 998…… del archivo de eventos de
-hoy a `.data/archives/`, con backup previo, para que `ingest_events` no vuelva a avisar de ellas en cada apertura de
-blast_master (ver §5 del diseño). No toca ninguna otra línea.
+`python -m tools.demo_t76_orders cleanup [--date AAAAMMDD ...]`: archiva las líneas de eventos de los planes 998…… del
+archivo de eventos de hoy (o de cada día pedido con `--date`, U8) a `.data/archives/`, con backup previo, para que
+`ingest_events` no vuelva a avisar de ellas en cada apertura de blast_master (ver §5 del diseño). No toca ninguna otra
+línea. Se niega a correr con el programa de MetaTrader en marcha (su estado de hace menos de `STOPPED_MIN_AGE_S`):
+el programa escribe en ese archivo mientras corre, y reescribirlo a la vez podría perder un evento nuevo.
 """
 import argparse
 import os
@@ -51,6 +53,7 @@ PLAN_OF = {"duplicate_order": 998_000_001, "broker_rejection": 998_000_002, "sin
           "breakeven_missed": 998_000_004}
 APPLY_WORD = "APPLY"
 STATUS_MAX_AGE_S = 60
+STOPPED_MIN_AGE_S = 60   # el programa escribe su estado cada 10 s: 60 s sin estado es que está detenido
 
 
 class GuardRefused(RuntimeError):
@@ -269,15 +272,28 @@ def cmd_status(args) -> int:
     return 0
 
 
-def cleanup_events(channel: FileChannel, *, today: str, archive_dir: str) -> int:
+def program_stopped(channel: FileChannel, *, now: datetime) -> None:
+    """El candado del `cleanup` (U8): el programa de MetaTrader tiene que estar detenido, porque mientras corre agrega
+    líneas al archivo de eventos del día. Detenido = sin estado, o con un estado de hace `STOPPED_MIN_AGE_S` o más."""
+    status = channel.read_status()
+    if status is None:
+        return
+    age = status.age_seconds(now)
+    if age is None or age < STOPPED_MIN_AGE_S:
+        raise GuardRefused(f"the program is still running (its status is {age if age is not None else '?'} s old, "
+                           f"< {STOPPED_MIN_AGE_S}): remove it from the chart in MetaTrader, wait a minute and "
+                           f"try again")
+
+
+def cleanup_events(channel: FileChannel, *, day: str, archive_dir: str) -> int:
     """Archiva, del archivo de eventos de ese día, solo las líneas de los planes reservados. Backup primero, después
     reescribe el archivo sin esas líneas (RF-37 exige solo agregar; esta es la misma excepción acotada que la
     corrección de las 8 velas de BTCUSD del 2026-10-13: con backup y a propósito). Devuelve cuántas líneas archivó."""
     folder = os.path.join(channel.root, EVENTS)
-    path = os.path.join(folder, f"{today}.log")
+    path = os.path.join(folder, f"{day}.log")
     check_write_allowed(path)
     if not os.path.exists(path):
-        print(f"no events file for today ({path})")
+        print(f"no events file for {day} ({path})")
         return 0
     with open(path, "r", encoding="utf-8") as f:
         lines = f.readlines()
@@ -288,14 +304,14 @@ def cleanup_events(channel: FileChannel, *, today: str, archive_dir: str) -> int
         is_synthetic = plan is not None and plan.isdigit() and RESERVED_FIRST <= int(plan) <= RESERVED_LAST
         (archived if is_synthetic else kept).append(line)
     if not archived:
-        print("no synthetic (998……) lines in today's events file: nothing to do")
+        print(f"no synthetic (998……) lines in the events file of {day}: nothing to do")
         return 0
     os.makedirs(archive_dir, exist_ok=True)
     login = os.path.basename(channel.root)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    backup_path = os.path.join(archive_dir, f"events_{login}_{today}_pre_cleanup_{stamp}.log")
+    backup_path = os.path.join(archive_dir, f"events_{login}_{day}_pre_cleanup_{stamp}.log")
     shutil.copy2(path, backup_path)
-    archive_path = os.path.join(archive_dir, f"events_{login}_{today}_synthetic_{stamp}.log")
+    archive_path = os.path.join(archive_dir, f"events_{login}_{day}_synthetic_{stamp}.log")
     with open(archive_path, "w", encoding="utf-8") as f:
         f.writelines(archived)
     tmp = path + f".{os.getpid()}.tmp"
@@ -308,11 +324,26 @@ def cleanup_events(channel: FileChannel, *, today: str, archive_dir: str) -> int
     return len(archived)
 
 
+def event_day(text: str) -> str:
+    """`--date`: un día AAAAMMDD válido (el nombre del archivo de eventos)."""
+    try:
+        datetime.strptime(text, "%Y%m%d")
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a date AAAAMMDD")
+    return text
+
+
 def cmd_cleanup(args) -> int:
     channel = channel_for()
-    today = datetime.now(timezone.utc).strftime("%Y%m%d")
+    days = args.date or [datetime.now(timezone.utc).strftime("%Y%m%d")]
     archive_dir = os.path.join(ROOT_DIR, ".data", "archives")
-    cleanup_events(channel, today=today, archive_dir=archive_dir)
+    for day in days:
+        try:
+            program_stopped(channel, now=datetime.now(timezone.utc))
+        except GuardRefused as e:
+            print(f"refused: {e}", file=sys.stderr)
+            return 1
+        cleanup_events(channel, day=day, archive_dir=archive_dir)
     return 0
 
 
@@ -357,7 +388,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                            help="pick the side that favors the current move, for a better chance at the target")
 
     sub.add_parser("status")
-    sub.add_parser("cleanup")
+    p = sub.add_parser("cleanup")
+    p.add_argument("--date", action="append", type=event_day, metavar="AAAAMMDD",
+                   help="the events file of that UTC day (repeat for several); default: today")
 
     args = parser.parse_args(argv)
     if args.command == "status":

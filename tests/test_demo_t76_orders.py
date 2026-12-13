@@ -22,9 +22,11 @@ from tools.demo_t76_orders import (
     plan_broker_rejection,
     plan_duplicate_order,
     plan_single_half,
+    program_stopped,
     symbol_status,
     write_instruction,
 )
+import tools.demo_t76_orders as demo
 from tools.execution_channel import FileChannel
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
@@ -274,7 +276,7 @@ def test_cleanup_archives_only_reserved_plan_lines(tmp_path):
     fake.emit("not_placed", plan=998_000_002, reason="rejected")
     fake.emit("rejected", plan=998_000_002, half="A", reason="TRADE_RETCODE_INVALID_STOPS")
     archive_dir = tmp_path / "archives"
-    archived = cleanup_events(channel(tmp_path), today=f"{NOW:%Y%m%d}", archive_dir=str(archive_dir))
+    archived = cleanup_events(channel(tmp_path), day=f"{NOW:%Y%m%d}", archive_dir=str(archive_dir))
     assert archived == 2
     with open(os.path.join(channel(tmp_path).root, "events", f"{NOW:%Y%m%d}.log"), encoding="ascii") as f:
         remaining = f.readlines()
@@ -290,7 +292,7 @@ def test_cleanup_does_nothing_without_reserved_plan_lines(tmp_path):
     fake = ea(tmp_path)
     fake.emit("placed", plan=1000012)
     archive_dir = tmp_path / "archives"
-    archived = cleanup_events(channel(tmp_path), today=f"{NOW:%Y%m%d}", archive_dir=str(archive_dir))
+    archived = cleanup_events(channel(tmp_path), day=f"{NOW:%Y%m%d}", archive_dir=str(archive_dir))
     assert archived == 0
     assert not archive_dir.exists() or not list(archive_dir.iterdir())
 
@@ -298,4 +300,81 @@ def test_cleanup_does_nothing_without_reserved_plan_lines(tmp_path):
 def test_cleanup_with_no_events_file_does_nothing(tmp_path):
     ea(tmp_path)
     archive_dir = tmp_path / "archives"
-    assert cleanup_events(channel(tmp_path), today="20260101", archive_dir=str(archive_dir)) == 0
+    assert cleanup_events(channel(tmp_path), day="20260101", archive_dir=str(archive_dir)) == 0
+
+
+# --- cleanup con fecha y con el programa detenido (U8) ----------------------------------------------------------------
+
+DEC_01 = datetime(2026, 12, 1, 16, 17, tzinfo=timezone.utc)
+DEC_04 = datetime(2026, 12, 4, 15, 0, tzinfo=timezone.utc)
+
+
+def _events_on(tmp_path, when, lines):
+    fake = FakeEA(str(channel(tmp_path).root), clock=lambda: when, login=LOGIN)
+    for kind, plan in lines:
+        fake.emit(kind, plan=plan)
+    return os.path.join(channel(tmp_path).root, "events", f"{when:%Y%m%d}.log")
+
+
+def _read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.readlines()
+
+
+def test_cleanup_of_a_past_day_touches_only_that_file(tmp_path):
+    dec01 = _events_on(tmp_path, DEC_01, [("placed", 1000012), ("placed", 998_000_001), ("stop", 998_000_001)])
+    dec04 = _events_on(tmp_path, DEC_04, [("placed", 998_000_004)])
+    before_04 = _read(dec04)
+    archived = cleanup_events(channel(tmp_path), day="20261201", archive_dir=str(tmp_path / "archives"))
+    assert archived == 2
+    remaining = _read(dec01)
+    assert len(remaining) == 1 and "plan=1000012" in remaining[0]
+    assert _read(dec04) == before_04
+
+
+def _run_cleanup(tmp_path, monkeypatch, argv):
+    monkeypatch.setattr(demo, "channel_for", lambda account=None: channel(tmp_path))
+    monkeypatch.setattr(demo, "ROOT_DIR", str(tmp_path / "root"))
+    return demo.main(["cleanup", *argv])
+
+
+def test_cleanup_with_two_dates_keeps_every_other_line_as_in_the_backup(tmp_path, monkeypatch):
+    dec01 = _events_on(tmp_path, DEC_01, [("placed", 1000012), ("placed", 998_000_001), ("filled", 1000012),
+                                          ("stop", 998_000_002)])
+    dec04 = _events_on(tmp_path, DEC_04, [("placed", 998_000_004), ("placed", 1000013)])
+    FakeEA(str(channel(tmp_path).root), clock=lambda: DEC_04, login=LOGIN).write_status()   # estado viejo
+    assert _run_cleanup(tmp_path, monkeypatch, ["--date", "20261201", "--date", "20261204"]) == 0
+    archives = tmp_path / "root" / ".data" / "archives"
+    for path, day in ((dec01, "20261201"), (dec04, "20261204")):
+        backup, = archives.glob(f"events_{LOGIN}_{day}_pre_cleanup_*.log")
+        synthetic, = archives.glob(f"events_{LOGIN}_{day}_synthetic_*.log")
+        original = _read(backup)
+        assert _read(path) == [line for line in original if "plan=998" not in line]
+        assert _read(synthetic) == [line for line in original if "plan=998" in line]
+
+
+def test_cleanup_refuses_while_the_program_is_running(tmp_path, monkeypatch, capsys):
+    dec01 = _events_on(tmp_path, DEC_01, [("placed", 998_000_001)])
+    before = _read(dec01)
+    FakeEA(str(channel(tmp_path).root), clock=lambda: datetime.now(timezone.utc), login=LOGIN).write_status()
+    assert _run_cleanup(tmp_path, monkeypatch, ["--date", "20261201"]) == 1
+    assert "still running" in capsys.readouterr().err
+    assert _read(dec01) == before
+    assert not (tmp_path / "root").exists()
+
+
+def test_cleanup_rejects_a_malformed_date(tmp_path, monkeypatch):
+    with pytest.raises(SystemExit):
+        _run_cleanup(tmp_path, monkeypatch, ["--date", "2026-12-01"])
+
+
+def test_program_stopped_accepts_no_status_and_an_old_one(tmp_path):
+    program_stopped(channel(tmp_path), now=NOW)
+    FakeEA(str(channel(tmp_path).root), clock=lambda: NOW - timedelta(seconds=60), login=LOGIN).write_status()
+    program_stopped(channel(tmp_path), now=NOW)
+
+
+def test_program_stopped_refuses_a_status_written_seconds_ago(tmp_path):
+    FakeEA(str(channel(tmp_path).root), clock=lambda: NOW - timedelta(seconds=10), login=LOGIN).write_status()
+    with pytest.raises(GuardRefused, match="still running"):
+        program_stopped(channel(tmp_path), now=NOW)
