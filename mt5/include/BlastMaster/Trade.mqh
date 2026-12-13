@@ -23,9 +23,9 @@
 //| asi que despues de un reinicio retoma sin repetir nada. Nunca     |
 //| cierra por el fin de semana ni por el cierre diario (RF-39).      |
 //|                                                                   |
-//| En la cuenta demo la colocacion y el cierre estan apagados hasta  |
-//| T76 (BM_DEMO_PLACEMENT_ENABLED): por ahora opera solo en el       |
-//| probador. Desde T66 tambien anuncia los cierres que no hizo el    |
+//| En la cuenta demo la colocacion y el cierre estan encendidos desde|
+//| T76 (BM_DEMO_PLACEMENT_ENABLED): opera en el probador y en la     |
+//| demo, nunca en otra cuenta. Desde T66 tambien anuncia los cierres que no hizo el    |
 //| programa (stop, objetivos, falta de margen, a mano), los cambios  |
 //| a mano, el deslizamiento y el llenado parcial.                    |
 //+------------------------------------------------------------------+
@@ -39,7 +39,7 @@
 #include "Events.mqh"
 #include "Checks.mqh"
 
-const bool   BM_DEMO_PLACEMENT_ENABLED = false;   // T76 la enciende: antes, ninguna tarea coloca en la demo
+const bool   BM_DEMO_PLACEMENT_ENABLED = true;    // T76 (2026-11-27): encendida. Solo la cuenta demo (el programa no arranca en otra)
 
 ulong g_bm_guard_problem_ms = 0;                  // cuando se aviso el ultimo cierre que no se pudo hacer
 
@@ -680,6 +680,22 @@ void BmReportCloses(const string dir)
    if(!HistorySelect(now - 30 * 86400, now + 86400))
       return;
    long offset = BmServerOffsetSeconds();
+// El cierre hecho a mano en la terminal queda con DEAL_MAGIC = 0 (la orden manual no tiene numero magico):
+// el numero de la posicion se toma de la transaccion de entrada de la misma posicion (T76, hallazgo del
+// 2026-11-30: un cierre manual de una mitad propia no se anunciaba).
+   long in_positions[];
+   long in_magics[];
+   for(int i = 0; i < HistoryDealsTotal(); i++)
+     {
+      ulong opened = HistoryDealGetTicket(i);
+      if(opened == 0 || HistoryDealGetInteger(opened, DEAL_ENTRY) != DEAL_ENTRY_IN)
+         continue;
+      int n = ArraySize(in_positions);
+      ArrayResize(in_positions, n + 1);
+      ArrayResize(in_magics, n + 1);
+      in_positions[n] = HistoryDealGetInteger(opened, DEAL_POSITION_ID);
+      in_magics[n] = HistoryDealGetInteger(opened, DEAL_MAGIC);
+     }
    for(int i = 0; i < HistoryDealsTotal(); i++)
      {
       ulong deal = HistoryDealGetTicket(i);
@@ -687,8 +703,17 @@ void BmReportCloses(const string dir)
          continue;
       long plan;
       int half_code;
-      if(!BmDecodeMagic(HistoryDealGetInteger(deal, DEAL_MAGIC), plan, half_code))
-         continue;
+      long deal_magic = HistoryDealGetInteger(deal, DEAL_MAGIC);
+      if(!BmDecodeMagic(deal_magic, plan, half_code))
+        {
+         long position_id = HistoryDealGetInteger(deal, DEAL_POSITION_ID);
+         bool found = false;
+         for(int k = 0; k < ArraySize(in_positions) && !found; k++)
+            if(in_positions[k] == position_id && BmDecodeMagic(in_magics[k], plan, half_code))
+               found = true;
+         if(!found)
+            continue;
+        }
       long entry = HistoryDealGetInteger(deal, DEAL_ENTRY);
       long reason = HistoryDealGetInteger(deal, DEAL_REASON);
       bool opening = entry == DEAL_ENTRY_IN;

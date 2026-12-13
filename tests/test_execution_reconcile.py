@@ -134,6 +134,7 @@ class Deal(NamedTuple):
     profit: Decimal = Decimal("0")
     commission: Decimal = Decimal("0")
     swap: Decimal = Decimal("0")
+    position_id: Optional[int] = None
 
 
 PLAN = {"plan_number": 1000001, "trade_id": US500, "direction": "sell", "symbol": "US500", "stop": 7726,

@@ -28,8 +28,31 @@
 
 ## Estado y pendientes (actualizado 2026-11-02, para seguir en otra sesión)
 
-- **Rediseño de las pantallas de órdenes (2026-12-13):** sección O (`U1` a `U9`), solo presentación. Va después de T76
-  y de integrar las ramas pendientes; empieza por las decisiones de `U1`.
+- **Rediseño de las pantallas de órdenes (2026-12-13):** sección O (`U1` a `U9`), solo presentación. Las ramas que
+  pedía integrar antes ya están en `main` (ver abajo); no espera a las 30 órdenes conciliadas de T76. Empieza por las
+  decisiones de `U1`; el prompt de arranque está en `prompt-arranque-ux.md`.
+- **Traspaso del 2026-12-07 — leer esto primero, antes del traspaso del 2026-11-26 de abajo (ya superado).**
+  - **Hecho: las 10 pruebas a propósito de la Etapa 2 (T76).** Las 9 con evidencia real en `validation.md`;
+    `breakeven_missed` cerrada por decisión explícita del usuario el 2026-12-04 después de 8 intentos reales (la
+    mecánica ya estaba verificada de forma determinística en el probador, T64) — detalle completo en `validation.md`.
+    `orders stage` no tiene ninguna prueba pendiente.
+  - **El otro criterio de la Etapa 2, 30 órdenes conciliadas sin diferencias, sigue en curso.** Estaba trabado en
+    2/30 por un bug real en `core/execution_results.py:reconcile()` (una mitad cerrada a mano en la terminal queda con
+    `magic=0` en su transacción de salida, y la conciliación la buscaba solo por el número mágico — nunca la
+    encontraba). Arreglado y comiteado el 2026-12-04 (`351ddeb`, 4 tests nuevos), confirmado en vivo el 2026-12-07
+    (subió a 6/30). Desde entonces sube solo, con cada análisis real que se guarda y cierra.
+  - **Si el usuario dice que ya tiene las 30:** correr `/home/jorgecg/miniconda3/envs/blast_master/bin/python
+    cli/main.py orders stage` desde el checkout principal (nunca desde un worktree) con MetaTrader abierto, para que
+    la conciliación corra y el conteo quede al día antes de confirmarlo. Si de verdad da 30/30 (y las 10 pruebas
+    siguen `done`), **lo único que falta es escribir el veredicto final de `validation.md`** (RF por RF, INV por INV,
+    NFR por NFR — ya hay un borrador de la mayoría, hecho en T75) y cerrar T76. Con T76 cerrada, la spec 003 completa
+    queda cerrada: falta solo RF-63 (a mano, con aprobación del usuario, reemplazar la sección "Acceso a APIs de
+    broker" de `CLAUDE.md` por la excepción nombrada de spec.md §9).
+  - **Integración a `main`: hecha el 2026-12-13, con autorización explícita del usuario.** Se fusionaron, en este
+    orden y con merge (no rebase, para que los commits que cita este archivo sigan existiendo): esta rama
+    (`claude/spec-003-t76-continuation-fe1f7f`), el commit `8147f73` (T76e y T76f, de
+    `claude/blast-master-confidence-intervals-5d552a`) y la rama del rediseño de pantallas
+    (`claude/spec003-trading-output-63e4e4`, sección O). `main` avanzó por fast-forward hasta el resultado.
 - **Hecho:** T1 a T76d y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
   revisión externa del 2026-11-01 (sección K2). **Etapa 0 completa el 2026-11-04** (`SPREAD_MAX_PRICE` agregado al `.env` con la aprobación del usuario; `stage0_missing` no encuentra nada). **Sigue:** T76 (las 10 pruebas de la Etapa 2 en la demo, la última tarea); de T76 en adelante son
   🖐 (MetaTrader abierto y el usuario presente).
@@ -91,6 +114,20 @@
       de 3, el 1%, el spread, el criterio de validación y los topes de pérdida. Ya ocurre: 5 cambios de dirección consecutivos en
       los planes con dirección de la Etapa 1 (3 en el oro, 2 en US500). Se descartaron bloquear el contrario (código nuevo y
       contradice D1) y netear (no sirve en cobertura). Escrito en el pre-registro 1.2.
+  - **A validar más adelante (anotado 2026-12-01, pedido del usuario, sin tocar código):** un error de tecleo en el
+    precio de validación (BTCUSD, puso 6,400 en vez de 64,000) y la reparación posterior dejaron el análisis sin poder
+    enviar orden, con el motivo `levels_contradict_direction` (`core/order_plan.py:_levels_ok`, no
+    `level_already_touched`, que es un chequeo distinto y anterior en `core/execution_rules.py`, RF-6). Revisado en la
+    DB: el análisis quedó con `market_bias=Bullish`, `edge_validation_price=64000` (reparado),
+    `structural_invalidation=59000`, pero `mark_price=64153` — ya por encima del objetivo reparado. El chequeo exige
+    `stop < entry < target` en una compra; con el precio de entrada ya pasado del objetivo, la relación es imposible
+    para un long y el sistema tiene razón en no dejar enviar. La reparación tardó unos 9 minutos (12:37 a 12:46 GT) y
+    en ese rato el precio subió de debajo de 64,000 a 64,153: la ventana para que el nivel corregido siguiera siendo
+    válido ya se había cerrado antes de terminar de repararlo. Queda para más adelante evaluar, sin implementar nada
+    todavía: (a) si el mensaje debería distinguir este caso ("el precio ya pasó el nivel corregido") del de un dato mal
+    cargado sin relación con el tiempo, y (b) si el flujo de reparación debería avisar cuanto antes que el precio se
+    movió, en vez de dejar que el operador lo descubra al terminar. No es un bug del gate: es, en este caso, el gate
+    funcionando con datos que ya no describen el mercado actual.
   - **Otros pendientes:** `NOTION_ORIGIN_PROPERTY` en el `.env` (las operaciones automáticas esperan hasta tenerla); el push de
     `main` a GitHub (lo hace el usuario, unos 140 commits); la versión 1.11 del programa en el gráfico de MetaTrader (quitar
     la copia y volver a arrastrarla; MetaTrader carga la última versión compilada al abrirse); la tercera medición del
@@ -1506,6 +1543,84 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       impide hasta entonces (T63).
       Hecho cuando: las 10 están anotadas con `orders record-test` (`orders stage` las muestra hechas), cada una con su
       evidencia en `validation.md`, y `validation.md` tiene su veredicto final.
+      **Avance 2026-11-27 (T76 sigue abierta):** primer paso hecho en código: `BM_DEMO_PLACEMENT_ENABLED = true`, el test
+      cambiado a `test_the_program_places_on_the_demo_since_t76`, versión del programa 1.12 (para distinguirla de la 1.11
+      en el gráfico). SUITE: `2236 passed, 3 skipped, 511 warnings in 107.79s`; `.data/` no existe antes ni después.
+      **Nada desplegado ni enviado:** falta `python -m tools.ea_deploy` y volver a arrastrar el programa (con el usuario),
+      `EXECUTION_MODE=confirm` en el `.env` (lo cambia el usuario) y las órdenes, cada una confirmada por el usuario.
+      Con `suggest` el programa 1.12 no coloca nada aunque la constante esté encendida (no recibe órdenes).
+      **2026-11-30:** programa 1.12 en el gráfico de la demo y `EXECUTION_MODE=confirm`. Primera orden real: plan 1000012
+      (US500, compra, 2×1.3 lotes, 0.96% de riesgo), enviada y llenada sin deslizamiento. **Prueba 1 de 10 hecha:
+      `kill_switch`** (evidencia en `validation.md`, anotada con `orders record-test`). `orders stage`: órdenes
+      conciliadas 0/30, pruebas 1/10. Faltan 9 pruebas y las 30 órdenes.
+      **Las 10 pruebas a propósito quedaron hechas el 2026-12-04** (`breakeven_missed` por decisión explícita del
+      usuario, sin reproducir el caso exacto en vivo tras 8 intentos — detalle y motivo en `validation.md`; las otras
+      9, con su evidencia real). `orders stage` ya no tiene ninguna pendiente en esa lista. **Sigue faltando** el otro
+      criterio de la Etapa 2: 30 órdenes conciliadas sin diferencias (hoy 2/30) — eso llega solo, con cada análisis
+      real de los próximos días. Cuando llegue a 30, falta el veredicto final de `validation.md` para cerrar T76 y la
+      spec.
+      **Bug real encontrado y arreglado el 2026-12-04, al investigar por qué el conteo no subía de 2/30:** el plan
+      2000012 (BTCUSD real) quedó `unreconciled` para siempre. Causa: su mitad B se cerró a mano en la terminal
+      (2026-11-30); esa transacción de salida queda con `magic=0` (mismo hallazgo que `BmReportCloses` en
+      `Trade.mqh`, T76, pero del lado de Python) — `core/execution_results.py:reconcile()` buscaba las transacciones
+      de cada mitad solo por su número mágico, así que nunca encontraba la salida de esa mitad y la dejaba `missing`
+      para siempre. Arreglado: ahora también cuenta una transacción que comparta la posición (`position_id`) de la
+      entrada de esa mitad, aunque su propio magic sea otro. 4 tests nuevos en `tests/test_execution_results.py`
+      (el caso real, uno que confirma que el magic 0 de otra posición no cuela, y compatibilidad sin `position_id`);
+      `tests/test_execution_reconcile.py` ganó el campo en su `Deal` de prueba. Suite completa: `2265 passed,
+      3 skipped, 161.83s`. Pendiente: correr `orders status` otra vez con MetaTrader abierto para confirmar que
+      `2000012` concilia de verdad con el arreglo.
+      **Confirmado el 2026-12-07:** con MetaTrader abierto, `orders status` conciliò `2000012` (fila `demo_auto`,
+      +0.71R) y el conteo subió de 2/30 a 6/30 — liberó otras operaciones reales que estaban en la misma situación.
+      **Plan de las 9 pruebas que faltan (propuesto 2026-11-30, orden y cómo se provoca cada una):**
+      - *Sin código nuevo, con MetaTrader y el usuario:* (1) `second_program_copy`: arrastrar otra copia a otro gráfico;
+        esperado `did not start: another copy is already running ... error 5004` y la copia original sigue (ya se vio sin
+        querer el 2026-11-27 12:47). (2) `foreign_position`: abrir a mano una posición mínima (número mágico 0) y reiniciar el
+        programa; esperado `N others left alone` en el arranque y ninguna acción sobre ella. (3) `account_change`: entrar en
+        MetaTrader a OTRA cuenta demo (nunca una real) y volver; esperado: el programa se detiene o no actúa y blast_master
+        no envía; al volver a 53056544 se vuelve a arrastrar. (4) `mt5_restart_with_open_trade`: con una operación propia
+        abierta (hoy, plan 1000012 de US500), cerrar y reabrir MetaTrader; esperado: `own positions, rebuilt from the
+        account`, sin eventos repetidos (mismos `ea-deal-*`) ni colocación nueva. (5) `manual_intervention`, después de
+        la 4: cerrar a mano una mitad propia; esperado: evento de cierre manual y, al abrir blast_master, el motivo
+        obligatorio (RF-43), sin bloquear nada.
+      - *Necesitan órdenes escritas a mano en el canal de la demo (herramienta nueva, cada orden con confirmación del
+        usuario; hay que ampliar `WRITERS` en `tests/test_broker_write_guard.py`, a la vista y con aprobación):*
+        (6) `duplicate_order`: un segundo plan con el `trade_id` de una operación ya colocada; esperado `already_processed`.
+        (7) `broker_rejection`: volumen que el broker rechace (como el `INVALID_VOLUME` del probador); esperado `rejected`
+        en las dos mitades y `not sent: broker_rejected`. (8) `single_half`: una sola mitad entra (la otra rechazada o
+        sin enviar); esperado `incomplete` y la mitad sola con su objetivo (RF-34). (9) `breakeven_missed`: XAUUSD 0.01 con
+        el primer objetivo a ~0.10 de la entrada; la A cierra en su objetivo y el precio ya pasó la entrada: esperado la
+        B cerrada a mercado y `breakeven_missed` (RF-30). Antes de escribir la herramienta se define con el usuario el
+        método exacto de (7) y (8).
+      **Diseño escrito el 2026-11-30 en `specs/003-ordenes-mt5/diseno-ordenes-t76.md`, aprobado por el usuario el
+      2026-12-01.** Las entradas del probador (`InpTesterRejectPlan`, `InpTesterOnlyHalfB`, `InpTesterBreakevenDelayS`)
+      no sirven en la demo: el programa las ignora fuera del probador. Módulo nuevo `tools/demo_t76_orders.py` (no se
+      amplía `ea_scenarios.py`, que tiene el invariante de escribir solo en la carpeta del probador) y `WRITERS` de
+      `tests/test_broker_write_guard.py` con un nombre más. `broker_rejection` y `single_half` con el stop o `tp_b`
+      del lado equivocado (el programa no revisa los lados: lo rechaza el broker), que es la limitación honesta del
+      método; `breakeven_missed` con el programa fuera del gráfico mientras el precio vuelve. **Refinado al escribir
+      el código:** `duplicate_order` no reescribe el plan real tal cual (riesgo de choque con el archivo que ya está en
+      `processing/`) — escribe un plan nuevo, reservado (998000001), con el mismo `trade_id` que el plan real ya
+      colocado; es el mismo mecanismo que ya probó T76d en el probador (dos planes, un análisis), así que no es un
+      método nuevo sin verificar. Pendiente de decisión del usuario: qué hacer con los avisos de `ingest_events` por
+      los planes reservados `998……` (el comando `cleanup` del módulo los archiva con backup, o se puede convivir con
+      el aviso en cada apertura).
+      **Escrita 2026-12-01: `tools/demo_t76_orders.py` + `tests/test_demo_t76_orders.py` (20 tests) + `WRITERS` de
+      `tests/test_broker_write_guard.py` con el nombre nuevo.** Cada escenario usa el volumen mínimo real del activo
+      (`config/contract_specs.py`), toma el estado/config en vivo igual que `send_plan` (sin copiar la fórmula), y
+      pasa por las guardas del diseño (cuenta demo, estado fresco ≤60s, mercado abierto, sin posición sintética ya
+      abierta) antes de mostrar la orden; sin `--apply` solo la muestra, con `--apply` pide escribir `APPLY`.
+      `duplicate_order` recibe `--trade-id`/`--symbol`/`--side` del plan real a duplicar, por la terminal (no
+      hardcodeado). Subcomandos `status` y `cleanup` (archiva, con backup, las líneas 998…… del log de eventos de
+      hoy). Suite completa: `2256 passed, 3 skipped, 511 warnings in 117.43s`; `.data/` no existe antes ni después.
+      Aún sin usar contra la demo real: siguen las 4 pruebas.
+      **Hallazgo del 2026-11-30 en la prueba `manual_intervention` (programa 1.12):** al cerrar a mano la mitad B de BTC
+      (posición 2132583688, 17:42:30 UTC), el programa no anunció ningún evento. Causa: la transacción de cierre hecha en la
+      terminal queda con `DEAL_MAGIC = 0` (se confirmó con el historial: `magic 0, reason client`), y `BmReportCloses`
+      descartaba toda transacción cuyo número mágico no fuera propio; el probador no lo vio porque no cierra "a mano". Arreglo
+      (versión 1.13): `BmReportCloses` toma el número mágico de la transacción de entrada de la misma posición. Compilado
+      sin errores ni advertencias; suite `2236 passed, 3 skipped, 511 warnings in 128.00s`. Falta ponerla en el gráfico
+      (con ella, el cierre de hoy se anuncia desde el historial, `ea-deal-1716121603`) y anotar la prueba.
 
 ## O. Pantallas de órdenes en la terminal (rediseño UX, 2026-12-13)
 
@@ -1520,9 +1635,9 @@ encabezado de 1B (§6.1), 2A (§6.2) y 3B con el caso TP1 = TP2 (§6.3).
   `spec.md`:** RF-40 (una línea por plan), RF-41, RF-42 y RF-43 (motivo obligatorio que nunca bloquea) se cumplen tal
   como están. INV-4: ninguna pantalla muestra el P0 sistemático ni los registros en paralelo; el bias y el edge que se
   muestran son los del análisis (`market_bias`, `calc_edge`).
-- **Va después de T76 y de integrar las ramas pendientes** (`claude/spec-003-t76-continuation-fe1f7f` y `8147f73`, ver
-  "Estado y pendientes"): las dos tocan `cli/main.py` o esta zona. Hacerlo antes crea choques. No es criterio de
-  finalización de la spec: la 003 puede cerrarse con T76 y esta sección seguir abierta.
+- **Requisito previo cumplido el 2026-12-13:** las ramas pendientes (`claude/spec-003-t76-continuation-fe1f7f` y
+  `8147f73`), que tocan `cli/main.py` y esta zona, ya están en `main`. No espera a las 30 órdenes conciliadas de T76.
+  No es criterio de finalización de la spec: la 003 puede cerrarse con T76 y esta sección seguir abierta.
 - **IDs `U1` a `U9`**, aparte de la numeración `T`: así no se confunden con las tareas que cierran la spec (T76 es la
   última) ni con las que agreguen las ramas pendientes.
 - **SUITE:** la misma de arriba, en el worktree donde se implemente (sin `.data/` ni `.env` reales). Ninguna tarea

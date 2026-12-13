@@ -17,8 +17,12 @@ from typing import List
 
 ROOT = Path(__file__).resolve().parent.parent
 # tools/ea_scenarios.py escribe órdenes de prueba solo en la carpeta del probador (BlastMaster/tester), nunca en la de
-# una cuenta (T62; lo comprueba tests/test_ea_scenarios.py).
-WRITERS = {"tools/execution_channel.py", "tools/execution_engine.py", "tools/ea_scenarios.py"}
+# una cuenta (T62; lo comprueba tests/test_ea_scenarios.py). tools/demo_t76_orders.py escribe solo en la carpeta de la
+# cuenta configurada en DEMO_ACCOUNT_LOGIN, solo si el estado en vivo confirma que es una demo, para las 4 pruebas de
+# la Etapa 2 (T76) que no se pueden provocar de otro modo (diseño aprobado el 2026-12-01, lo comprueba
+# tests/test_demo_t76_orders.py).
+WRITERS = {"tools/execution_channel.py", "tools/execution_engine.py", "tools/ea_scenarios.py",
+          "tools/demo_t76_orders.py"}
 SENDERS = {"tools/execution_engine.py", "tools/execution_worker.py", "cli/main.py"}
 WRITES_ORDERS = re.compile(r"\bwrite_instruction\s*\(|['\"]instructions['\"/]|\bINSTRUCTIONS\b")
 SENDS_ORDERS = re.compile(r"\b(plan_on_save|confirm_plan|send_plan|send_with_retries|retry_rejected)\s*\(")
