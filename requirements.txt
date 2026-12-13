@@ -1,5 +1,5 @@
 # External dependencies and versions
-requests==2.31.0
+requests==2.34.2
 rich==13.7.1
 python-dotenv==1.0.1
 pydantic==2.6.3
@@ -13,3 +13,9 @@ pandas==2.2.3
 numpy==2.2.2
 matplotlib==3.9.2
 seaborn==0.13.2
+b2sdk==2.12.0
+# pandas_ta: EMA20/EMA200/ADX14 sobre el CSV de OHLC point-in-time (P2_systematic,
+# tools/p2_backtest.py). Pin verificado contra PyPI (pypi.org/pypi/pandas-ta/json)
+# 2026-09-07 -- única release disponible más reciente, la 0.3.14b0 asumida en el
+# borrador previo (jupyter/p2_systematic_requirements_draft.txt) ya no es la última.
+pandas_ta==0.4.71b0
