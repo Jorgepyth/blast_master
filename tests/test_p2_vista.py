@@ -10,7 +10,7 @@ from datetime import datetime
 import pytest
 
 import tools.p2_backtest as p2_backtest
-from tests.test_p2_model_feedback import D_ONLY, N1_START, _write_bank, _write_db
+from tests.test_p2_model_feedback import D_ONLY, N1_START, _write_bank, _write_db, _write_tf
 from tools import p2_vista as pv
 from tools.p2_model_feedback import log_account, read_log, latest_lines
 
@@ -144,8 +144,9 @@ def test_a_resolved_analysis_shows_the_systematic_p0_from_the_log(env):
     assert (p0["status"], p0["source"], p0["direction"], p0["strength"]) == ("ok", "registro", -1, "Mid")
     assert [r["tf"] for r in p0["rows"]] == ["1H", "4H", "12H", "1D"]
     assert p0["rows"][1] == {"tf": "4H", "state": "Bajista", "situation": "ruptura del nivel 0", "score": -2,
-                             "leg": [1520.0, 1480.0]}
+                             "leg": [1520.0, 1480.0], "leg_detail": {"a": 1520.0, "b": 1480.0}, "last_event": None}
     assert view["operator_p0"]["direction"] is None            # este análisis no tiene capa P0 cargada
+    assert view["p0"]["fib"] == {}                             # sin horas de A y B en la línea, no hay tramo que dibujar
 
 
 def test_a_line_with_another_recipe_is_not_used_and_the_model_is_computed(env):
@@ -157,6 +158,163 @@ def test_a_line_with_another_recipe_is_not_used_and_the_model_is_computed(env):
     assert view["p0"]["source"] == "calculado al abrir"
     assert view["p0"]["status"] == "timeframe_not_in_bank:15M"
     assert view["p0"]["text"] == "falta la temporalidad 15M en el banco"
+
+
+def _all_layers_long(env):
+    """P0, P1, P3 y P4 del operador en Long fuerte (el fixture solo trae el P2): el bias manual da Alcista."""
+    with sqlite3.connect(env["db"]) as conn:
+        for i, name in enumerate(("P0", "P1", "P3", "P4")):
+            conn.execute("INSERT INTO analysis_layer (id, trade_id, department, layer_name, direction, strength, score) "
+                         "VALUES (?, 'n1-abc', 'EFFICIENCY', ?, 'Long', 'Strong', 2)", (f"x{i}", name))
+
+
+def _resolved_view(env, **kw):
+    p0_log = env["dir"] / "p0_model_log.jsonl"
+    line = _p0_line()
+    line["by_tf"]["4H"]["leg"] = {"a": 1520.0, "a_time": "2026-09-30T08:00:00", "b": 1480.0, "b_time": "2026-10-01T04:00:00"}
+    line["by_tf"]["4H"]["last_event"] = {"r": 0.5, "outcome": "rejection"}
+    p0_log.write_text(json.dumps(line) + "\n", encoding="utf-8")
+    return pv.build_view(env["db"], "n1-abc", data_dir=str(env["dir"]), bank_root=env["bank"], log_path=env["log"],
+                         p0_log_path=str(p0_log), models=["D"], now=kw.pop("now", NOW), **kw)
+
+
+def test_the_p0_section_draws_the_fibonacci_levels_of_each_leg_the_model_read(env):
+    fib = _resolved_view(env)["p0"]["fib"]
+    assert list(fib) == ["4H"]                                  # las otras temporalidades no traen las horas de A y B
+    f = fib["4H"]
+    assert f["a"] == {"price": 1520.0, "ms": pv._epoch_ms(datetime(2026, 9, 30, 8, 0))}
+    assert f["b"] == {"price": 1480.0, "ms": pv._epoch_ms(datetime(2026, 10, 1, 4, 0))} and f["up"] is False
+    levels = {l["r"]: l["price"] for l in f["levels"]}
+    assert levels[0.0] == 1480.0 and levels[1.0] == 1520.0 and levels[0.5] == 1500.0     # 0 es B y 1 es A
+    assert levels[0.382] == pytest.approx(1495.28) and levels[0.618] == pytest.approx(1504.72)
+    assert f["last_event"] == {"r": 0.5, "outcome": "rejection"} and f["state"] == "Bajista"
+    assert f["minutes"] == 240 and f["n_before"] > 0 and "ema20" not in f and f["starts_before_chart"] is False
+
+
+def test_the_fibonacci_levels_follow_the_leg_in_both_directions():
+    assert [l["price"] for l in pv.fib_levels(100.0, 200.0)] == [200.0, 161.8, 150.0, 138.2, 100.0]
+    assert [l["price"] for l in pv.fib_levels(200.0, 100.0)] == [100.0, 138.2, 150.0, 161.8, 200.0]
+
+
+def test_operator_p0_labels_are_read_from_the_thesis(env):
+    with sqlite3.connect(env["db"]) as conn:
+        conn.execute("UPDATE analysis_layer SET thesis = ? WHERE trade_id = 'n1-abc' AND layer_name = 'P2'", ("x",))
+    labels = pv.operator_p0_labels("1DT-BL, 12HT-BR == 1DT, 4T-bl")
+    assert labels == {"labels": {"1D": "BL", "12H": "BR", "4H": "BL"}, "refs": {"12H": "1D"}}
+    assert _view(env)["operator_p0"]["labels"] == {}
+
+
+def test_the_layer_table_has_direction_and_strength_of_each_layer_with_one_row_for_p1_p3_p4(env):
+    _all_layers_long(env)
+    rows = {r["name"]: r for r in _resolved_view(env)["comparison"]["layer_rows"]}
+    assert list(rows) == ["P0", "P2", "P1 · P3 · P4"]
+    assert rows["P0"]["manual"] == {"direction": "Long", "strength": "Strong", "loaded": True}
+    assert rows["P0"]["systematic"] == {"direction": "Short", "strength": "Mid"} and rows["P0"]["sys_label"] == pv.P0_MODEL
+    assert rows["P2"]["systematic"] == {"direction": "Long", "strength": "Strong"} and rows["P2"]["sys_label"] == "D"
+    shared = rows["P1 · P3 · P4"]
+    assert shared["shared"] is True and [i["layer"] for i in shared["items"]] == ["P1", "P3", "P4"]
+    assert all(i["cell"]["direction"] == "Long" for i in shared["items"])
+
+
+def test_the_layer_table_hides_the_systematic_p0_until_the_analysis_resolves(env):
+    _all_layers_long(env)
+    early = datetime(2026, 10, 1, 12, 0)
+    view = pv.build_view(env["db"], "n1-abc", data_dir=str(env["dir"]), bank_root=env["bank"], log_path=env["log"],
+                         models=["D"], now=early)
+    rows = {r["name"]: r for r in view["comparison"]["layer_rows"]}
+    assert rows["P0"]["systematic"] is None and rows["P0"]["sys_note"] == "se ve con el análisis resuelto"
+    assert rows["P2"]["systematic"]["direction"] == "Long"      # el P2 sistemático siempre se ve
+    assert "fib" not in view["p0"]
+
+
+def test_the_hypothetical_trades_are_placed_5_minutes_after_saving_and_drawn_in_15m(env):
+    _all_layers_long(env)
+    _write_tf(env["dir"] / "bank" / "XAUUSD", "15M", datetime(2026, 10, 3, 12, 0))
+    with sqlite3.connect(env["db"]) as conn:
+        conn.execute("UPDATE unified_department SET created_at = '2026-10-02 09:10:00' WHERE id = 'n1-abc'")
+        conn.execute("UPDATE unified_department SET mark_price_time = '2026-10-02 09:08:00' WHERE id = 'n1-abc'")
+        conn.execute("UPDATE unified_department SET edge_validation_price = 1520 WHERE id = 'n1-abc'")   # E = 1437.5 < S
+    t = _view(env)["trades"]
+    assert t["status"] == "ok" and t["placed_source"] == "mark_price_time" and t["delay_min"] == 5
+    assert t["placed_ms"] == pv._epoch_ms(datetime(2026, 10, 2, 9, 13))
+    manual = t["variants"][0]
+    assert (manual["key"], manual["direction"], manual["against_thesis"]) == ("manual", 1, False)
+    assert [x["label"] for x in manual["trades"]] == ["Reglas 1+2", "Mercado + Regla 2"]
+    rules, market = manual["trades"]
+    assert rules["mode"] == "rules_1_2" and market["mode"] == "market" and market["order_type"] == "market"
+    assert market["entry"] == t["start_price"] and market["stop"] == 1400 and market["tp2"] == 1520
+    assert rules["order_type"] == "limit" and rules["entry"] == pytest.approx((t["start_price"] + 1437.5) / 2)
+    assert rules["text"] and market["text"]
+    chart = t["chart"]
+    assert chart["minutes"] == 15 and chart["n_before"] == pv.TRADE_BARS_BEFORE and chart["bars"]
+    assert chart["bars"][chart["n_before"]][0] >= t["placed_ms"] - 15 * 60000
+
+
+def test_the_hypothetical_trades_say_so_when_the_bank_does_not_reach_the_order(env):
+    with sqlite3.connect(env["db"]) as conn:
+        conn.execute("UPDATE unified_department SET created_at = '2026-10-05 10:00:00' WHERE id = 'n1-abc'")
+    t = _view(env)["trades"]
+    assert t["status"] == "no_data" and "todavía no llegan" in t["text"]
+
+
+def test_a_choppy_bias_gets_no_trade(env):
+    with sqlite3.connect(env["db"]) as conn:
+        conn.execute("UPDATE unified_department SET created_at = '2026-10-02 09:10:00' WHERE id = 'n1-abc'")
+        conn.execute("UPDATE analysis_layer SET direction = 'Neutral', strength = 'Weak' WHERE trade_id = 'n1-abc'")
+    manual = _view(env)["trades"]["variants"][0]
+    assert manual["direction"] == 0 and manual["trades"] is None and manual["bias"] == "Choppy"
+
+
+def test_the_page_carries_the_new_sections_and_the_golden_hour_palette(env):
+    page = pv.render_html(_resolved_view(env))
+    for needle in ("Los rangos de Fibonacci por temporalidad", 'id="tbl-layers"', "Trade hipotético en velas de 15M",
+                   "--hero-from", "Paleta \"golden hour\""):
+        assert needle in page
+    assert "https://" not in page
+
+
+def _set_p1(env, thesis):
+    with sqlite3.connect(env["db"]) as conn:
+        conn.execute("DELETE FROM analysis_layer WHERE trade_id = 'n1-abc' AND layer_name = 'P1'")
+        conn.execute("INSERT INTO analysis_layer (id, trade_id, department, layer_name, direction, strength, score, thesis) "
+                     "VALUES ('p1-n1', 'n1-abc', 'EFFICIENCY', 'P1', 'Long', 'Mid', 1, ?)", (thesis,))
+
+
+def test_the_p1_images_of_ctrl_f_are_embedded_in_the_page(env, tmp_path):
+    nf, inv = tmp_path / "x_NF.png", tmp_path / "x_IF.png"
+    nf.write_bytes(b"\x89PNG-normal")
+    inv.write_bytes(b"\x89PNG-inverted")
+    _set_p1(env, json.dumps({"normal_fractal": str(nf), "inverted_fractal": str(inv)}))
+    images = _view(env)["p1_images"]
+    assert [(i["kind"], i["label"], i["name"]) for i in images] == [
+        ("normal_fractal", "Fractal normal", "x_NF.png"), ("inverted_fractal", "Fractal invertido", "x_IF.png")]
+    assert images[0]["src"].startswith("data:image/png;base64,") and images[0]["bytes"] == len(b"\x89PNG-normal")
+    page = pv.render_html(_view(env))
+    assert 'id="sec-p1"' in page and "https://" not in page
+
+
+def test_no_p1_images_means_no_images_in_the_view(env, tmp_path):
+    assert _view(env)["p1_images"] == []                                         # el análisis no tiene capa P1
+    for thesis in (None, "texto libre, no JSON", json.dumps(["no", "es", "un", "dict"]),
+                   json.dumps({"normal_fractal": "nan", "inverted_fractal": "None"}),
+                   json.dumps({"normal_fractal": str(tmp_path / "no-existe_NF.png")}),     # la imagen ya no está
+                   json.dumps({"normal_fractal": str(tmp_path / "notas.txt")})):           # no es una imagen
+        (tmp_path / "notas.txt").write_text("x")
+        _set_p1(env, thesis)
+        assert _view(env)["p1_images"] == [], thesis
+
+
+def test_a_relative_p1_path_is_read_from_the_repo_root_and_a_huge_image_is_skipped(env, tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    (root / ".assets").mkdir(parents=True)
+    (root / ".assets" / "a_NF.png").write_bytes(b"png")
+    (root / ".assets" / "b_IF.png").write_bytes(b"png")
+    monkeypatch.setattr(pv, "ROOT_DIR", str(root))
+    monkeypatch.setattr(pv, "P1_IMAGE_MAX_BYTES", 2)
+    _set_p1(env, json.dumps({"normal_fractal": ".assets/a_NF.png", "inverted_fractal": ".assets/b_IF.png"}))
+    assert _view(env)["p1_images"] == []                                         # 3 bytes > tope de 2
+    monkeypatch.setattr(pv, "P1_IMAGE_MAX_BYTES", 10)
+    assert [i["name"] for i in _view(env)["p1_images"]] == ["a_NF.png", "b_IF.png"]
 
 
 def test_open_p2_view_writes_the_page_and_an_error_page_when_it_fails(env, tmp_path):
