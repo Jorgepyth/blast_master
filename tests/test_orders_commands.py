@@ -23,6 +23,7 @@ def run(monkeypatch, tmp_path):
     """Corre `orders ...` sin abrir la cuenta real; el registro de control va a `tmp_path`."""
     monkeypatch.setattr(cli, "get_active_engine", MagicMock())
     monkeypatch.setattr("tools.execution_store.ACCOUNTS_DATA_DIR", str(tmp_path / "control"))
+    monkeypatch.setattr(cli.console, "width", 200)                    # los tests miran el contenido, no el dibujo
 
     def invoke(*args, ctx=None):
         if ctx is not None:
@@ -41,13 +42,29 @@ def test_status_lists_open_operations(run, world):  # noqa: F811
     plan_on_save(ANALYSIS, ctx)
     ea.process_instructions()
     result = run("status", ctx=ctx)
-    assert result.exit_code == 0 and "001 US500 4998a838 plan 1000001: order filled" in flat(result)
+    assert result.exit_code == 0
+    out = flat(result)
+    assert "OPEN" in out and "4998a838 · 1000001 both halves 7686.00 7726.00 7646.00 / 7640.00" in out
+    assert "plan 1000001: order filled" not in out                       # el código, solo con --technical
+
+
+def test_status_technical_lists_the_codes_and_every_notice(run, world):  # noqa: F811
+    """U3: `orders status --technical` agrega cada línea de RF-40 con su código y cada aviso técnico, sin agrupar."""
+    ctx, ea = world(mode="auto")
+    plan_on_save(ANALYSIS, ctx)
+    ea.process_instructions()
+    for plan in (998000001, 998000002):
+        ea.emit("filled", plan=plan, half="A", price="1", volume="0.01")
+    out = flat(run("status", "--technical", ctx=ctx))
+    assert "2 technical notices: plan 998… is not in account 998 (2)" in out
+    assert "001 US500 4998a838 plan 1000001: order filled" in out
+    assert "plan 998000001 is not in account 998" in out and "plan 998000002 is not in account 998" in out
 
 
 def test_status_with_nothing_open(run, world):  # noqa: F811
     ctx, _ = world(mode="auto")
     result = run("status", ctx=ctx)
-    assert result.exit_code == 0 and "No open plans or operations." in result.output
+    assert result.exit_code == 0 and "Orders: nothing open or pending · MT5 ● online" in flat(result)
 
 
 def test_kill_switch_on_and_off(run, world):  # noqa: F811

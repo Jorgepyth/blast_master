@@ -148,6 +148,7 @@ def report_with(**kw):
 def cli_check(monkeypatch):
     from dataclasses import replace
     import config.execution as execution_config
+    monkeypatch.setattr(cli.console, "width", 200)                    # los tests miran el contenido, no el dibujo
     monkeypatch.setattr(execution_config, "CONFIG", replace(execution_config.CONFIG, mode="confirm"))
     monkeypatch.setattr(cli, "active_account", lambda: ("001", "flight_account_000_us500.db"))
 
@@ -156,14 +157,26 @@ def cli_check(monkeypatch):
     return use
 
 
-def test_the_operator_sees_the_lines_and_presses_enter(cli_check, capsys):
-    cli_check(report_with(lines=["001 US500 4998a838 plan 1000001: order filled"], offline=True,
-                          brakes=["daily loss cap reached"], complete=False))
+def open_row(**kw):
+    from tools.execution_engine import SECTION_OPEN, PlanRow
+    fields = dict(account="001", symbol="US500", direction="sell", trade_id=TRADE, plan_number=1000001,
+                  state="order filled", section=SECTION_OPEN, urgent=False, since_gt=datetime(2026, 11, 2, 6, 46),
+                  saved_gt=datetime(2026, 11, 2, 6, 45), entry=Decimal("7686.00"), stop=Decimal("7726"),
+                  tp_a=Decimal("7646.00"), tp_b=Decimal("7640"), filled=("A", "B"))
+    fields.update(kw)
+    return PlanRow(**fields)
+
+
+def test_the_operator_sees_the_panel_and_presses_enter(cli_check, capsys):
+    """U3: el panel por secciones reemplaza las líneas sueltas de T43."""
+    cli_check(report_with(lines=["001 US500 4998a838 plan 1000001: order filled"], rows=[open_row()], offline=True,
+                          status_age_s=11520.0, brakes=["daily loss cap reached"], complete=False))
     with patch("builtins.input", return_value="") as enter:
         cli.show_order_status_on_open()
     out = " ".join(capsys.readouterr().out.split())
-    assert "program offline" in out and "daily loss cap reached" in out and "order filled" in out
-    assert "status check timed out after 10 s" in out
+    assert "OFFLINE 3 h 12 min" in out and "daily loss cap reached" in out and "both halves" in out
+    assert "4998a838 · 1000001" in out and "OPEN · last known" in out
+    assert "Status check timed out after 10 s" in out
     enter.assert_called_once()
 
 
@@ -239,17 +252,39 @@ def test_reason_omitted_keeps_the_alert(world, reason):  # noqa: F811
     assert check(ctx).needs_reason == [item]
 
 
+def manual_report(item):
+    from tools.execution_engine import SECTION_NEEDS_YOU
+    return report_with(lines=["001 US500 4998a838 plan 1000001: manual intervention: reason needed"],
+                       rows=[open_row(state="manual intervention: reason needed", section=SECTION_NEEDS_YOU,
+                                      urgent=True)], needs_reason=[item])
+
+
 @pytest.mark.parametrize("answer, recorded", [("Closed it before the news", True), ("", False)])
 def test_the_operator_is_asked_on_open(cli_check, monkeypatch, answer, recorded):
     item = {"account": "001", "db": "x.db", "trade_id": TRADE, "plan_number": 1000001}
-    cli_check(report_with(lines=["001 US500 4998a838 plan 1000001: manual intervention: reason needed"],
-                          needs_reason=[item]))
+    cli_check(manual_report(item))
     record = MagicMock(side_effect=lambda item_, reason: bool(reason))
     monkeypatch.setattr("tools.execution_engine.record_manual_reason", record)
-    with patch("InquirerPy.inquirer.text") as text, patch("builtins.input", return_value=""):
+    with patch("InquirerPy.inquirer.select") as select, patch("InquirerPy.inquirer.text") as text, \
+            patch("builtins.input", return_value=""):
+        select.return_value.execute.return_value = "now"
         text.return_value.execute.return_value = answer
         cli.show_order_status_on_open()
     record.assert_called_once_with(item, answer)
+
+
+def test_answer_later_records_nothing(cli_check, monkeypatch, capsys):
+    """U3: "Answer later" es una opción explícita; no anota nada y la alerta sigue (RF-43, nunca bloquea)."""
+    item = {"account": "001", "db": "x.db", "trade_id": TRADE, "plan_number": 1000001}
+    cli_check(manual_report(item))
+    record = MagicMock()
+    monkeypatch.setattr("tools.execution_engine.record_manual_reason", record)
+    with patch("InquirerPy.inquirer.select") as select, patch("builtins.input", return_value="") as enter:
+        select.return_value.execute.return_value = "later"
+        cli.show_order_status_on_open()
+    record.assert_not_called()
+    enter.assert_called_once()
+    assert "1 operation needs a reason." == select.call_args.kwargs["message"]
 
 
 # --- T49: la conciliación al abrir ------------------------------------------------------------------------------------

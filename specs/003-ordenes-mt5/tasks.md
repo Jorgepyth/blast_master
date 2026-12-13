@@ -1717,7 +1717,7 @@ encabezado de 1B (§6.1), 2A (§6.2) y 3B con el caso TP1 = TP2 (§6.3).
       `tools/execution_store.py`: `read_accounts` lee también `detail`, como None si la DB todavía no tiene la columna
       (sin migrar). 9 tests nuevos en `tests/test_opening_rows.py`. SUITE: `2298 passed, 3 skipped`, sin `.data/`
       antes ni después.
-- [ ] U3. Panel de apertura: 1A con el encabezado de 1B. (RF-40, RF-41, RF-42; propuesta §6.1)
+- [x] U3. Panel de apertura: 1A con el encabezado de 1B. (RF-40, RF-41, RF-42; propuesta §6.1)
       `show_order_status_on_open`, `order_status_lines` y `orders_status_text` (`cli/main.py`) dibujan el encabezado
       (MetaTrader, frenos, contadores) y las secciones NEEDS YOU, OPEN, NOT SENT y CLOSED, en ese orden, sin dibujar
       las vacías. Los motivos de NOT SENT usan el texto de la tabla de §6.1, con la cifra del `detail`; los "por
@@ -1728,6 +1728,23 @@ encabezado de 1B (§6.1), 2A (§6.2) y 3B con el caso TP1 = TP2 (§6.3).
       del texto de cada motivo de la tabla, de `--technical` y de que el menú aparece igual con la verificación
       vencida o fallida; actualizados `tests/test_orders_commands.py` y `tests/test_execution_engine_plan.py` donde
       comparan la línea de hoy; SUITE en verde.
+      **Hecho 2026-12-13:** módulo nuevo `cli/order_screens.py`, solo presentación (recibe el `OpeningReport` y
+      devuelve objetos de Rich, sin DB, canal ni configuración): `opening_screen` (título con la cuenta demo y la hora,
+      encabezado de dos líneas con MetaTrader, frenos y topes y los contadores, en gris los que están en cero;
+      secciones NEEDS YOU → OPEN, con "last known" fuera de línea → NOT SENT · last 24 h → CLOSED · reconciling, sin
+      las vacías; lo técnico agrupado al pie), `not_sent_text` (la tabla de motivos de §6.1 con la cifra del `detail`:
+      edad del estado, spread y tope, lotes que compra el riesgo contra 2 × el mínimo, % del tope; los "por regla" en
+      gris al final), `technical_screen` y `render_text`. Escenario C: una línea, sin panel y sin Enter. Las columnas
+      largas (WHAT, WHY, STATE, TP1 / TP2, RESULT) se parten en dos líneas si no caben; el análisis y los precios nunca
+      se cortan. `cli/main.py`: `order_status_lines` se reemplazó por `order_status_screen`; `show_order_status_on_open`
+      dibuja el panel y, con operaciones que piden motivo, una sola pregunta (`ask_answer_reasons_now`: "Answer now" /
+      "Answer later", que no anota nada); `orders status --technical` agrega cada línea de RF-40 con su código y cada
+      aviso sin agrupar. La línea de NEEDS YOU de una intervención dice por ahora "touched by hand → reason needed"
+      (qué se tocó lo dice la tarjeta de `U5`). Tests: 34 nuevos en `tests/test_order_screens_opening.py` (escenarios
+      A, B y C, los 26 motivos, frenos y alertas en NEEDS YOU, `--technical`, el menú con la verificación vencida o
+      fallida); actualizados `tests/test_order_status_on_open.py` (+1, "Answer later") y `tests/test_orders_commands.py`
+      (+1, `--technical`), que usan una consola ancha para comparar frases. `tests/test_execution_engine_plan.py` no
+      cambió: compara `lines`, que sigue igual. SUITE: `2334 passed, 3 skipped`, sin `.data/` antes ni después.
 - [ ] U4. Datos de la tarjeta de intervención manual. (RF-43)
       Cada ítem de `needs_reason` trae, además de cuenta, análisis y plan: los eventos `manual_intervention` del plan
       (acción `close` o `modify`, mitad, precio, volumen, resultado, stop y objetivo nuevos, hora), los niveles del plan

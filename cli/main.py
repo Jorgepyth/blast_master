@@ -1495,12 +1495,18 @@ def _orders_context():
     return engine.build_context(key, db_name)
 
 
-def orders_status_text():
+def orders_status_text(technical=False):
+    """Spec 003 (T45, U3): el mismo panel de la apertura, sin preguntas; con `technical`, además cada línea de RF-40
+    con su código y cada aviso técnico, sin agrupar."""
+    from rich.console import Group
     import tools.execution_engine as engine
     from config.execution import CONFIG
     report = engine.run_opening_check(_orders_context, timeout_s=CONFIG.status_check_timeout_s)
-    shown = order_status_lines(report, CONFIG.status_check_timeout_s)
-    return "\n".join(shown) if shown else "No open plans or operations."
+    screen, _ = order_status_screen(report, CONFIG)
+    if technical:
+        from cli.order_screens import technical_screen
+        return Group(screen, technical_screen(report))
+    return screen
 
 
 def orders_kill_switch(on, by):
@@ -1577,9 +1583,10 @@ def _finish(ok_message):
 
 
 @orders.command("status")
-def orders_status():
+@click.option("--technical", is_flag=True, help="Also every plan line with its code and every technical notice.")
+def orders_status(technical):
     """The state of every open plan and operation, as when blast_master opens (RF-40)."""
-    console.print(orders_status_text())
+    console.print(orders_status_text(technical=technical))
 
 
 @orders.command("kill-switch")
@@ -3391,26 +3398,28 @@ def order_plan_after_save(trade_id):
     return True
 
 
-def order_status_lines(report, timeout_s):
-    """Spec 003 (T43, T45): las líneas de RF-40 de un `OpeningReport`, con su markup."""
-    shown = []
-    if report.offline:
-        shown.append("[bold red]program offline[/bold red]: nothing can be checked or fixed until MetaTrader is "
-                     "back")
-    shown += [f"[bold yellow]{line}[/bold yellow]" for line in report.brakes]
-    shown += report.lines
-    shown += [f"[bold red]alert {a.kind}[/bold red] plan {a.plan_number}: {a.detail} — {a.action}"
-              for a in report.alerts]
-    shown += [f"[dim]{p}[/dim]" for p in report.problems]
-    if not report.complete:
-        shown.append(f"[warning]status check timed out after {timeout_s} s: showing what it had[/warning]")
-    return shown
+def _min_volumes():
+    """El lote mínimo de cada símbolo de MetaTrader, para el texto de `lot_below_minimum` (U3)."""
+    from config.contract_specs import CONTRACT_SPECS, SYMBOL_ALIASES
+    volumes = {symbol: spec["min_volume"] for symbol, spec in CONTRACT_SPECS.items() if spec.get("min_volume")}
+    volumes.update({alias: volumes[name] for alias, name in SYMBOL_ALIASES.items() if name in volumes})
+    return volumes
+
+
+def order_status_screen(report, cfg):
+    """Spec 003 (T43, T45, U3; propuesta §6.1): el panel de apertura de un `OpeningReport` y si se dibujó como panel
+    (sin nada que mostrar es una sola línea, escenario C)."""
+    from cli.order_screens import opening_screen
+    return opening_screen(report, timeout_s=cfg.status_check_timeout_s, min_volumes=_min_volumes(),
+                          data_max_age_s=cfg.data_max_age_s)
 
 
 def show_order_status_on_open():
-    """Spec 003 (T43, RF-40 a RF-42): antes del menú, una línea por plan u operación abierta, los frenos, las alertas y
-    si el programa está fuera de línea. Tiene tiempo máximo (`STATUS_CHECK_TIMEOUT_S`): si se vence muestra lo que
-    tiene. Si hay algo que ver, espera un Enter antes del menú (que ocupa la pantalla entera). Nunca levanta."""
+    """Spec 003 (T43, RF-40 a RF-42; U3): antes del menú, el panel de órdenes por secciones (NEEDS YOU, OPEN, NOT SENT,
+    CLOSED) con el encabezado de MetaTrader, frenos y topes. Tiene tiempo máximo (`STATUS_CHECK_TIMEOUT_S`): si se
+    vence muestra lo que tiene. Sin nada que mostrar, una línea y directo al menú; con el panel, espera un Enter (el
+    menú ocupa la pantalla entera). Si hay operaciones que piden motivo, una sola pregunta: contestar ahora o después
+    (RF-43, nunca bloquea). Nunca levanta."""
     try:
         import tools.execution_engine as engine
         from config.execution import BROKER_ACCOUNT, CONFIG
@@ -3419,15 +3428,26 @@ def show_order_status_on_open():
         key, db_name = active_account()
         report = engine.run_opening_check(lambda: engine.build_context(key, db_name),
                                           timeout_s=CONFIG.status_check_timeout_s)
+        screen, drawn = order_status_screen(report, CONFIG)
     except Exception as exc:  # noqa: BLE001 -- la verificación nunca impide llegar al menú
         console.print(f"[warning]Order status not checked: {exc}[/warning]")
         return None
-    shown = order_status_lines(report, CONFIG.status_check_timeout_s)
-    if shown:
-        console.print(Panel("\n".join(shown), title="Orders (spec 003)", border_style="cyan"))
-        ask_manual_intervention_reasons(report)
+    console.print(screen)
+    if drawn:
+        if report.needs_reason and ask_answer_reasons_now(len(report.needs_reason)):
+            ask_manual_intervention_reasons(report)
         input("Press Enter to open the menu...")
     return report
+
+
+def ask_answer_reasons_now(n):
+    """U3 (RF-43): una sola pregunta para todas las operaciones que piden motivo. "Answer later" no anota nada."""
+    answer = inquirer.select(
+        message=f"{n} operation{'s' if n != 1 else ''} need{'' if n != 1 else 's'} a reason.",
+        choices=[Choice("now", name="Answer now"),
+                 Choice("later", name="Answer later (they will ask again next time)")],
+        pointer=">", qmark="", style=INQUIRER_STYLE).execute()
+    return answer == "now"
 
 
 def ask_manual_intervention_reasons(report):
