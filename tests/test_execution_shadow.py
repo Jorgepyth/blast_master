@@ -201,14 +201,20 @@ def test_cli_outputs_never_show_them(tmp_path, monkeypatch):
     ctx = MagicMock()
     monkeypatch.setattr(cli, "_orders_context", lambda: ctx)
     from tools.execution_engine import OpeningReport
+    from tools.execution_engine import SECTION_OPEN, PlanRow
+    row = PlanRow(account="001", symbol="US500", direction="sell", trade_id="t-1", plan_number=1000001,
+                  state="order filled", section=SECTION_OPEN, urgent=False, since_gt=datetime(2026, 11, 2, 7),
+                  saved_gt=datetime(2026, 11, 2, 7))                   # U3: el panel se dibuja entero
     monkeypatch.setattr("tools.execution_engine.run_opening_check",
                         lambda make, timeout_s: OpeningReport(lines=["001 US500 t-1 plan 1000001: order filled"],
-                                                              complete=True))
+                                                              rows=[row], complete=True))
     outputs = [CliRunner().invoke(cli.cli, ["orders", *args], catch_exceptions=False).output
                for args in (["status"], ["stage"])]
     with cli.console.capture() as captured:
         cli.render_order_plan(outcome("suggest", "suggest_mode"))
+        cli.render_order_plan(outcome("confirm", "spread_too_wide"))      # U7: también la versión NOT SENT
     outputs.append(captured.get())
+    assert "both halves" in outputs[0] and "Order plan 1000001" in outputs[2]
     for out in outputs:
         assert not HIDDEN.search(out), out
 

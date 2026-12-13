@@ -3336,25 +3336,15 @@ def _plan_number_text(value):
     return f"{whole}.{decimals.ljust(2, '0')}"
 
 
-def render_order_plan(outcome):
-    """Spec 003 (T41): el plan de orden en un panel. Nunca muestra el P0 sistemático ni los registros en paralelo
-    (INV-4)."""
-    n = _plan_number_text
-    if outcome.reason is None:
-        status = "[green]ready[/green]" if outcome.mode != "suggest" else "[green]ok[/green]"
-    else:
-        status = f"[yellow]no order: {outcome.reason}[/yellow]" + (f" [dim]({outcome.detail})[/dim]" if outcome.detail
-                                                                   else "")
-    lines = [f"Mode: [bold]{outcome.mode}[/bold]   Plan: {outcome.plan_number}   {status}"]
-    if outcome.direction and outcome.entry is not None:
-        lines.append(f"{(outcome.symbol or '')} {outcome.direction.upper()}  entry {n(outcome.entry)}  "
-                     f"stop {n(outcome.stop)}")
-    if outcome.tp_a is not None:
-        lines.append(f"Half A target {n(outcome.tp_a)}   Half B target {n(outcome.tp_b)}   risk unit {n(outcome.unit)}")
-    if outcome.volume_total is not None:
-        lines.append(f"Size {n(outcome.volume_total)} lots ({n(outcome.volume_half)} per half), "
-                     f"balance {n(outcome.balance)}")
-    console.print(Panel("\n".join(lines), title="Order plan (spec 003)", border_style="cyan"))
+def render_order_plan(outcome, analysis=None, account=None):
+    """Spec 003 (T41, U7; propuesta §6.3): el plan de orden como escalera de precios, de mayor a menor, con lo que cierra
+    cada nivel en USD, % y R, la barra del sistema y, con TP1 = TP2, una sola línea de objetivo y el aviso. Con un motivo
+    sin orden, la versión NOT SENT. Nunca muestra el P0 sistemático ni los registros en paralelo (INV-4)."""
+    from config.execution import CONFIG
+    from cli.order_screens import plan_screen
+    console.print(plan_screen(outcome, trade_id=getattr(analysis, "trade_id", None), account=account,
+                              min_volume=_min_volumes().get(outcome.symbol or ""),
+                              data_max_age_s=CONFIG.data_max_age_s))
 
 
 def order_plan_after_save(trade_id):
@@ -3381,12 +3371,14 @@ def order_plan_after_save(trade_id):
     except Exception as exc:  # noqa: BLE001 -- INV-2: el plan nunca frena ni deshace el guardado
         console.print(f"[warning]Order plan not computed: {exc}. The analysis is saved.[/warning]")
         return False
-    render_order_plan(outcome)
+    render_order_plan(outcome, analysis, key)
     if cfg.mode == "suggest":
         return False
     if cfg.mode == "confirm":
         if outcome.reason is None:
             confirm_order_screen(analysis, ctx, outcome)
+        else:
+            console.print("The analysis is saved. No order was sent.")
         return True
     if outcome.reason is None:
         console.print(f"[success]Order sent to MetaTrader (plan {outcome.plan_number}).[/success]")
@@ -3482,14 +3474,17 @@ ANXIETY_CHOICES = [Choice(n, name=f"{n} - {label}") for n, label in
 
 
 def confirm_order_screen(analysis, ctx, outcome):
-    """Spec 003 (T42, RF-15, RF-16, RF-18): el plan con el tiempo que queda para confirmarlo, confirmar o rechazar. Al
-    confirmar pide el nivel de ansiedad (1 a 5) y, desde `ANXIETY_GATE_THRESHOLD`, una justificación obligatoria, sin
-    bloquear el envío. Si el envío no sale por un motivo que se reintenta y queda ventana, deja volver a confirmar."""
+    """Spec 003 (T42, RF-15, RF-16, RF-18; U7): la hora fija en que vence el plan, confirmar o rechazar. Al confirmar
+    pide el nivel de ansiedad (1 a 5) y, desde `ANXIETY_GATE_THRESHOLD`, una justificación obligatoria, sin bloquear el
+    envío; enviado, una línea "✓ Sent" con lo que cambió al recalcular (RF-15). Si el envío no sale por un motivo que se
+    reintenta y queda ventana, muestra el plan recalculado y deja volver a confirmar."""
     import tools.execution_engine as engine
+    from cli.order_screens import expiry_line, sent_line
+    shown = outcome
     while True:
-        left = engine.confirmation_deadline(analysis, ctx.cfg) - ctx.clock()
-        seconds = max(0, int(left.total_seconds()))
-        console.print(f"[bold]Time left to confirm: {seconds // 60} min {seconds % 60:02d} s[/bold]")
+        deadline = engine.confirmation_deadline(analysis, ctx.cfg)
+        left = deadline - ctx.clock()
+        console.print(f"[bold]{expiry_line(engine.utc_to_gt(deadline), left.total_seconds())}[/bold]")
         choice = inquirer.select(
             message="Send this order to MetaTrader?",
             choices=[Choice("confirm", name="Confirm and send"), Choice("decline", name="Decline")],
@@ -3504,10 +3499,11 @@ def confirm_order_screen(analysis, ctx, outcome):
         if anxiety >= ANXIETY_GATE_THRESHOLD:
             justification = get_mandatory_text(f"Anxiety {anxiety}: why send it anyway? (required)")
         result = engine.confirm_plan(analysis, ctx, anxiety_level=anxiety, justification=justification)
-        if result.reason is None:
-            console.print(f"[success]Order sent to MetaTrader (plan {result.plan_number}).[/success]")
+        if result.reason is None:                    # RF-15: lo que cambió al recalcular con el precio de ahora
+            console.print(f"[success]{sent_line(shown, result)}[/success]")
             return "sent"
-        render_order_plan(result)
+        render_order_plan(result, analysis, getattr(ctx, "account_key", None))
+        shown = result
         if result.reason not in engine.RETRY_ON or ctx.clock() >= engine.confirmation_deadline(analysis, ctx.cfg):
             return result.reason
 

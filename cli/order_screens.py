@@ -8,6 +8,9 @@ armó el motor (`tools/execution_engine.py`) y devuelve objetos de Rich, sin lee
 - U5 (§6.2): la tarjeta de una intervención manual, 2A (`manual_card`, `manual_reason_choices`, `manual_reason_text`).
 - U6 (§6.3): los escenarios de ganancia y pérdida del plan (`plan_scenarios`): aritmética de presentación con
   `Decimal` sobre los campos de `PlanOutcome`, sin tocar `core/order_plan.py` ni `core/math_engine.py`.
+- U7 (§6.3): el plan como escalera de precios, 3B (`plan_screen`), con TP1 = TP2 en una sola línea y su aviso, la
+  versión NOT SENT, la barra de estado del sistema, el vencimiento (`expiry_line`) y la línea "✓ Sent" con lo que
+  cambió al recalcular (`sent_line`, RF-15).
 
 INV-4: ninguna pantalla muestra el P0 sistemático ni los registros en paralelo. Textos en inglés, como el resto del
 CLI (decisión D5 del 2026-12-13).
@@ -637,3 +640,244 @@ def plan_scenarios(outcome: Any) -> List[Scenario]:
     leg_a, leg_b = money(half, outcome.tp_a), money(half, outcome.tp_b)
     return out + [scenario(TP1, outcome.tp_a, leg_a, leg_a - commission),
                   scenario(TP1_TP2, outcome.tp_b, leg_b, leg_a + leg_b - commission)]
+
+
+# --- U7: el plan como escalera de precios (§6.3) ----------------------------------------------------------------------
+
+ROWS_PER_R = 2                 # una fila vacía cada 0.5 R (§6.3, regla 3)
+MIN_GAP_ROWS, MAX_GAP_ROWS = 1, 6
+
+
+def gap_rows(distance: Decimal, unit: Optional[Decimal]) -> int:
+    """Las filas vacías entre dos niveles: una cada 0.5 R de distancia, entre 1 y 6 (aproximado, no a escala)."""
+    if not unit:
+        return MIN_GAP_ROWS
+    rows = int((abs(distance) / Decimal(unit) * ROWS_PER_R).quantize(Decimal("1")))
+    return max(MIN_GAP_ROWS, min(MAX_GAP_ROWS, rows))
+
+
+def _money(value: Decimal) -> str:
+    return signed(value.quantize(Decimal("0.01")))
+
+
+def _pct(value: Optional[Decimal]) -> str:
+    return "" if value is None else signed(value.quantize(Decimal("0.01"))) + "%"
+
+
+def _r(value: Optional[Decimal]) -> str:
+    return "" if value is None else _r_text(value)
+
+
+def _scenario_result(s: Scenario) -> str:
+    return f"total {_money(s.total)}  {_pct(s.pct)}  {_r(s.r)}"
+
+
+def _levels(outcome: Any, scenarios: Sequence[Scenario]) -> List[Tuple[Decimal, str, str, str, Optional[str]]]:
+    """Los niveles de la escalera: (precio, nombre, marca, texto, línea de abajo). Sin escenarios (al plan le falta el
+    tamaño del contrato), los niveles van igual, sin los montos."""
+    if not scenarios:
+        return _bare_levels(outcome)
+    by_name = {s.name: s for s in scenarios}
+    half, total = price_text(outcome.volume_half), price_text(outcome.volume_total)
+    stop = by_name[STOP]
+    levels = [(Decimal(outcome.stop), "STOP", "──✕",
+               f"[red]A+B {total} close  {_money(stop.leg)}   {_scenario_result(stop)}[/red]", None),
+              (Decimal(outcome.entry), "▶ ENTRY", "══╡",
+               f"[bold]{total} lots = A {half} + B {half}[/bold]   [dim](re-priced when you confirm)[/dim]", None)]
+    if TARGET in by_name:
+        target = by_name[TARGET]
+        levels.append((target.price, "TP1 = TP2", "──●",
+                       f"[green]A+B {total} close together  {_money(target.total)}  {_pct(target.pct)}  "
+                       f"{_r(target.r)}[/green]", None))
+    else:
+        tp1, tp2 = by_name[TP1], by_name[TP1_TP2]
+        levels.append((tp1.price, "TP1", "──●",
+                       f"[green]A {half} closes  {_money(tp1.leg)}   {_scenario_result(tp1)}[/green]",
+                       "[dim]then B's stop moves to entry: B risks 0[/dim]"))
+        levels.append((tp2.price, "TP2", "──●",
+                       f"[green]B {half} closes  {_money(tp2.leg)}   {_scenario_result(tp2)}[/green]", None))
+    return sorted(levels, key=lambda level: level[0], reverse=True)       # de mayor a menor, como el gráfico
+
+
+def _bare_levels(outcome: Any) -> List[Tuple[Decimal, str, str, str, Optional[str]]]:
+    half, total = price_text(outcome.volume_half), price_text(outcome.volume_total)
+    levels = [(Decimal(outcome.stop), "STOP", "──✕", f"[red]A+B {total} close[/red]", None),
+              (Decimal(outcome.entry), "▶ ENTRY", "══╡",
+               f"[bold]{total} lots = A {half} + B {half}[/bold]   [dim](re-priced when you confirm)[/dim]", None)]
+    if single_target(outcome):
+        levels.append((Decimal(outcome.tp_a), "TP1 = TP2", "──●", f"[green]A+B {total} close together[/green]", None))
+    else:
+        levels += [(Decimal(outcome.tp_a), "TP1", "──●", f"[green]A {half} closes[/green]",
+                    "[dim]then B's stop moves to entry: B risks 0[/dim]"),
+                   (Decimal(outcome.tp_b), "TP2", "──●", f"[green]B {half} closes[/green]", None)]
+    return sorted(levels, key=lambda level: level[0], reverse=True)
+
+
+def _has_levels(outcome: Any) -> bool:
+    return all(v is not None for v in (outcome.entry, outcome.stop, outcome.tp_a, outcome.tp_b))
+
+
+def _ladder(outcome: Any, scenarios: Sequence[Scenario]) -> Table:
+    table = Table(box=None, show_header=False, pad_edge=False, padding=(0, 1, 0, 0))
+    table.add_column("level", no_wrap=True)
+    table.add_column("price", no_wrap=True, justify="right")
+    table.add_column("mark", no_wrap=True)
+    table.add_column("what", overflow="fold")
+    levels = _levels(outcome, scenarios)
+    for i, (price, name, mark, text, below) in enumerate(levels):
+        style = "bold" if name == "▶ ENTRY" else ""
+        table.add_row(Text(name, style=style), price_text(price), mark, text)
+        if i + 1 == len(levels):
+            continue
+        gap = gap_rows(price - levels[i + 1][0], outcome.unit)
+        if below:
+            table.add_row("", "", "  │", below)
+            gap = max(0, gap - 1)
+        for _ in range(gap):
+            table.add_row("", "", "  │", "")
+    return table
+
+
+def _dot(ok: Optional[bool], text: str) -> str:
+    if ok is None:
+        return f"[dim]? {text}[/dim]"
+    return f"[green]●[/green] {text}" if ok else f"[red]● {text}[/red]"
+
+
+def system_bar(outcome: Any, *, data_max_age_s: int = 60) -> Text:
+    """La barra de estado del sistema (§6.3, regla 4): MetaTrader, mercado, spread, exposición, topes y apagado de
+    emergencia, cada uno en verde o rojo; lo que no se llegó a medir, con `?`."""
+    age = outcome.status_age_s
+    mt5 = _dot(None if age is None else age <= data_max_age_s,
+               "MT5" if age is None else (f"MT5 online {age_text(age)}" if age <= data_max_age_s
+                                          else f"MT5 OFFLINE {age_text(age)}"))
+    market = _dot(outcome.market_open, "market" if outcome.market_open is None else
+                  ("market open" if outcome.market_open else "market closed"))
+    if outcome.spread is None or outcome.spread_max is None:
+        spread = _dot(None, "spread")
+    else:
+        ok = Decimal(outcome.spread) <= Decimal(outcome.spread_max)
+        spread = _dot(ok, f"spread {price_text(outcome.spread)} {'≤' if ok else '>'} {price_text(outcome.spread_max)}")
+    exposure = (_dot(None, "open") if outcome.exposed is None or outcome.max_exposed is None else
+                _dot(outcome.exposed < outcome.max_exposed, f"open {outcome.exposed} of {outcome.max_exposed}"))
+
+    def cap(name: str, value: Optional[Decimal], limit: Optional[Decimal]) -> str:
+        if value is None or limit is None:
+            return _dot(None, name)
+        return _dot(Decimal(value) > -Decimal(limit), f"{name} {pct_text(value)} of {MINUS}{limit.normalize():f}%")
+    kill = _dot(None if outcome.kill_switch is None else not outcome.kill_switch,
+                "kill switch" if outcome.kill_switch is None else
+                ("kill switch ON" if outcome.kill_switch else "kill switch off"))
+    return Text.from_markup("  ".join([mt5, market, spread, exposure]) + "\n" + "  ".join(
+        [cap("day", outcome.day_pct, outcome.daily_cap_pct), cap("week", outcome.week_pct, outcome.weekly_cap_pct),
+         kill]))
+
+
+def _single_target_warning(outcome: Any) -> Optional[Text]:
+    if not single_target(outcome) or outcome.entry is None or not outcome.unit:
+        return None
+    away = (abs(Decimal(outcome.tp_a) - Decimal(outcome.entry)) / Decimal(outcome.unit)).quantize(Decimal("0.01"))
+    exact = away == 1
+    where = "exactly 1 R away" if exact else f"{away} R away (closer than 1 R)"
+    return Text.from_markup(
+        f"[yellow]⚠ Single target: your validation is {where}, so both halves close there. No partial close and no "
+        f"stop move. Reward {'=' if exact else '<'} risk.[/yellow]")
+
+
+def _risk_line(outcome: Any, scenarios: Sequence[Scenario]) -> Optional[Text]:
+    stop = next((s for s in scenarios if s.name == STOP), None)
+    if stop is None or outcome.unit is None:
+        return None
+    line = f"1R = {price_text(outcome.unit)} · risk {abs(stop.total).quantize(Decimal('0.01')):,}"
+    if outcome.balance is not None and outcome.risk_pct is not None:
+        cap = (Decimal(outcome.balance) * Decimal(outcome.risk_pct) / 100).quantize(Decimal("0.01"))
+        line += (f" of the {cap:,} cap ({Decimal(outcome.risk_pct).normalize():f}% of "
+                 f"{Decimal(outcome.balance).quantize(Decimal('0.01')):,})")
+    return Text(line)
+
+
+def _would_have_been(outcome: Any) -> Optional[Text]:
+    if outcome.entry is None or outcome.stop is None:
+        return None
+    stop = next((s for s in plan_scenarios(outcome) if s.name == STOP), None)
+    pct = f"  {_pct(stop.pct)}" if stop is not None and stop.pct is not None else ""
+    targets = (f"TP1 = TP2 {price_text(outcome.tp_a)}" if single_target(outcome) else
+               f"TP1 {price_text(outcome.tp_a)} · TP2 {price_text(outcome.tp_b)}")
+    return Text.from_markup(f"[dim]What it would have been:\n STOP {price_text(outcome.stop)} ──✕{pct}      "
+                            f"ENTRY {price_text(outcome.entry)}      {targets}[/dim]")
+
+
+_HINTS = {
+    "stale_data": "Open MetaTrader with the program on the {symbol} chart.",
+    "market_closed": "The market of {symbol} is closed now.",
+}
+
+
+def plan_screen(outcome: Any, *, trade_id: Optional[str] = None, account: Optional[str] = None,
+                min_volume: Optional[Decimal] = None, data_max_age_s: int = 60) -> RenderableType:
+    """El plan de orden como escalera de precios (§6.3): de mayor a menor, cada nivel con la mitad, los lotes y su
+    resultado; debajo 1R y el riesgo contra el tope, y la barra del sistema. Con TP1 = TP2, una sola línea de objetivo y
+    el aviso. Con un motivo sin orden, la versión NOT SENT. INV-4: el bias y el edge son los del análisis."""
+    direction = (outcome.direction or "").lower()
+    head = f"Order plan {outcome.plan_number if outcome.plan_number is not None else '—'}"
+    if outcome.symbol:
+        head += f" · {outcome.symbol}"
+    if direction in ("buy", "sell"):
+        head += " " + ("▲ BUY" if direction == "buy" else "▼ SELL")
+    failed = outcome.reason is not None and outcome.reason != "suggest_mode"
+    mode = "NOT SENT" if failed else f"{outcome.mode} mode"
+    ids = [p for p in (trade_id[:8] if trade_id else None, f"account {account}" if account else None) if p]
+    edge = "?" if outcome.calc_edge is None else signed(Decimal(outcome.calc_edge))
+    ids += [f"Bias {escape(outcome.market_bias or '?')}", f"Edge {edge}"]
+    parts: List[RenderableType] = [Text.from_markup(" · ".join(ids))]
+    scenarios = plan_scenarios(outcome)
+    if failed:
+        text, kind = not_sent_text(outcome.reason, outcome.detail, min_volume=min_volume,
+                                   data_max_age_s=data_max_age_s)
+        color = "red" if kind == KIND_RETRY else ("dim" if kind == KIND_RULE else "yellow")
+        reason = f"[{color}]✕ {escape(text)}[/{color}]"
+        hint = _HINTS.get(outcome.reason)
+        if hint:
+            reason += "\n  " + escape(hint.format(symbol=outcome.symbol or "its"))
+        parts += [Text(""), Text.from_markup(reason)]
+        would = _would_have_been(outcome)
+        if would is not None:
+            parts += [Text(""), would]
+    elif scenarios or _has_levels(outcome):
+        parts += [Text(""), _ladder(outcome, scenarios)]
+        warning = _single_target_warning(outcome)
+        if warning is not None:
+            parts += [Text(""), warning]
+        risk = _risk_line(outcome, scenarios)
+        if risk is not None:
+            parts += [Text(""), risk]
+        if outcome.reason == "suggest_mode":
+            parts.append(Text.from_markup("[dim]Suggest mode: shown and recorded, never sent.[/dim]"))
+    parts += [Rule(style="dim"), system_bar(outcome, data_max_age_s=data_max_age_s)]
+    return Panel(Group(*parts), title=f"{head} · {mode}", title_align="left",
+                 border_style="red" if failed else "cyan", box=box.ROUNDED)
+
+
+def expiry_line(deadline_gt: datetime, left_s: float) -> str:
+    """El vencimiento fijo de la confirmación (RF-16): la hora y los minutos que quedan al mostrarla."""
+    left = max(0, int(left_s))
+    return f"Expires {deadline_gt:%H:%M} GT ({left // 60} min left)"
+
+
+def sent_line(before: Any, after: Any) -> str:
+    """La línea después de enviar (§6.3, RF-15): lo que cambió al recalcular con el precio del momento, incluido el paso
+    de dos objetivos a uno o al revés."""
+    def change(name: str, old: Any, new: Any, show_same: bool = True) -> Optional[str]:
+        if old == new:
+            return f"{name} {price_text(new)} (unchanged)" if show_same else None
+        return f"{name} {price_text(old)} → {price_text(new)}"
+    parts = [f"✓ Sent · plan {after.plan_number}", change("entry", before.entry, after.entry)]
+    was_single, is_single = single_target(before), single_target(after)
+    if not was_single and not is_single:
+        parts.append(change("TP1", before.tp_a, after.tp_a))
+    parts.append(f"lots {price_text(after.volume_total)}" + (" (unchanged)" if before.volume_total == after.volume_total
+                                                             else f" (was {price_text(before.volume_total)})"))
+    if was_single != is_single:
+        parts.append(f"targets: 1 → 2 (TP1 {price_text(after.tp_a)} · TP2 {price_text(after.tp_b)})" if was_single
+                     else f"targets: 2 → 1 (TP1 = TP2 = {price_text(after.tp_a)})")
+    return " · ".join(p for p in parts if p)

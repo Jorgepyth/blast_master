@@ -1807,7 +1807,7 @@ encabezado de 1B (§6.1), 2A (§6.2) y 3B con el caso TP1 = TP2 (§6.3).
       a 1 R exacto, comisión de 7 USD por lote, sin datos, y los campos que llena el motor con y sin estado);
       `test_load_saved_analysis` compara ahora con `calc_edge`. SUITE: `2358 passed, 3 skipped`, sin `.data/` antes ni
       después.
-- [ ] U7. Escalera de precios del plan (3B) y vista previa de las pantallas. (RF-14 a RF-18, INV-2, INV-4; propuesta
+- [x] U7. Escalera de precios del plan (3B) y vista previa de las pantallas. (RF-14 a RF-18, INV-2, INV-4; propuesta
       §6.3)
       `render_order_plan` y `confirm_order_screen` dibujan la escalera: precios de mayor a menor, cada nivel con la
       mitad, los lotes y su resultado, espaciado aproximado de una fila cada 0.5 R (entre 1 y 6), la barra de estado del
@@ -1820,6 +1820,28 @@ encabezado de 1B (§6.1), 2A (§6.2) y 3B con el caso TP1 = TP2 (§6.3).
       línea de objetivo con TP1 = TP2, el aviso, la línea "✓ Sent" con y sin cambios); la vista previa corre en el
       worktree sin crear `.data/`; actualizados `tests/test_order_plan_hook.py` y `tests/test_execution_shadow.py`;
       SUITE en verde.
+      **Hecho 2026-12-13:** `cli/order_screens.py`: `plan_screen` (título `Order plan N · SÍMBOLO ▲ BUY · confirm mode`
+      o `· NOT SENT`; el análisis, la cuenta, bias y edge; la escalera de mayor a menor —TP2, TP1 con "then B's stop
+      moves to entry", ▶ ENTRY con "(re-priced when you confirm)", STOP— con la mitad, los lotes, lo que cierra el
+      nivel y el total en USD, % y R; una fila vacía cada 0.5 R entre 1 y 6 (`gap_rows`); 1R y el riesgo contra el tope;
+      la barra del sistema `system_bar` con MetaTrader, mercado, spread y tope, exposición, día, semana y apagado, en
+      verde o rojo y `?` lo no medido; con TP1 = TP2 una sola línea "TP1 = TP2" y el aviso amarillo "Reward < risk" o
+      "Reward = risk" a 1 R exacto; con motivo, la versión NOT SENT con el motivo en palabras, qué hacer si aplica y la
+      línea gris "What it would have been", sin "Retry" (D7 va aparte); sin tamaño de contrato, la escalera sin
+      montos), `expiry_line` (la hora fija del vencimiento) y `sent_line` (`✓ Sent · plan N · entry a → b · TP1 a → b ·
+      lots x (unchanged)`, y `targets: 2 → 1 (TP1 = TP2 = …)` o `1 → 2`). `cli/main.py`: `render_order_plan(outcome,
+      analysis, account)` dibuja la escalera; `order_plan_after_save` agrega "The analysis is saved. No order was
+      sent." cuando el plan sale con motivo en `confirm`; `confirm_order_screen` muestra la hora fija en vez del reloj y
+      la línea "✓ Sent" al enviar. Vista previa nueva, de solo lectura: `python -m tools.order_screens_preview
+      [opening] [card] [plan] [--width N]` (`tools/order_screens_preview.py`) dibuja los escenarios A, B y C del panel
+      (más uno con un freno y una alerta), las dos tarjetas y las cuatro variantes del plan con la línea "✓ Sent", con
+      datos fijos y sin DB, canal ni CLI; corrida en este worktree, no creó `.data/`. Tests: 13 nuevos en
+      `tests/test_order_screens_plan.py` (las cuatro variantes con el orden de los niveles en compra y en venta, el
+      espaciado, TP1 = TP2 a 0.71 R y a 1 R, un plan por regla sin niveles, "✓ Sent" con y sin cambios y de 2 a 1
+      objetivos y al revés, el vencimiento, y la vista previa en el proceso y como programa suelto, que no crea ni toca
+      `.data/`); actualizados `tests/test_order_plan_hook.py` (la escalera en `suggest`, la versión NOT SENT, el
+      vencimiento y "✓ Sent", los decimales) y `tests/test_execution_shadow.py` (INV-4 ahora con el panel dibujado
+      entero y la versión NOT SENT del plan). SUITE: `2371 passed, 3 skipped`, sin `.data/` antes ni después.
 - [ ] U8. 🖐 Solo si D1 = archivar: ampliar `python -m tools.demo_t76_orders cleanup` (rama de continuación) para que
       acepte una fecha, y archivar con respaldo las líneas `998…` de los eventos del 2026-12-01 y del 2026-12-04 de la
       demo. Toca un archivo real de eventos: con el candado del canal, respaldo previo en `.data/archives/` y la

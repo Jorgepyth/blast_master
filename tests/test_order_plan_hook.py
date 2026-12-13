@@ -62,7 +62,8 @@ def test_suggest_shows_the_plan_and_keeps_the_question(hook, capsys):
     calls = hook("suggest", "suggest_mode")
     assert cli.order_plan_after_save(TRADE) is False
     out = " ".join(capsys.readouterr().out.split())
-    assert "Order plan" in out and "no order: suggest_mode" in out and "7686.00" in out
+    assert "Order plan 1000001 · US500 ▼ SELL · suggest mode" in out and "7686.00" in out      # U7: la escalera
+    assert "Suggest mode: shown and recorded, never sent." in out
     calls["screen"].assert_not_called()
 
 
@@ -75,7 +76,9 @@ def test_confirm_replaces_the_question_with_the_confirmation(hook):
 def test_confirm_with_a_reason_shows_it_without_the_screen(hook, capsys):
     calls = hook("confirm", "level_already_touched")
     assert cli.order_plan_after_save(TRADE) is True
-    assert "no order: level_already_touched" in " ".join(capsys.readouterr().out.split())
+    out = " ".join(capsys.readouterr().out.split())
+    assert "NOT SENT" in out and "✕ Target or stop already touched since the analysis" in out     # U7, variante 4
+    assert "The analysis is saved. No order was sent." in out
     calls["screen"].assert_not_called()
 
 
@@ -159,7 +162,8 @@ def test_confirm_with_anxiety_3_needs_no_justification(mock_select, mock_text, s
     confirm.assert_called_once_with("analysis", ctx, anxiety_level=3, justification=None)
     mock_text.assert_not_called()
     out = " ".join(capsys.readouterr().out.split())
-    assert "Time left to confirm: 10 min 21 s" in out and "Order sent to MetaTrader (plan 1000001)" in out
+    assert "Expires 07:00 GT (10 min left)" in out                     # U7: la hora fija del vencimiento
+    assert "✓ Sent · plan 1000001 · entry 7686.00 (unchanged) · TP1 7646.00 (unchanged) · lots 2.40 (unchanged)" in out
 
 
 @patch("cli.main.get_mandatory_text", return_value="Revenge feeling after the stop, but the levels are clean")
@@ -224,8 +228,10 @@ def test_the_account_key_comes_from_the_database(monkeypatch, session, sessions,
 def test_the_plan_panel_prints_prices_without_the_database_zeros():
     plan = replace(outcome("suggest", "suggest_mode"), entry=Decimal("4095.99000000"), stop=Decimal("4060.00000000"),
                    tp_a=Decimal("4131.98000000"), unit=Decimal("35.99000000"), volume_total=Decimal("0.02000000"))
+    plan = replace(plan, tp_b=Decimal("4170.00000000"), volume_half=Decimal("0.01000000"),
+                   contract_size=Decimal("100"))
     with cli.console.capture() as captured:
         cli.render_order_plan(plan)
-    text = captured.get()
-    assert "entry 4095.99  stop 4060.00" in text and "risk unit 35.99" in text and "Size 0.02 lots" in text
+    text = " ".join(captured.get().split())
+    assert "4095.99" in text and "4060.00" in text and "1R = 35.99" in text and "0.02 lots = A 0.01 + B 0.01" in text
     assert not re.search(r"\.\d{3,}", text)           # ningún valor con los 8 decimales de la DB
