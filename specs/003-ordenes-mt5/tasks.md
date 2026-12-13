@@ -1784,7 +1784,7 @@ encabezado de 1B (§6.1), 2A (§6.2) y 3B con el caso TP1 = TP2 (§6.3).
       cerradas, la lista por acción, el texto guardado, "Answer later" y un motivo elegido contra el mundo de prueba,
       "Other", el orden de las tarjetas y la línea de NEEDS YOU); `tests/test_order_status_on_open.py` actualizado a la
       lista de motivos. SUITE: `2350 passed, 3 skipped`, sin `.data/` antes ni después.
-- [ ] U6. Datos y escenarios del plan de orden. (RF-8, RF-9, RF-10, RF-15)
+- [x] U6. Datos y escenarios del plan de orden. (RF-8, RF-9, RF-10, RF-15)
       `PlanOutcome` gana, como campos, la edad del estado de MetaTrader, el spread y su tope, los topes de exposición y
       de pérdida (hoy van en `caps` y en `detail`), y `market_bias` y `calc_edge`. Una función pura, de presentación,
       calcula los escenarios desde los campos que ya tiene: con dos objetivos, stop, solo TP1 (B en la entrada) y TP1 +
@@ -1793,6 +1793,20 @@ encabezado de 1B (§6.1), 2A (§6.2) y 3B con el caso TP1 = TP2 (§6.3).
       Hecho cuando: tests con los números de §3.2 y §6.3: compra de XAUUSD (−159.00 / +79.50 / +280.00), venta de
       BTCUSD con contrato 1 (−196.80 / +98.40 / +357.00), TP1 = TP2 a 0.71 R (+113.00) y a 1 R exacto (+1.00 R), y con
       comisión distinta de cero; SUITE en verde.
+      **Hecho 2026-12-13:** `tools/execution_engine.py`: `PlanOutcome` gana, solo para mostrar, `market_bias`,
+      `calc_edge`, `status_age_s`, `market_open`, `spread_max` (el tope que aplicó `spread_check`), `exposed` y
+      `max_exposed`, `day_pct`/`week_pct` con `daily_cap_pct`/`weekly_cap_pct`, `kill_switch`, `risk_pct`,
+      `contract_size` y `commission_per_lot`; se llenan en `compute_plan` donde cada valor ya se medía (las reglas y su
+      orden no cambian). `SavedAnalysis` gana `calc_edge` (opcional, lo lee `load_saved_analysis`; el plan no lo usa).
+      `cli/order_screens.py`: `Scenario` y `plan_scenarios` (con dos objetivos: stop, TP1 con B en la entrada y
+      TP1 + TP2; con TP1 = TP2, que se deduce de `tp_a == tp_b` como en el programa: stop y objetivo), cada uno con lo
+      que cierra ese nivel y el total, en USD, % del balance y R sobre el riesgo total de la orden con la comisión
+      (RF-10), así el stop es siempre −1.00 R. La comisión de ida y vuelta la paga cada lote en todos los escenarios.
+      No toca `core/order_plan.py` ni `core/math_engine.py`. Tests: 8 nuevos en `tests/test_plan_scenarios.py` (compra
+      de XAUUSD −159.00 / +79.50 / +280.00, venta de BTCUSD −196.80 / +98.40 / +357.00, TP1 = TP2 a 0.71 R +113.00 y
+      a 1 R exacto, comisión de 7 USD por lote, sin datos, y los campos que llena el motor con y sin estado);
+      `test_load_saved_analysis` compara ahora con `calc_edge`. SUITE: `2358 passed, 3 skipped`, sin `.data/` antes ni
+      después.
 - [ ] U7. Escalera de precios del plan (3B) y vista previa de las pantallas. (RF-14 a RF-18, INV-2, INV-4; propuesta
       §6.3)
       `render_order_plan` y `confirm_order_screen` dibujan la escalera: precios de mayor a menor, cada nivel con la

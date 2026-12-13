@@ -436,7 +436,8 @@ def save_analysis(session, analysis=ANALYSIS):
 def test_load_saved_analysis(world):
     ctx, _ = world(mode="auto")
     save_analysis(ctx.session)
-    assert load_saved_analysis(ctx.session, TRADE) == ANALYSIS
+    assert load_saved_analysis(ctx.session, TRADE) == SavedAnalysis(**{**ANALYSIS.__dict__,      # U6: calc_edge
+                                                                       "calc_edge": Decimal("-0.3")})
     assert load_saved_analysis(ctx.session, "nope") is None
 
 

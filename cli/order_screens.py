@@ -6,11 +6,14 @@ armó el motor (`tools/execution_engine.py`) y devuelve objetos de Rich, sin lee
 
 - U3 (§6.1): el panel de apertura, 1A con el encabezado de 1B (`opening_screen`).
 - U5 (§6.2): la tarjeta de una intervención manual, 2A (`manual_card`, `manual_reason_choices`, `manual_reason_text`).
+- U6 (§6.3): los escenarios de ganancia y pérdida del plan (`plan_scenarios`): aritmética de presentación con
+  `Decimal` sobre los campos de `PlanOutcome`, sin tocar `core/order_plan.py` ni `core/math_engine.py`.
 
 INV-4: ninguna pantalla muestra el P0 sistemático ni los registros en paralelo. Textos en inglés, como el resto del
 CLI (decisión D5 del 2026-12-13).
 """
 import re
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, List, Mapping, Optional, Sequence, Tuple
@@ -573,3 +576,64 @@ def touch_summary(item: Mapping[str, Any]) -> str:
 def first_touch_gt(item: Mapping[str, Any]) -> datetime:
     """Para ordenar las tarjetas como NEEDS YOU: la más vieja primero."""
     return min((t.at_gt for t in item.get("touches", ())), default=item.get("saved_gt") or datetime.max)
+
+
+# --- U6: escenarios del plan (§3.2, §6.3) -----------------------------------------------------------------------------
+
+STOP = "stop"
+TP1 = "tp1"                    # la mitad A en TP1 y la B sale en la entrada (su stop ya está ahí, RF-30)
+TP1_TP2 = "tp1_tp2"            # las dos mitades en sus objetivos
+TARGET = "target"              # TP1 = TP2 (RF-9): las dos mitades juntas en el único objetivo
+
+
+@dataclass(frozen=True)
+class Scenario:
+    """Un resultado posible del plan. `leg`: lo que cierran las mitades de ese nivel; `total`: el resultado de la
+    operación si termina ahí. En USD, % del balance y R sobre el riesgo total de la orden (con la comisión, como en
+    RF-10). Valores exactos; se redondean al mostrar."""
+    name: str
+    price: Decimal
+    leg: Decimal
+    total: Decimal
+    pct: Optional[Decimal]
+    r: Optional[Decimal]
+
+
+def single_target(outcome: Any) -> bool:
+    """TP1 = TP2 (RF-9): la misma comparación que usa el programa (`tp_a == tp_b`)."""
+    return outcome.tp_a is not None and outcome.tp_a == outcome.tp_b
+
+
+def _gain(direction: str, entry: Decimal, price: Decimal) -> Decimal:
+    return price - entry if direction == "buy" else entry - price
+
+
+def plan_scenarios(outcome: Any) -> List[Scenario]:
+    """Los escenarios del plan (§3.2, §6.3): con dos objetivos, stop, solo TP1 (B en la entrada) y TP1 + TP2; con
+    TP1 = TP2, stop y objetivo. Vacío si al plan le falta algún dato (por ejemplo, un plan sin dirección o sin tamaño).
+    La comisión por lote es de ida y vuelta y la paga cada lote que se abrió, en todos los escenarios."""
+    needed = (outcome.direction, outcome.entry, outcome.stop, outcome.tp_a, outcome.tp_b, outcome.volume_total,
+              outcome.volume_half, outcome.contract_size)
+    if any(v is None for v in needed) or outcome.direction not in ("buy", "sell"):
+        return []
+    entry, size = Decimal(outcome.entry), Decimal(outcome.contract_size)
+    half, total_volume = Decimal(outcome.volume_half), Decimal(outcome.volume_total)
+    commission = total_volume * Decimal(outcome.commission_per_lot or 0)
+    risk = total_volume * (abs(entry - Decimal(outcome.stop)) * size) + commission
+    balance = Decimal(outcome.balance) if outcome.balance else None
+
+    def money(volume: Decimal, price: Any) -> Decimal:
+        return volume * _gain(outcome.direction, entry, Decimal(price)) * size
+
+    def scenario(name: str, price: Any, leg: Decimal, total: Decimal) -> Scenario:
+        return Scenario(name, Decimal(price), leg, total, total / balance * 100 if balance else None,
+                        total / risk if risk else None)
+
+    stop_leg = money(total_volume, outcome.stop)
+    out = [scenario(STOP, outcome.stop, stop_leg, stop_leg - commission)]
+    if single_target(outcome):
+        leg = money(total_volume, outcome.tp_a)
+        return out + [scenario(TARGET, outcome.tp_a, leg, leg - commission)]
+    leg_a, leg_b = money(half, outcome.tp_a), money(half, outcome.tp_b)
+    return out + [scenario(TP1, outcome.tp_a, leg_a, leg_a - commission),
+                  scenario(TP1_TP2, outcome.tp_b, leg_b, leg_a + leg_b - commission)]

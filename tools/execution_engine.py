@@ -51,6 +51,11 @@ escribir: si se encendió después del cálculo, no envía y deja el evento `kil
 levantamiento con su motivo, válido hasta el lunes siguiente a las 00:00 de Guatemala; `live_caps` calcula los topes
 en vivo (estado y transacciones del programa, operaciones cerradas de todas las cuentas), para saber si hay una pausa.
 
+U6 (sección O, propuesta §6.3): `PlanOutcome` trae, como campos y solo para mostrar, la edad del estado de MetaTrader,
+si el mercado está abierto, el tope de spread que aplicó la regla, la exposición, el resultado del día y de la semana con
+sus topes, el apagado de emergencia, el riesgo configurado, el tamaño del contrato, la comisión, y del análisis
+`market_bias` y `calc_edge`. Las reglas y el cálculo no cambian: los campos se llenan donde ya se medían.
+
 T41, T32b: `current_stage` arma la etapa (T32) con lo registrado (plan T31): la Etapa 0 sale de la configuración
 (`COMMISSION_PER_LOT`, `SPREAD_MAX_PRICE` y `MARKET_HOURS` de cada símbolo) y de los dos documentos (el pre-registro y
 la adenda de RF-58, que la cita); la Etapa 1, de los `plan_review` del registro de control (los seguidos sin
@@ -250,6 +255,7 @@ class SavedAnalysis:
     created_at: datetime                       # Guatemala, sin zona
     analysis_start_time: Optional[datetime]    # Guatemala, sin zona
     is_backdated: bool
+    calc_edge: Optional[Decimal] = None        # solo para mostrar (U6); el plan no lo usa
 
 
 @dataclass
@@ -296,6 +302,23 @@ class PlanOutcome:
     # poder ver después por qué un plan no salió aunque el análisis se corrija.
     validation_price: Optional[Decimal] = None
     invalidation_price: Optional[Decimal] = None
+    # U6 (sección O, propuesta §6.3): lo que la pantalla del plan muestra, como campos. Solo presentación: el cálculo y
+    # las reglas no los leen. None = no se llegó a medir (por ejemplo, sin estado del programa).
+    market_bias: Optional[str] = None          # del análisis (INV-4: nunca el P0 sistemático)
+    calc_edge: Optional[Decimal] = None
+    status_age_s: Optional[float] = None       # edad del estado de MetaTrader al calcular
+    market_open: Optional[bool] = None
+    spread_max: Optional[Decimal] = None       # el tope de spread que aplicó la regla (RF-21)
+    exposed: Optional[int] = None              # análisis expuestos de todas las cuentas, y el máximo (RF-23)
+    max_exposed: Optional[int] = None
+    day_pct: Optional[Decimal] = None          # resultado del día y de la semana, en % del balance (RF-24, RF-25)
+    week_pct: Optional[Decimal] = None
+    daily_cap_pct: Optional[Decimal] = None
+    weekly_cap_pct: Optional[Decimal] = None
+    kill_switch: Optional[bool] = None
+    risk_pct: Optional[Decimal] = None         # el riesgo configurado (RF-10)
+    contract_size: Optional[Decimal] = None    # para los escenarios en USD
+    commission_per_lot: Optional[Decimal] = None
 
     def fail(self, reason: Optional[str], detail: str = "") -> None:
         if reason is not None and self.reason is None:
@@ -358,6 +381,7 @@ def _check_status(ctx: EngineContext, status: AccountStatus, symbol: str, analys
     windows = ctx.windows_clock()
     age = rules.data_age_check(status.written_utc, now, windows.windows_utc, max_age_s=ctx.cfg.data_max_age_s,
                                max_skew_s=ctx.cfg.clock_skew_max_s)
+    out.status_age_s = age.age_s
     out.fail(age.reason, f"status age {age.age_s} s, clock skew {age.skew_s} s")
     demo = rules.demo_account_check(trade_mode=status.account_trade_mode, login=status.account_login,
                                     server=status.account_server, expected_login=ctx.account.login,
@@ -368,10 +392,12 @@ def _check_status(ctx: EngineContext, status: AccountStatus, symbol: str, analys
                                                                "volume_min", "volume_step")}
     contract = rules.contract_check(reported=values, spec=_spec_for(analysis.asset), account_currency=status.currency)
     out.fail(contract.reason, "; ".join(contract.differences))
-    out.fail(rules.market_closed_reason(
+    closed = rules.market_closed_reason(
         now, status_sessions=getattr(reported, "sessions", None),
         configured_sessions=ctx.cfg.market_hours.get(symbol), server_utc_offset_s=status.server_utc_offset_s,
-        trade_open=getattr(reported, "trade_open", None)))
+        trade_open=getattr(reported, "trade_open", None))
+    out.market_open = closed is None
+    out.fail(closed)
 
 
 def _calculate(ctx: EngineContext, status: AccountStatus, symbol: str, analysis: SavedAnalysis,
@@ -400,6 +426,7 @@ def _calculate(ctx: EngineContext, status: AccountStatus, symbol: str, analysis:
     out.fail(sizing.reason, f"{sizing.risk_money} USD at risk, {sizing.risk_per_lot} USD per lot")
     spread = rules.spread_check(out.spread, out.unit, max_pct_of_risk=ctx.cfg.spread_max_pct_of_risk,
                                 max_price=ctx.cfg.spread_max_price.get(symbol))
+    out.spread_max = spread.limit
     out.fail(spread.reason, f"spread {out.spread}, limit {spread.limit}")
     if reported.tick_size:
         out.shadow_limit_entry = order_plan.shadow_limit_entry(out.entry, analysis.validation_price,
@@ -471,7 +498,9 @@ def _ask_the_program(ctx: EngineContext, status: AccountStatus, symbol: str, ana
                                                      live_plans=live_plan_numbers(status.positions, deals)),
                                     max_exposed=ctx.cfg.max_exposed_analyses)
     out.fail(exposure.reason, ", ".join(exposure.differences))
+    out.exposed = len(exposure.differences)
     caps = _caps(ctx, status.balance, deals, rows, now)
+    out.day_pct, out.week_pct = caps.day_pct, caps.week_pct
     out.caps = {"day_pct": None if caps.day_pct is None else str(caps.day_pct.quantize(Decimal("0.01"))),
                 "week_pct": None if caps.week_pct is None else str(caps.week_pct.quantize(Decimal("0.01"))),
                 "exposed": len(exposure.differences), "weekly_lifted": caps.weekly_lifted,
@@ -483,7 +512,8 @@ def _ask_the_program(ctx: EngineContext, status: AccountStatus, symbol: str, ana
     duplicate = rules.duplicate_check(own_plans, anchor_utc=out.anchor_utc, events=own_events, deals=deals,
                                       position_magics=[p.magic for p in status.positions])
     out.fail(duplicate.reason, "; ".join(duplicate.differences))
-    if ctx.channel.kill_switch_on():
+    out.kill_switch = ctx.channel.kill_switch_on()
+    if out.kill_switch:
         out.fail("kill_switch")
 
 
@@ -491,7 +521,10 @@ def compute_plan(analysis: SavedAnalysis, ctx: EngineContext, *, mode: str) -> P
     """El plan con todas las reglas, sin guardarlo."""
     now = ctx.clock()
     out = PlanOutcome(mode=mode, validation_price=analysis.validation_price,
-                      invalidation_price=analysis.invalidation_price)
+                      invalidation_price=analysis.invalidation_price, market_bias=analysis.market_bias,
+                      calc_edge=analysis.calc_edge, max_exposed=ctx.cfg.max_exposed_analyses,
+                      daily_cap_pct=ctx.cfg.daily_loss_cap_pct, weekly_cap_pct=ctx.cfg.weekly_loss_cap_pct,
+                      risk_pct=ctx.cfg.risk_pct)
     out.anchor_utc = gt_to_utc(analysis_anchor(analysis.analysis_start_time, analysis.created_at,
                                                analysis.is_backdated))
     out.fail(rules.eligibility_reason(account_key=ctx.account_key, db_filename=ctx.db_filename,
@@ -513,6 +546,8 @@ def compute_plan(analysis: SavedAnalysis, ctx: EngineContext, *, mode: str) -> P
     if out.symbol not in ctx.cfg.commission_per_lot:
         raise ExecutionConfigError(f"COMMISSION_PER_LOT must be set for {out.symbol} before planning its orders "
                                    "(stage 0, T70)")
+    out.commission_per_lot = ctx.cfg.commission_per_lot[out.symbol]
+    out.contract_size = _spec_for(analysis.asset).get("contract_size")
     status = _read_status(ctx, out)
     if status is None:
         return out
@@ -749,7 +784,8 @@ def load_saved_analysis(session: Session, trade_id: str) -> Optional[SavedAnalys
     return SavedAnalysis(trade_id=row.id, asset=row.asset, market_bias=row.market_bias,
                          validation_price=_decimal_or_none(row.edge_validation_price),
                          invalidation_price=_decimal_or_none(row.structural_invalidation), created_at=row.created_at,
-                         analysis_start_time=row.analysis_start_time, is_backdated=bool(row.is_backdated))
+                         analysis_start_time=row.analysis_start_time, is_backdated=bool(row.is_backdated),
+                         calc_edge=_decimal_or_none(row.calc_edge))
 
 
 def build_context(account_key: str, db_filename: str, *, cfg: Optional[ExecutionConfig] = None,
