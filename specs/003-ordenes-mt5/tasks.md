@@ -52,7 +52,9 @@
     orden y con merge (no rebase, para que los commits que cita este archivo sigan existiendo): esta rama
     (`claude/spec-003-t76-continuation-fe1f7f`), el commit `8147f73` (T76e y T76f, de
     `claude/blast-master-confidence-intervals-5d552a`) y la rama del rediseño de pantallas
-    (`claude/spec003-trading-output-63e4e4`, sección O). `main` avanzó por fast-forward hasta el resultado.
+    (`claude/spec003-trading-output-63e4e4`, sección O). `main` avanzó por fast-forward hasta el merge `5126f2b`
+    (SUITE `2289 passed, 3 skipped`). La migración de las 3 columnas de T76e se probó antes sobre copias de las 4
+    DBs reales: sin filas perdidas, los 8 triggers iguales, `integrity_check ok`; las reales se migran al abrir el CLI.
 - **Hecho:** T1 a T76f y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
   revisión externa del 2026-11-01 (sección K2). **Etapa 0 completa el 2026-11-04** (`SPREAD_MAX_PRICE` agregado al `.env` con la aprobación del usuario; `stage0_missing` no encuentra nada). **Sigue:** T76 (las 10 pruebas de la Etapa 2 en la demo, la última tarea); de T76 en adelante son
   🖐 (MetaTrader abierto y el usuario presente).

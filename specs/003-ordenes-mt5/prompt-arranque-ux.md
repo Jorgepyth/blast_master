@@ -17,7 +17,7 @@ El usuario aprobó el rediseño de tres pantallas de la spec 003 (órdenes en la
 2. la pregunta de intervención manual (propuesta 2A, tarjeta del incidente);
 3. el cuadro del plan de orden al guardar un análisis (propuesta 3B, escalera de precios, incluido el caso TP1 = TP2).
 
-Todo está escrito y comiteado en la rama `claude/spec003-trading-output-63e4e4`:
+Todo está escrito y comiteado en `main` (vino de la rama `claude/spec003-trading-output-63e4e4`):
 - `specs/003-ordenes-mt5/propuesta-ux-salidas-terminal.md`: §1.1 explica qué significa cada línea de hoy; **§6 es la
   versión final que se implementa** (diagramas, reglas y números de ejemplo); §5 tiene las decisiones abiertas.
 - `specs/003-ordenes-mt5/tasks.md`, **sección O** (tareas `U1` a `U9`), y la primera viñeta de "Estado y pendientes".
@@ -27,21 +27,23 @@ Leé primero, completos: `CLAUDE.md`, la sección O y "Estado y pendientes" de `
 </contexto>
 
 <paso-0-prerrequisitos>
-Antes de escribir una línea de código, verificá con comandos y mostrame el resultado:
+La integración que pedía este rediseño **ya se hizo el 2026-12-13**, con autorización del usuario: `main` contiene la
+rama de T76 (`claude/spec-003-t76-continuation-fe1f7f`), el commit `8147f73` (T76e y T76f) y la sección O, en el
+merge `5126f2b`. Suite en ese punto: `2289 passed, 3 skipped`. La migración de las columnas de T76e se probó sobre
+copias de las 4 DBs reales (sin filas perdidas, triggers intactos, `integrity_check ok`).
 
-1. **T76 y las dos ramas pendientes de la spec 003 están en `main`.** Al 2026-12-13 NO lo estaban:
-   - `claude/spec-003-t76-continuation-fe1f7f` (T76 completa, `0c35c32`; arreglo de conciliación `351ddeb`; punta
-     `8636d3f`);
-   - `claude/blast-master-confidence-intervals-5d552a`, commit `8147f73` (T76e y T76f; toca `cli/main.py` y
-     `order_plan`).
-   Comprobalo con `git merge-base --is-ancestor <commit> main` para cada uno. `tasks.md` exige reconciliarlas a
-   propósito antes de integrarlas: las dos tocan `order_plan` y `tasks.md`.
-2. **La rama `claude/spec003-trading-output-63e4e4` está en `main`** (sección O y propuesta).
+Antes de escribir código, verificá con comandos y mostrame el resultado:
+1. `git merge-base --is-ancestor 5126f2b main` (tiene que dar verdadero).
+2. Que tu worktree sale de `main` y no tiene `.data/`.
+3. Que la sección O de `tasks.md` y `propuesta-ux-salidas-terminal.md` existen en tu worktree.
 
-**Si algo de esto falta, PARÁ.** Explicame qué falta, en español simple y con un ejemplo, y proponé cómo integrarlo
-(orden, conflictos esperados, cómo resolverlos). **No hagas merge, rebase ni fast-forward de `main` sin mi aprobación
-explícita en ese momento.** La regla de integración del repo es `git -C /home/jorgecg/projects/trading/blast_master
-merge --ff-only <rama>`; nunca `git fetch . HEAD:main`. Nunca hagas push: lo hago yo.
+Si algo no da, PARÁ y explicámelo en español simple, con un ejemplo. **No hagas merge, rebase ni fast-forward de
+`main` sin mi aprobación explícita en ese momento.** La regla de integración del repo es `git -C
+/home/jorgecg/projects/trading/blast_master merge --ff-only <rama>`; nunca `git fetch . HEAD:main`. Nunca hagas push:
+lo hago yo. El checkout principal tiene cambios sin comitear de otras sesiones: no los toques.
+
+Para tu información (no es un bloqueo): T76 sigue abierta solo por las 30 órdenes conciliadas de la Etapa 2, que suben
+solas con el uso; las 10 pruebas a propósito están hechas. Este rediseño no espera a esas 30.
 </paso-0-prerrequisitos>
 
 <paso-1-decisiones>
