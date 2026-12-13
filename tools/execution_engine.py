@@ -64,6 +64,11 @@ cuentas, cerrando con `confirmation_expired` los que pasaron la ventana (RF-42) 
 esté cerrado y conciliado (los `not sent` solo de las últimas `UNRECONCILED_AFTER_H` horas); las alertas sobre las
 posiciones (T31); y los topes en vivo, si el programa está en línea.
 
+U2 (sección O, propuesta §6.1): además de `lines`, que queda igual, el informe trae una fila por análisis
+(`PlanRow`: cuenta, activo, dirección, plan, estado, sección, si es urgente, niveles, hora y resultado de cada mitad
+cerrada), los datos del encabezado (edad del estado, frenos, topes) y los avisos técnicos agrupados por causa
+(`problem_groups`). Solo presentación: los estados, las reglas y el envío no cambian.
+
 T44: `record_manual_reason` anota el motivo de una intervención manual (RF-43) como evento `manual_reason` en la DB de
 la cuenta de esa operación; con el motivo, la máquina de estados deja de pedirlo. Un motivo vacío no anota nada.
 """
@@ -904,6 +909,74 @@ def current_stage(data_dir: Optional[str] = None, *, cfg: Optional[ExecutionConf
 
 # --- T43: verificación al abrir (RF-40 a RF-42) -----------------------------------------------------------------------
 
+SECTION_NEEDS_YOU = "needs_you"
+SECTION_OPEN = "open"
+SECTION_NOT_SENT = "not_sent"
+SECTION_CLOSED = "closed"
+SECTIONS = (SECTION_NEEDS_YOU, SECTION_OPEN, SECTION_NOT_SENT, SECTION_CLOSED)     # el orden fijo del panel (U3)
+
+
+@dataclass
+class PlanRow:
+    """Una fila del panel de apertura (U2, propuesta §6.1): lo que dice la línea de RF-40 de un análisis, en campos.
+    Las horas, de Guatemala sin zona."""
+    account: str
+    symbol: str
+    direction: Optional[str]                   # buy, sell, o None (Choppy y otros sin dirección)
+    trade_id: str
+    plan_number: Optional[int]
+    state: str                                 # la etiqueta de RF-40, la misma de `lines`
+    section: str                               # una de SECTIONS
+    urgent: bool                               # va en NEEDS YOU (§6.1, regla 2)
+    since_gt: Optional[datetime]               # el guardado, o el evento que la puso en ese estado
+    saved_gt: Optional[datetime]               # el guardado del análisis
+    entry: Optional[Decimal] = None            # el precio de llenado si entró; si no, el de referencia del plan
+    stop: Optional[Decimal] = None
+    tp_a: Optional[Decimal] = None
+    tp_b: Optional[Decimal] = None
+    reason: Optional[str] = None               # el motivo de un `not sent`
+    detail: Optional[str] = None               # lo que midió la regla (T76e) o lo que informó el programa
+    filled: Tuple[str, ...] = ()               # las mitades llenadas
+    closed_profit: Dict[str, Decimal] = field(default_factory=dict)    # mitad cerrada → `profit` de su cierre
+    b_stop_at_entry: bool = False              # el programa movió el stop de B a la entrada (evento sl_to_entry)
+    alerts: Tuple[str, ...] = ()               # las alertas de RF-41 de este análisis
+
+    @property
+    def short_id(self) -> str:
+        return self.trade_id[:8]
+
+
+@dataclass(frozen=True)
+class ProblemGroup:
+    """Los avisos técnicos de una misma causa, con su total (U2): la causa sin el id del evento ni el número de plan."""
+    cause: str
+    count: int
+    first: str                                 # el primero, entero
+
+
+_EVENT_PREFIX = re.compile(r"\A(?:ea|bm)-\S*: ")
+_PLAN_NOT_IN_ACCOUNT = re.compile(r"\Aplan (\d+) is not in account (\S+)\Z")
+_LONG_NUMBER = re.compile(r"\d{5,}")
+
+
+def problem_cause(problem: str) -> str:
+    """La causa de un aviso técnico, para agruparlos: `ea-…-1: plan 998000001 is not in account 998` y el del plan
+    998000002 dan los dos `plan 998… is not in account 998`."""
+    text = _EVENT_PREFIX.sub("", problem, count=1)
+    match = _PLAN_NOT_IN_ACCOUNT.match(text)
+    if match:
+        return f"plan {match.group(2)}… is not in account {match.group(2)}"
+    return _LONG_NUMBER.sub("…", text)
+
+
+def group_problems(problems: Sequence[str]) -> List[ProblemGroup]:
+    """Los avisos técnicos agrupados por causa, en el orden en que aparece cada causa por primera vez."""
+    groups: Dict[str, List[str]] = {}
+    for problem in problems:
+        groups.setdefault(problem_cause(problem), []).append(problem)
+    return [ProblemGroup(cause, len(items), items[0]) for cause, items in groups.items()]
+
+
 @dataclass
 class OpeningReport:
     lines: List[str] = field(default_factory=list)
@@ -913,6 +986,48 @@ class OpeningReport:
     problems: List[str] = field(default_factory=list)
     offline: bool = False
     complete: bool = False
+    # U2 (propuesta §6.1): lo mismo en campos, para el panel por secciones. `lines` se queda para quien lo lee.
+    rows: List[PlanRow] = field(default_factory=list)
+    account_login: Optional[str] = None
+    checked_at_gt: Optional[datetime] = None
+    status_age_s: Optional[float] = None       # la edad del último estado del programa; None si no hay estado
+    kill_switch: bool = False
+    day_pct: Optional[Decimal] = None          # los topes en vivo, si el programa está en línea
+    week_pct: Optional[Decimal] = None
+    daily_cap_pct: Optional[Decimal] = None
+    weekly_cap_pct: Optional[Decimal] = None
+
+    def section(self, name: str) -> List[PlanRow]:
+        """Las filas de una sección, en su orden (§6.1, regla 4): NEEDS YOU, la más vieja primero; OPEN, por cuenta;
+        NOT SENT y CLOSED, la más nueva primero. Una fila sin hora va al final."""
+        rows = [r for r in self.rows if r.section == name]
+        if name == SECTION_OPEN:
+            return sorted(rows, key=lambda r: (r.account, r.since_gt or datetime.max))
+        newest_first = name in (SECTION_NOT_SENT, SECTION_CLOSED)
+        dated = sorted((r for r in rows if r.since_gt is not None), key=lambda r: r.since_gt, reverse=newest_first)
+        return dated + [r for r in rows if r.since_gt is None]
+
+    @property
+    def offline_with_open(self) -> bool:
+        """El programa no informa y hay operaciones abiertas o enviadas: es urgente (§6.1, regla 2), y los estados de
+        OPEN son los últimos conocidos."""
+        return self.offline and any(r.section == SECTION_OPEN for r in self.rows)
+
+    @property
+    def orphan_alerts(self) -> List[Any]:
+        """Las alertas de RF-41 que no son de ninguna fila del panel (una posición de un plan que no está en el diario)."""
+        trades = {r.trade_id for r in self.rows}
+        return [a for a in self.alerts if a.trade_id not in trades]
+
+    @property
+    def urgent_count(self) -> int:
+        """Lo que va en NEEDS YOU y cuenta en el encabezado: las filas urgentes, los frenos activos y las alertas
+        sueltas. El aviso de MetaTrader fuera de línea va en la sección, pero no suma (§6.1, escenario A)."""
+        return len(self.section(SECTION_NEEDS_YOU)) + len(self.brakes) + len(self.orphan_alerts)
+
+    @property
+    def problem_groups(self) -> List[ProblemGroup]:
+        return group_problems(self.problems)
 
 
 def _plan_facts(row: Mapping[str, Any], events: Sequence[Any]) -> Any:
@@ -924,6 +1039,86 @@ def _plan_facts(row: Mapping[str, Any], events: Sequence[Any]) -> Any:
                      commission_per_lot=number(row["commission_per_lot"]),
                      first_target_hit=any(e.kind == FIRST_TARGET and e.plan_number == row["plan_number"]
                                           for e in events))
+
+
+_CLOSING_KINDS = frozenset({"first_target", "final_target", "stop", "breakeven_missed", "protection_failed",
+                            "stop_out"})
+_NOT_SENT_PREFIX = "not sent: "
+
+
+def _gt_moment(value: Any) -> Optional[datetime]:
+    """Una hora de `order_plan` (Guatemala sin zona, texto o datetime) como datetime."""
+    if value is None:
+        return None
+    return datetime.fromisoformat(value) if isinstance(value, str) else value
+
+
+def _section_of(state: Any) -> Tuple[str, bool]:
+    from core.execution_status import LABEL_MISSING_PROTECTION, LABEL_UNRECONCILED
+    if state.needs_reason or state.label in (LABEL_UNRECONCILED, LABEL_MISSING_PROTECTION):
+        return SECTION_NEEDS_YOU, True
+    if state.label.startswith(_NOT_SENT_PREFIX):
+        return SECTION_NOT_SENT, False
+    if state.closed:
+        return SECTION_CLOSED, False
+    return SECTION_OPEN, False
+
+
+def _plan_row(account: str, trade_id: str, plan_rows: Sequence[Mapping[str, Any]], events: Sequence[Any],
+              state: Any) -> PlanRow:
+    """La fila del panel de un análisis (U2), con el plan que manda su línea."""
+    plan = next((r for r in plan_rows if r["plan_number"] == state.plan_number), plan_rows[-1])
+    own = sorted((e for e in events if e.plan_number == plan["plan_number"]), key=lambda e: e.at_utc)
+    fills = {e.half: e for e in own if e.kind == "filled" and e.half in ("A", "B")}
+    closes: Dict[str, Any] = {}
+    for e in own:
+        closing = e.kind in _CLOSING_KINDS or (e.kind == "manual_intervention" and e.payload.get("action") == "close")
+        if closing and e.half in fills:
+            closes.setdefault(e.half, e)
+    fill_price = next((_decimal_or_none(f.payload.get("price")) for f in fills.values()
+                       if f.payload.get("price") not in (None, "")), None)
+    section, urgent = _section_of(state)
+    saved_gt = _gt_moment(plan["saved_at"])
+    if state.needs_reason:
+        since_utc = None
+        for e in own:                          # la primera intervención después del último motivo anotado
+            if e.kind == "manual_reason":
+                since_utc = None
+            elif e.kind == "manual_intervention" and since_utc is None:
+                since_utc = e.at_utc
+        since = utc_to_gt(since_utc) if since_utc else saved_gt
+    elif state.closed and state.closed_at_utc is not None:
+        since = utc_to_gt(state.closed_at_utc)
+    elif section == SECTION_OPEN and own:
+        since = utc_to_gt(own[-1].at_utc)
+    else:
+        since = saved_gt
+    reason = detail = None
+    if state.label.startswith(_NOT_SENT_PREFIX):
+        reason = state.label[len(_NOT_SENT_PREFIX):]
+        if reason == plan["reason"]:
+            detail = plan.get("detail")
+        else:
+            detail = next((str(e.payload["reason"]) for e in reversed(own)
+                           if e.kind in ("rejected", "not_placed") and e.payload.get("reason")), None)
+    return PlanRow(account=account, symbol=next((r["symbol"] for r in reversed(plan_rows) if r["symbol"]), "?"),
+                   direction=plan["direction"], trade_id=trade_id, plan_number=state.plan_number, state=state.label,
+                   section=section, urgent=urgent, since_gt=since, saved_gt=saved_gt,
+                   entry=fill_price if fill_price is not None else _decimal_or_none(plan["entry_ref"]),
+                   stop=_decimal_or_none(plan["stop"]), tp_a=_decimal_or_none(plan["tp_a"]),
+                   tp_b=_decimal_or_none(plan["tp_b"]), reason=reason, detail=detail or None,
+                   filled=tuple(sorted(fills)),
+                   closed_profit={half: _decimal_or_none(e.payload.get("profit")) or Decimal("0")
+                                  for half, e in sorted(closes.items())},
+                   b_stop_at_entry=any(e.kind == "sl_to_entry" for e in own))
+
+
+def _attach_alerts(report: OpeningReport) -> None:
+    """Una fila con una alerta de RF-41 pasa a NEEDS YOU (§6.1, regla 2)."""
+    for row in report.rows:
+        kinds = tuple(a.kind for a in report.alerts if a.trade_id == row.trade_id)
+        if kinds:
+            row.alerts, row.urgent, row.section = kinds, True, SECTION_NEEDS_YOU
 
 
 def opening_check(ctx: EngineContext, report: OpeningReport) -> OpeningReport:
@@ -940,6 +1135,9 @@ def opening_check(ctx: EngineContext, report: OpeningReport) -> OpeningReport:
     report.offline = ctx.channel is not None and program_offline(getattr(status, "written_utc", None), now, ctx.cfg)
     kill = ctx.channel is not None and ctx.channel.kill_switch_on()
     report.brakes = brake_lines(kill_switch_on=kill, caps_reason=None)
+    report.account_login, report.checked_at_gt, report.kill_switch = ctx.account.login, utc_to_gt(now), kill
+    report.daily_cap_pct, report.weekly_cap_pct = ctx.cfg.daily_loss_cap_pct, ctx.cfg.weekly_loss_cap_pct
+    report.status_age_s = status.age_seconds(now) if status is not None else None
     accounts = dict(ctx.real_accounts)
     accounts.setdefault(ctx.account_key, ctx.db_filename)
     if ctx.channel is not None:
@@ -983,15 +1181,18 @@ def opening_check(ctx: EngineContext, report: OpeningReport) -> OpeningReport:
                 continue
             symbol = next((r["symbol"] for r in reversed(plan_rows) if r["symbol"]), "?")
             report.lines.append(f"{key} {symbol} {trade_id[:8]} plan {state.plan_number}: {state.label}")
+            report.rows.append(_plan_row(key, trade_id, plan_rows, events, state))
             if state.needs_reason:
                 report.needs_reason.append({"account": key, "db": accounts[key], "trade_id": trade_id,
                                             "plan_number": state.plan_number})
     if status is not None:
         report.alerts = rule_alerts(status.positions, facts, offline=report.offline)
+        _attach_alerts(report)
     if status is not None and not report.offline:
         try:
             caps = live_caps(ctx)
             report.brakes = brake_lines(kill_switch_on=kill, caps_reason=caps.reason)
+            report.day_pct, report.week_pct = caps.day_pct, caps.week_pct
         except (ResponseTimeout, RequestFailed, ChannelFileError, ChannelNotConfigured) as e:
             report.problems.append(f"caps not checked: {e}")
     report.complete = True

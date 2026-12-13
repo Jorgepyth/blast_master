@@ -1694,7 +1694,7 @@ encabezado de 1B (§6.1), 2A (§6.2) y 3B con el caso TP1 = TP2 (§6.3).
       - **D7 = sí, aparte.** Reintentar desde la pantalla un plan que sale con motivo al guardar en modo `confirm`
         queda aprobado como cambio de comportamiento: va con su propio RF en `spec.md` y su tarea, fuera de esta
         sección, en otro cambio (todavía sin escribir). La variante 4 de `U7` sale sin "Retry".
-- [ ] U2. Datos de la pantalla de apertura. (RF-40, RF-41, RF-42)
+- [x] U2. Datos de la pantalla de apertura. (RF-40, RF-41, RF-42)
       `OpeningReport` gana una fila estructurada por plan: cuenta, activo, dirección, short-id, número de plan, estado,
       entrada, stop, TP1, TP2, hora del guardado o del evento que la puso en ese estado, y el resultado de cada mitad
       cerrada (campo `profit` de su evento de cierre). Cada fila sabe si es urgente (§6.1, regla 2). Los `problems` se
@@ -1703,6 +1703,20 @@ encabezado de 1B (§6.1), 2A (§6.2) y 3B con el caso TP1 = TP2 (§6.3).
       Hecho cuando: tests de `opening_check` con una fila de cada sección (urgente, abierta, no enviada, cerrada sin
       conciliar), con el programa fuera de línea (las abiertas pasan a urgentes), y con `problems` de dos causas
       agrupados; SUITE en verde.
+      **Hecho 2026-12-13:** `tools/execution_engine.py`: `PlanRow` (una fila por análisis, con `section`
+      `needs_you`/`open`/`not_sent`/`closed`, `urgent`, `since_gt` — la intervención, el cierre, el último evento o el
+      guardado —, niveles, `reason` y `detail` del `not sent`, mitades llenadas, `closed_profit` por mitad y las
+      alertas de RF-41), armada en `opening_check` junto a cada línea (`_plan_row`, `_section_of`, `_attach_alerts`).
+      `OpeningReport` gana `rows`, `section(name)` con el orden de la regla 4, el encabezado (`account_login`,
+      `checked_at_gt`, `status_age_s`, `kill_switch`, `day_pct`/`week_pct` y sus topes), `urgent_count`,
+      `offline_with_open` y `problem_groups` (`group_problems`: `plan 998… is not in account 998` con su total).
+      `lines` queda igual. Urgentes: intervención sin motivo, `unreconciled`, `missing SL/TP` y toda fila con una
+      alerta. **Fuera de línea con operaciones abiertas** es urgente como aviso (`offline_with_open`), y las filas
+      siguen en OPEN como "últimos conocidos", como en el escenario A de §6.1 (que cuenta "3 need you" con 2 abiertas);
+      el aviso no suma al contador. `awaiting confirmation`/`awaiting send` van en OPEN (la propuesta no los ubica).
+      `tools/execution_store.py`: `read_accounts` lee también `detail`, como None si la DB todavía no tiene la columna
+      (sin migrar). 9 tests nuevos en `tests/test_opening_rows.py`. SUITE: `2298 passed, 3 skipped`, sin `.data/`
+      antes ni después.
 - [ ] U3. Panel de apertura: 1A con el encabezado de 1B. (RF-40, RF-41, RF-42; propuesta §6.1)
       `show_order_status_on_open`, `order_status_lines` y `orders_status_text` (`cli/main.py`) dibujan el encabezado
       (MetaTrader, frenos, contadores) y las secciones NEEDS YOU, OPEN, NOT SENT y CLOSED, en ese orden, sin dibujar

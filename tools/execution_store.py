@@ -124,7 +124,10 @@ GUATEMALA_OFFSET = timedelta(hours=6)          # UTC = hora de Guatemala + 6 h (
 PLAN_COLUMNS = ("plan_number", "trade_id", "account_key", "kind", "mode", "created_at", "anchor_at", "saved_at",
                 "symbol", "direction", "entry_ref", "stop", "tp_a", "tp_b", "unit", "volume_total", "volume_half",
                 "balance_used", "risk_pct", "commission_per_lot", "spread_at_calc", "reason", "caps_snapshot",
-                "shadow_limit_entry")
+                "shadow_limit_entry", "detail")
+# Columnas agregadas después de crear la tabla (T76e): una DB que el CLI todavía no migró no las tiene, y se leen como
+# None en vez de fallar (la lectura es de solo lectura y nunca migra).
+OPTIONAL_PLAN_COLUMNS = frozenset({"detail"})
 EVENT_COLUMNS = ("event_uid", "plan_number", "trade_id", "source", "kind", "at_utc", "half", "payload")
 _INSERT_ATTEMPTS = 5
 
@@ -198,14 +201,15 @@ class AccountRows:
     events: List[StoredEvent] = field(default_factory=list)
 
 
-def _read_table(con: sqlite3.Connection, table: str, columns: Sequence[str]) -> List[Dict[str, Any]]:
-    try:
-        cursor = con.execute(f"SELECT {', '.join(columns)} FROM {table} ORDER BY id")
-    except sqlite3.OperationalError as e:
-        if "no such table" in str(e):
-            return []
-        raise
-    return [dict(zip(columns, row)) for row in cursor]
+def _read_table(con: sqlite3.Connection, table: str, columns: Sequence[str],
+                optional: AbstractSet[str] = frozenset()) -> List[Dict[str, Any]]:
+    """Las filas de `table` con `columns`. Una columna de `optional` que la tabla no tiene se lee como None."""
+    present = {row[1] for row in con.execute(f"PRAGMA table_info({table})")}
+    if not present:
+        return []
+    asked = [c for c in columns if c in present or c not in optional]
+    cursor = con.execute(f"SELECT {', '.join(asked)} FROM {table} ORDER BY id")
+    return [{**dict.fromkeys(columns), **dict(zip(asked, row))} for row in cursor]
 
 
 def read_accounts(accounts: Mapping[str, str], data_dir: Optional[str] = None) -> Dict[str, AccountRows]:
@@ -217,7 +221,7 @@ def read_accounts(accounts: Mapping[str, str], data_dir: Optional[str] = None) -
             continue
         con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         try:
-            plans = _read_table(con, "order_plan", PLAN_COLUMNS)
+            plans = _read_table(con, "order_plan", PLAN_COLUMNS, OPTIONAL_PLAN_COLUMNS)
             events = [status_event(row) for row in _read_table(con, "order_event", EVENT_COLUMNS)]
         finally:
             con.close()
