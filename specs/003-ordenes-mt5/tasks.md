@@ -28,6 +28,8 @@
 
 ## Estado y pendientes (actualizado 2026-11-02, para seguir en otra sesión)
 
+- **Rediseño de las pantallas de órdenes (2026-12-13):** sección O (`U1` a `U9`), solo presentación. Va después de T76
+  y de integrar las ramas pendientes; empieza por las decisiones de `U1`.
 - **Hecho:** T1 a T76d y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
   revisión externa del 2026-11-01 (sección K2). **Etapa 0 completa el 2026-11-04** (`SPREAD_MAX_PRICE` agregado al `.env` con la aprobación del usuario; `stage0_missing` no encuentra nada). **Sigue:** T76 (las 10 pruebas de la Etapa 2 en la demo, la última tarea); de T76 en adelante son
   🖐 (MetaTrader abierto y el usuario presente).
@@ -1504,6 +1506,110 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       impide hasta entonces (T63).
       Hecho cuando: las 10 están anotadas con `orders record-test` (`orders stage` las muestra hechas), cada una con su
       evidencia en `validation.md`, y `validation.md` tiene su veredicto final.
+
+## O. Pantallas de órdenes en la terminal (rediseño UX, 2026-12-13)
+
+Pedido del usuario del 2026-12-13: el panel de apertura, la pregunta de intervención manual y el cuadro del plan se
+leen desordenados y sin contexto. Las propuestas, con la explicación de cada pantalla de hoy, las alternativas y los
+diagramas finales, están en `propuesta-ux-salidas-terminal.md` (en esta carpeta). El prompt para arrancar la
+implementación en otra sesión, en `prompt-arranque-ux.md`. **Elegidas por el usuario:** 1A con el
+encabezado de 1B (§6.1), 2A (§6.2) y 3B con el caso TP1 = TP2 (§6.3).
+
+- **Solo presentación.** No cambian el cálculo del plan (`core/order_plan.py`), las reglas de envío, los estados de
+  RF-40, el programa de MetaTrader (`mt5/`), el esquema de las DBs ni `core/math_engine.py`. **Sin cambio de
+  `spec.md`:** RF-40 (una línea por plan), RF-41, RF-42 y RF-43 (motivo obligatorio que nunca bloquea) se cumplen tal
+  como están. INV-4: ninguna pantalla muestra el P0 sistemático ni los registros en paralelo; el bias y el edge que se
+  muestran son los del análisis (`market_bias`, `calc_edge`).
+- **Va después de T76 y de integrar las ramas pendientes** (`claude/spec-003-t76-continuation-fe1f7f` y `8147f73`, ver
+  "Estado y pendientes"): las dos tocan `cli/main.py` o esta zona. Hacerlo antes crea choques. No es criterio de
+  finalización de la spec: la 003 puede cerrarse con T76 y esta sección seguir abierta.
+- **IDs `U1` a `U9`**, aparte de la numeración `T`: así no se confunden con las tareas que cierran la spec (T76 es la
+  última) ni con las que agreguen las ramas pendientes.
+- **SUITE:** la misma de arriba, en el worktree donde se implemente (sin `.data/` ni `.env` reales). Ninguna tarea
+  corre el CLI en el worktree; las pantallas se miran con `U7`.
+
+- [ ] U1. 🖐 Decisiones abiertas de la propuesta (§5), antes de escribir código.
+      - **D1:** los 55 avisos de los planes `998…` de T76: archivarlos (`U8`) o convivir con ellos, resumidos a una
+        línea por `U2`.
+      - **D4:** el motivo de una intervención manual: texto (motivo elegido + nota en `reason`, sin esquema nuevo) o
+        además una categoría consultable (campo aditivo del `payload`).
+      - **D5:** idioma de las tres pantallas (inglés como el resto del CLI, o español).
+      - **D7:** reintentar desde la pantalla un plan que sale con motivo al guardar en modo `confirm`. Es un cambio de
+        comportamiento, no de presentación: si se aprueba, va con su propio RF en `spec.md` y su tarea, fuera de esta
+        sección.
+      Hecho cuando: las cuatro decisiones quedan escritas aquí, con su fecha.
+- [ ] U2. Datos de la pantalla de apertura. (RF-40, RF-41, RF-42)
+      `OpeningReport` gana una fila estructurada por plan: cuenta, activo, dirección, short-id, número de plan, estado,
+      entrada, stop, TP1, TP2, hora del guardado o del evento que la puso en ese estado, y el resultado de cada mitad
+      cerrada (campo `profit` de su evento de cierre). Cada fila sabe si es urgente (§6.1, regla 2). Los `problems` se
+      agrupan por causa con su total (por ejemplo, todos los `plan 998… is not in account 998`). `lines` se queda
+      igual, para no romper a quien lo lee.
+      Hecho cuando: tests de `opening_check` con una fila de cada sección (urgente, abierta, no enviada, cerrada sin
+      conciliar), con el programa fuera de línea (las abiertas pasan a urgentes), y con `problems` de dos causas
+      agrupados; SUITE en verde.
+- [ ] U3. Panel de apertura: 1A con el encabezado de 1B. (RF-40, RF-41, RF-42; propuesta §6.1)
+      `show_order_status_on_open`, `order_status_lines` y `orders_status_text` (`cli/main.py`) dibujan el encabezado
+      (MetaTrader, frenos, contadores) y las secciones NEEDS YOU, OPEN, NOT SENT y CLOSED, en ese orden, sin dibujar
+      las vacías. Los motivos de NOT SENT usan el texto de la tabla de §6.1, con la cifra del `detail`; los "por
+      regla", en gris tenue al final. Lo técnico, en una línea al pie, y entero con `orders status --technical`.
+      Escenario C (nada que mostrar): una línea, sin panel y sin Enter. Con operaciones que piden motivo, una sola
+      pregunta "Answer now / Answer later" que lleva a `U5`.
+      Hecho cuando: tests de los escenarios A, B y C de §6.1 (contenido y orden de las secciones, no el dibujo exacto),
+      del texto de cada motivo de la tabla, de `--technical` y de que el menú aparece igual con la verificación
+      vencida o fallida; actualizados `tests/test_orders_commands.py` y `tests/test_execution_engine_plan.py` donde
+      comparan la línea de hoy; SUITE en verde.
+- [ ] U4. Datos de la tarjeta de intervención manual. (RF-43)
+      Cada ítem de `needs_reason` trae, además de cuenta, análisis y plan: los eventos `manual_intervention` del plan
+      (acción `close` o `modify`, mitad, precio, volumen, resultado, stop y objetivo nuevos, hora), los niveles del plan
+      (entrada, stop, TP1, TP2) y del análisis `market_bias`, `calc_edge` y la hora del guardado.
+      Hecho cuando: tests con un cierre de una mitad, una modificación del stop de las dos y un cierre de las dos;
+      `record_manual_reason` sin cambios y sus tests en verde; SUITE en verde.
+- [ ] U5. Tarjeta de intervención manual (2A). (RF-43, INV-4; propuesta §6.2)
+      `ask_manual_intervention_reasons` muestra una tarjeta por operación (`n of N`, la más vieja primero) con lo
+      planeado contra lo hecho a mano, y la lista de motivos según la acción (cierre o modificación), con "Other (write
+      it)" y "Answer later". La nota es opcional. Se guarda según la decisión D4.
+      Hecho cuando: tests de las dos variantes de §6.2; "Answer later" no anota nada y la alerta sigue en la próxima
+      apertura; un motivo elegido la quita; SUITE en verde.
+- [ ] U6. Datos y escenarios del plan de orden. (RF-8, RF-9, RF-10, RF-15)
+      `PlanOutcome` gana, como campos, la edad del estado de MetaTrader, el spread y su tope, los topes de exposición y
+      de pérdida (hoy van en `caps` y en `detail`), y `market_bias` y `calc_edge`. Una función pura, de presentación,
+      calcula los escenarios desde los campos que ya tiene: con dos objetivos, stop, solo TP1 (B en la entrada) y TP1 +
+      TP2; con TP1 = TP2 (`tp_a == tp_b`, RF-9), stop y objetivo. Cada uno en USD, % del balance y R sobre el riesgo
+      total. No toca `core/order_plan.py` ni `core/math_engine.py`.
+      Hecho cuando: tests con los números de §3.2 y §6.3: compra de XAUUSD (−159.00 / +79.50 / +280.00), venta de
+      BTCUSD con contrato 1 (−196.80 / +98.40 / +357.00), TP1 = TP2 a 0.71 R (+113.00) y a 1 R exacto (+1.00 R), y con
+      comisión distinta de cero; SUITE en verde.
+- [ ] U7. Escalera de precios del plan (3B) y vista previa de las pantallas. (RF-14 a RF-18, INV-2, INV-4; propuesta
+      §6.3)
+      `render_order_plan` y `confirm_order_screen` dibujan la escalera: precios de mayor a menor, cada nivel con la
+      mitad, los lotes y su resultado, espaciado aproximado de una fila cada 0.5 R (entre 1 y 6), la barra de estado del
+      sistema y la hora de vencimiento fija. Con TP1 = TP2, una sola línea de objetivo y el aviso en amarillo (§6.3,
+      variante 3). Con motivo, la versión NOT SENT (variante 4). Después de enviar, la línea "✓ Sent" con lo que cambió
+      al recalcular (RF-15), incluido el paso de dos objetivos a uno o al revés. Un comando de solo lectura dibuja las
+      tres pantallas con datos fijos, sin DB ni canal, para mirarlas sin abrir el CLI (por ejemplo
+      `python -m tools.order_screens_preview`).
+      Hecho cuando: tests de las cuatro variantes de §6.3 (niveles en el orden correcto en compra y en venta, una sola
+      línea de objetivo con TP1 = TP2, el aviso, la línea "✓ Sent" con y sin cambios); la vista previa corre en el
+      worktree sin crear `.data/`; actualizados `tests/test_order_plan_hook.py` y `tests/test_execution_shadow.py`;
+      SUITE en verde.
+- [ ] U8. 🖐 Solo si D1 = archivar: ampliar `python -m tools.demo_t76_orders cleanup` (rama de continuación) para que
+      acepte una fecha, y archivar con respaldo las líneas `998…` de los eventos del 2026-12-01 y del 2026-12-04 de la
+      demo. Toca un archivo real de eventos: con el candado del canal, respaldo previo en `.data/archives/` y la
+      aprobación del usuario en ese momento.
+      Hecho cuando: test del `cleanup` con fecha; después de correrlo, `orders status --technical` ya no lista eventos
+      `998…` y las demás líneas de esos archivos quedan iguales (comparadas contra el respaldo).
+- [ ] U9. 🖐 Verificación del usuario en su uso real, en el checkout principal, después de integrar: las tres pantallas
+      con sus datos (apertura con y sin urgencias, una intervención manual, un plan con dos objetivos y, cuando ocurra,
+      uno con TP1 = TP2). Las diferencias que encuentre se anotan aquí y se corrigen antes de cerrar la sección.
+      Hecho cuando: el usuario da su visto bueno a cada pantalla.
+
+| RF / INV | Tareas de esta sección |
+|---|---|
+| RF-8, RF-9, RF-10 | U6 |
+| RF-14 a RF-18 | U6, U7 |
+| RF-40, RF-41, RF-42 | U2, U3 |
+| RF-43 | U3, U4, U5 |
+| INV-2, INV-4 | U3, U5, U7 |
 
 ## Trazabilidad RF → Tarea
 
