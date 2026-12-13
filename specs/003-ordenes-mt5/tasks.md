@@ -1675,7 +1675,7 @@ encabezado de 1B (§6.1), 2A (§6.2) y 3B con el caso TP1 = TP2 (§6.3).
 - **SUITE:** la misma de arriba, en el worktree donde se implemente (sin `.data/` ni `.env` reales). Ninguna tarea
   corre el CLI en el worktree; las pantallas se miran con `U7`.
 
-- [ ] U1. 🖐 Decisiones abiertas de la propuesta (§5), antes de escribir código.
+- [x] U1. 🖐 Decisiones abiertas de la propuesta (§5), antes de escribir código.
       - **D1:** los 55 avisos de los planes `998…` de T76: archivarlos (`U8`) o convivir con ellos, resumidos a una
         línea por `U2`.
       - **D4:** el motivo de una intervención manual: texto (motivo elegido + nota en `reason`, sin esquema nuevo) o
@@ -1685,6 +1685,15 @@ encabezado de 1B (§6.1), 2A (§6.2) y 3B con el caso TP1 = TP2 (§6.3).
         comportamiento, no de presentación: si se aprueba, va con su propio RF en `spec.md` y su tarea, fuera de esta
         sección.
       Hecho cuando: las cuatro decisiones quedan escritas aquí, con su fecha.
+      **Hecho 2026-12-13 (decisiones del usuario, con la herramienta de preguntas):**
+      - **D1 = archivar.** `U8` se hace, con el candado del canal, respaldo previo en `.data/archives/` y la
+        aprobación del usuario en ese momento. Mientras tanto, el panel de `U3` los resume a una línea.
+      - **D4 = texto:** el motivo elegido y la nota van en el `reason` del evento `manual_reason` de hoy
+        (`"Took profit before TP1 — rechazo en 4088"`). Sin campo nuevo en el `payload` ni cambio de esquema.
+      - **D5 = inglés**, como el resto del CLI.
+      - **D7 = sí, aparte.** Reintentar desde la pantalla un plan que sale con motivo al guardar en modo `confirm`
+        queda aprobado como cambio de comportamiento: va con su propio RF en `spec.md` y su tarea, fuera de esta
+        sección, en otro cambio (todavía sin escribir). La variante 4 de `U7` sale sin "Retry".
 - [ ] U2. Datos de la pantalla de apertura. (RF-40, RF-41, RF-42)
       `OpeningReport` gana una fila estructurada por plan: cuenta, activo, dirección, short-id, número de plan, estado,
       entrada, stop, TP1, TP2, hora del guardado o del evento que la puso en ese estado, y el resultado de cada mitad
