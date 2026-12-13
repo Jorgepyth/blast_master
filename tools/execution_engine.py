@@ -69,6 +69,10 @@ U2 (sección O, propuesta §6.1): además de `lines`, que queda igual, el inform
 cerrada), los datos del encabezado (edad del estado, frenos, topes) y los avisos técnicos agrupados por causa
 (`problem_groups`). Solo presentación: los estados, las reglas y el envío no cambian.
 
+U4: cada ítem de `needs_reason` trae además lo que muestra la tarjeta de la intervención (`manual_card_facts`): las
+intervenciones sin motivo del plan (`ManualTouch`), los niveles y el tamaño del plan, y `market_bias`, `calc_edge` y la
+hora del guardado del análisis. `record_manual_reason` no cambia: usa solo la cuenta, el análisis y el plan.
+
 T44: `record_manual_reason` anota el motivo de una intervención manual (RF-43) como evento `manual_reason` en la DB de
 la cuenta de esa operación; con el motivo, la máquina de estados deja de pedirlo. Un motivo vacío no anota nada.
 """
@@ -76,6 +80,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import subprocess
 import time
 import uuid
@@ -1121,6 +1126,77 @@ def _attach_alerts(report: OpeningReport) -> None:
             row.alerts, row.urgent, row.section = kinds, True, SECTION_NEEDS_YOU
 
 
+@dataclass(frozen=True)
+class ManualTouch:
+    """Un evento `manual_intervention` del programa (U4): una posición suya cerrada (`close`, con precio, volumen y
+    resultado) o con el stop u objetivo cambiado a mano (`modify`, con los nuevos)."""
+    action: str
+    half: Optional[str]
+    at_gt: datetime
+    price: Optional[Decimal] = None
+    volume: Optional[Decimal] = None
+    profit: Optional[Decimal] = None
+    sl: Optional[Decimal] = None
+    tp: Optional[Decimal] = None
+
+
+def _payload_decimal(payload: Mapping[str, Any], key: str) -> Optional[Decimal]:
+    value = payload.get(key)
+    if value in (None, ""):
+        return None
+    number = Decimal(str(value))
+    return None if key in ("sl", "tp") and number == 0 else number         # 0 = sin stop u objetivo en MetaTrader
+
+
+def pending_touches(events: Sequence[Any], plan_number: Optional[int]) -> List[ManualTouch]:
+    """Las intervenciones manuales de un plan que todavía no tienen motivo (las posteriores al último anotado)."""
+    touches: List[ManualTouch] = []
+    for e in sorted((e for e in events if e.plan_number == plan_number), key=lambda e: e.at_utc):
+        if e.kind == EVENT_MANUAL_REASON:
+            touches = []
+        elif e.kind == "manual_intervention":
+            p = e.payload
+            touches.append(ManualTouch(action=str(p.get("action") or "?"), half=e.half, at_gt=utc_to_gt(e.at_utc),
+                                       price=_payload_decimal(p, "price"), volume=_payload_decimal(p, "volume"),
+                                       profit=_payload_decimal(p, "profit"), sl=_payload_decimal(p, "sl"),
+                                       tp=_payload_decimal(p, "tp")))
+    return touches
+
+
+def _analysis_judgement(db_path: str, trade_id: str) -> Tuple[Optional[str], Optional[Decimal]]:
+    """`market_bias` y `calc_edge` del análisis, en solo lectura; (None, None) si no se pueden leer (nunca levanta: la
+    tarjeta se muestra igual)."""
+    if not os.path.exists(db_path):
+        return None, None
+    try:
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        try:
+            found = con.execute("SELECT market_bias, calc_edge FROM unified_department WHERE id = ?",
+                                (trade_id,)).fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None, None
+    if found is None:
+        return None, None
+    return found[0], _decimal_or_none(found[1])
+
+
+def manual_card_facts(row: PlanRow, events: Sequence[Any], plan_rows: Sequence[Mapping[str, Any]],
+                      db_path: str) -> Dict[str, Any]:
+    """Lo que la tarjeta de una intervención manual muestra (U4, propuesta §6.2): las intervenciones sin motivo del
+    plan, los niveles y el tamaño del plan, y del análisis el bias, el edge y la hora del guardado. INV-4: nada del P0
+    sistemático; el Tier no existe todavía en una operación automática."""
+    plan = next((r for r in plan_rows if r["plan_number"] == row.plan_number), plan_rows[-1])
+    bias, edge = _analysis_judgement(db_path, row.trade_id)
+    spec = CONTRACT_SPECS.get(SYMBOL_ALIASES.get(row.symbol, row.symbol), {})
+    return {"symbol": row.symbol, "direction": row.direction, "touches": pending_touches(events, row.plan_number),
+            "entry": row.entry, "stop": row.stop, "tp_a": row.tp_a, "tp_b": row.tp_b,
+            "unit": _decimal_or_none(plan["unit"]), "volume_half": _decimal_or_none(plan["volume_half"]),
+            "contract_size": spec.get("contract_size"), "filled": row.filled, "closed_halves": tuple(row.closed_profit),
+            "b_stop_at_entry": row.b_stop_at_entry, "market_bias": bias, "calc_edge": edge, "saved_gt": row.saved_gt}
+
+
 def opening_check(ctx: EngineContext, report: OpeningReport) -> OpeningReport:
     """Llena `report` con el estado de los planes y las operaciones (RF-40 a RF-42)."""
     from core.execution_status import brake_lines, program_offline, rule_alerts
@@ -1183,8 +1259,10 @@ def opening_check(ctx: EngineContext, report: OpeningReport) -> OpeningReport:
             report.lines.append(f"{key} {symbol} {trade_id[:8]} plan {state.plan_number}: {state.label}")
             report.rows.append(_plan_row(key, trade_id, plan_rows, events, state))
             if state.needs_reason:
-                report.needs_reason.append({"account": key, "db": accounts[key], "trade_id": trade_id,
-                                            "plan_number": state.plan_number})
+                item = {"account": key, "db": accounts[key], "trade_id": trade_id, "plan_number": state.plan_number}
+                item.update(manual_card_facts(report.rows[-1], events, plan_rows,
+                                              os.path.join(ctx.data_dir, accounts[key])))
+                report.needs_reason.append(item)
     if status is not None:
         report.alerts = rule_alerts(status.positions, facts, offline=report.offline)
         _attach_alerts(report)

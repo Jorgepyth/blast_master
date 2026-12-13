@@ -1745,12 +1745,23 @@ encabezado de 1B (§6.1), 2A (§6.2) y 3B con el caso TP1 = TP2 (§6.3).
       fallida); actualizados `tests/test_order_status_on_open.py` (+1, "Answer later") y `tests/test_orders_commands.py`
       (+1, `--technical`), que usan una consola ancha para comparar frases. `tests/test_execution_engine_plan.py` no
       cambió: compara `lines`, que sigue igual. SUITE: `2334 passed, 3 skipped`, sin `.data/` antes ni después.
-- [ ] U4. Datos de la tarjeta de intervención manual. (RF-43)
+- [x] U4. Datos de la tarjeta de intervención manual. (RF-43)
       Cada ítem de `needs_reason` trae, además de cuenta, análisis y plan: los eventos `manual_intervention` del plan
       (acción `close` o `modify`, mitad, precio, volumen, resultado, stop y objetivo nuevos, hora), los niveles del plan
       (entrada, stop, TP1, TP2) y del análisis `market_bias`, `calc_edge` y la hora del guardado.
       Hecho cuando: tests con un cierre de una mitad, una modificación del stop de las dos y un cierre de las dos;
       `record_manual_reason` sin cambios y sus tests en verde; SUITE en verde.
+      **Hecho 2026-12-13:** `tools/execution_engine.py`: `ManualTouch` (acción, mitad, hora de Guatemala, precio,
+      volumen, resultado, stop y objetivo nuevos; un stop u objetivo 0 de MetaTrader se lee como "sin"),
+      `pending_touches` (las intervenciones posteriores al último `manual_reason` del plan) y `manual_card_facts`,
+      que `opening_check` agrega a cada ítem de `needs_reason` junto a las claves de siempre: símbolo, dirección,
+      entrada (la de llenado), stop, TP1, TP2, unidad de riesgo, lotes por mitad, tamaño del contrato, mitades
+      llenadas y cerradas, si el stop de B ya está en la entrada, y del análisis `market_bias`, `calc_edge` (leídos en
+      solo lectura de la DB de esa cuenta; vacíos si no se pueden leer, sin levantar) y la hora del guardado. Nada del
+      P0 sistemático ni el Tier (INV-4). `record_manual_reason` sin cambios. 5 tests nuevos en
+      `tests/test_manual_card_facts.py` (cierre de una mitad, stop movido en las dos, cierre de las dos, el motivo
+      anotado reinicia las intervenciones, sin fila del análisis); `tests/test_order_status_on_open.py` compara ahora
+      solo las claves de siempre del ítem. SUITE: `2339 passed, 3 skipped`, sin `.data/` antes ni después.
 - [ ] U5. Tarjeta de intervención manual (2A). (RF-43, INV-4; propuesta §6.2)
       `ask_manual_intervention_reasons` muestra una tarjeta por operación (`n of N`, la más vieja primero) con lo
       planeado contra lo hecho a mano, y la lista de motivos según la acción (cierre o modificación), con "Other (write

@@ -59,8 +59,9 @@ def test_manual_intervention_asks_for_a_reason(world):  # noqa: F811
     ea.emit("manual_intervention", plan=1000001, half="B", action="modify")
     report = check(ctx)
     assert report.lines == ["001 US500 4998a838 plan 1000001: manual intervention: reason needed"]
-    assert report.needs_reason == [{"account": "001", "db": "flight_account_000_us500.db", "trade_id": TRADE,
-                                    "plan_number": 1000001}]
+    (item,) = report.needs_reason                                       # U4 agrega los datos de la tarjeta
+    assert {k: item[k] for k in ("account", "db", "trade_id", "plan_number")} == {
+        "account": "001", "db": "flight_account_000_us500.db", "trade_id": TRADE, "plan_number": 1000001}
 
 
 def test_alerts_on_the_open_positions(world):  # noqa: F811
