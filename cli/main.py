@@ -3451,18 +3451,30 @@ def ask_answer_reasons_now(n):
 
 
 def ask_manual_intervention_reasons(report):
-    """Spec 003 (T44, RF-43): el motivo de cada intervención manual sobre una posición del programa. Es obligatorio
-    pero nunca bloquea: si se deja vacío, la alerta sigue en la próxima apertura."""
+    """Spec 003 (T44, RF-43; U5, propuesta §6.2): una tarjeta por operación tocada a mano, la más vieja primero, con lo
+    planeado contra lo hecho, y la lista de motivos según lo que se tocó. El motivo es obligatorio pero nunca bloquea:
+    "Answer later" no anota nada y la tarjeta vuelve en la próxima apertura. Se guarda como texto (decisión D4): el
+    motivo elegido y la nota opcional, en `reason`."""
     import tools.execution_engine as engine
-    for item in report.needs_reason:
-        reason = inquirer.text(
-            message=f"Why did you touch plan {item['plan_number']} ({item['trade_id'][:8]}) by hand? "
-                    f"(required; Enter to answer later)",
-            qmark="").execute()
-        if engine.record_manual_reason(item, reason):
-            console.print(f"[success]Reason recorded for plan {item['plan_number']}.[/success]")
+    from cli.order_screens import (CHOICE_LATER, CHOICE_OTHER, first_touch_gt, manual_card, manual_reason_choices,
+                                   manual_reason_text)
+    items = sorted(report.needs_reason, key=first_touch_gt)
+    for n, item in enumerate(items, 1):
+        plan = item["plan_number"]
+        console.print(manual_card(item, n, len(items)))
+        question, choices = manual_reason_choices(item)
+        choice = inquirer.select(message=question, choices=choices, pointer=">", qmark="",
+                                 style=INQUIRER_STYLE).execute()
+        reason = None
+        if choice == CHOICE_OTHER:
+            reason = inquirer.text(message="Your reason (Enter to answer later):", qmark="").execute()
+        elif choice != CHOICE_LATER:
+            note = inquirer.text(message="Note (optional, Enter to skip):", qmark="").execute()
+            reason = manual_reason_text(choice, note)
+        if reason and reason.strip() and engine.record_manual_reason(item, reason):
+            console.print(f"[success]✓ Reason recorded for plan {plan}.[/success]")
         else:
-            console.print(f"[warning]No reason: plan {item['plan_number']} will ask again next time.[/warning]")
+            console.print(f"[warning]No reason: plan {plan} will ask again next time.[/warning]")
 
 
 ANXIETY_CHOICES = [Choice(n, name=f"{n} - {label}") for n, label in

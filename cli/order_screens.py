@@ -5,6 +5,7 @@ armó el motor (`tools/execution_engine.py`) y devuelve objetos de Rich, sin lee
 `cli/main.py` las muestra y la vista previa (U7) las dibuja con datos fijos.
 
 - U3 (§6.1): el panel de apertura, 1A con el encabezado de 1B (`opening_screen`).
+- U5 (§6.2): la tarjeta de una intervención manual, 2A (`manual_card`, `manual_reason_choices`, `manual_reason_text`).
 
 INV-4: ninguna pantalla muestra el P0 sistemático ni los registros en paralelo. Textos en inglés, como el resto del
 CLI (decisión D5 del 2026-12-13).
@@ -242,10 +243,10 @@ def _table(*columns: str) -> Table:
 _WRAPPING_COLUMNS = ("WHAT", "WHY", "RESULT", "STATE", "TP1 / TP2")
 
 
-def _what(row: Any, alerts: Sequence[Any]) -> str:
+def _what(row: Any, alerts: Sequence[Any], item: Optional[Mapping[str, Any]] = None) -> str:
     parts = []
     if row.state == "manual intervention: reason needed":
-        parts.append("touched by hand → reason needed")
+        parts.append(f"{touch_summary(item) if item else 'touched by hand'} → reason needed")
     elif row.state == "unreconciled":
         parts.append("closed, no match in account history (24 h)")
     elif row.state == "missing SL/TP" and "missing_sl_tp" not in row.alerts:
@@ -274,10 +275,12 @@ def _needs_you(report: Any) -> List[RenderableType]:
     rows = report.section(SECTION_NEEDS_YOU)
     if rows:
         table = _table("ACC", "ASSET", "DIR", "ANALYSIS · PLAN", "WHAT", "SINCE")
+        items = {(i["trade_id"], i["plan_number"]): i for i in report.needs_reason}
         for row in rows:
             alerts = [a for a in report.alerts if a.trade_id == row.trade_id]
             table.add_row(row.account, row.symbol, direction_markup(row.direction), _analysis(row),
-                          _what(row, alerts), f"[dim]{gt_text(row.since_gt)}[/dim]")
+                          _what(row, alerts, items.get((row.trade_id, row.plan_number))),
+                          f"[dim]{gt_text(row.since_gt)}[/dim]")
         out.append(table)
     return out
 
@@ -407,3 +410,166 @@ def technical_screen(report: Any) -> RenderableType:
         escape(p) for p in report.problems] + ([] if report.problems else ["(none)"])
     return Panel(Text.from_markup("\n".join(lines)), title="Orders · technical", title_align="left",
                  border_style="dim")
+
+
+# --- U5: tarjeta de una intervención manual (§6.2) --------------------------------------------------------------------
+
+CLOSE_REASONS = ("Took profit before TP1", "Cut the loss before the stop", "News or event risk", "Thesis invalidated",
+                 "Execution error (wrong click)")
+MODIFY_REASONS = ("Moved the stop to protect profit", "Widened the stop", "Moved the target", "News or event risk",
+                  "Execution error (wrong click)")
+OTHER_REASONS = ("News or event risk", "Thesis invalidated", "Execution error (wrong click)")
+CHOICE_OTHER = "Other (write it)"
+CHOICE_LATER = "Answer later"
+
+
+def _card_action(item: Mapping[str, Any]) -> str:
+    actions = {t.action for t in item.get("touches", ())}
+    if "close" in actions:
+        return "close"
+    return "modify" if actions == {"modify"} else "other"
+
+
+def manual_reason_choices(item: Mapping[str, Any]) -> Tuple[str, List[str]]:
+    """La pregunta y la lista de motivos según lo que se tocó (§6.2, regla 3): un cierre o un cambio de stop u
+    objetivo. Siempre con "Other (write it)" y "Answer later"."""
+    action = _card_action(item)
+    if action == "close":
+        return "Why did you close it?", list(CLOSE_REASONS) + [CHOICE_OTHER, CHOICE_LATER]
+    if action == "modify":
+        return "Why did you move it?", list(MODIFY_REASONS) + [CHOICE_OTHER, CHOICE_LATER]
+    return "Why did you touch it?", list(OTHER_REASONS) + [CHOICE_OTHER, CHOICE_LATER]
+
+
+def manual_reason_text(choice: str, note: Optional[str]) -> str:
+    """Lo que se guarda en `reason` (decisión D4: texto): el motivo elegido y la nota, en el mismo texto."""
+    note = (note or "").strip()
+    return f"{choice} — {note}" if note else choice
+
+
+def _risk_r(direction: Optional[str], entry: Optional[Decimal], stop: Optional[Decimal],
+            unit: Optional[Decimal]) -> Optional[Decimal]:
+    """Lo que arriesga un stop, en R del plan: positivo si está del lado de la pérdida."""
+    if direction not in ("buy", "sell") or entry is None or stop is None or not unit:
+        return None
+    return ((entry - stop) if direction == "buy" else (stop - entry)) / unit
+
+
+def _r_text(value: Decimal) -> str:
+    return signed(value.quantize(Decimal("0.01"))) + " R"
+
+
+def _half_target(item: Mapping[str, Any], half: str) -> Tuple[str, Optional[Decimal]]:
+    return ("TP1", item.get("tp_a")) if half == "A" else ("TP2", item.get("tp_b"))
+
+
+def _half_stop(item: Mapping[str, Any], half: str) -> Optional[Decimal]:
+    return item.get("entry") if half == "B" and item.get("b_stop_at_entry") else item.get("stop")
+
+
+def _close_cells(item: Mapping[str, Any], touch: Any) -> Tuple[str, str]:
+    name, target = _half_target(item, touch.half)
+    planned = f"{name}  {price_text(target)}   →"
+    volume = touch.volume if touch.volume is not None else item.get("volume_half")
+    lines = [f"closed at {price_text(touch.price)}"]
+    detail = []
+    if volume is not None:
+        detail.append(f"{price_text(volume)} lots")
+    if touch.profit is not None:
+        profit = f"{signed(touch.profit)} USD"
+        unit, size = item.get("unit"), item.get("contract_size")
+        if unit and size and volume:
+            profit += f" ({_r_text(touch.profit / (unit * volume * Decimal(size)))} of the half)"
+        detail.append(profit)
+    if detail:
+        lines.append(" · ".join(detail))
+    return planned, "\n".join(lines)
+
+
+def _modify_cells(item: Mapping[str, Any], touch: Any) -> Tuple[str, str]:
+    stop = _half_stop(item, touch.half)
+    name, target = _half_target(item, touch.half)
+    planned, by_hand = [], []
+    if touch.sl != stop:
+        planned.append(f"stop {price_text(stop)}")
+        new = f"stop {price_text(touch.sl)}" if touch.sl is not None else "no stop"
+        old_r = _risk_r(item.get("direction"), item.get("entry"), stop, item.get("unit"))
+        new_r = _risk_r(item.get("direction"), item.get("entry"), touch.sl, item.get("unit"))
+        if old_r is not None and new_r is not None:
+            new += f"  (risk {_r_text(new_r - old_r)})"
+        by_hand.append(new)
+    if touch.tp != target:
+        planned.append(f"{name} {price_text(target)}")
+        by_hand.append(f"target {price_text(touch.tp)}" if touch.tp is not None else "no target")
+    if not planned:                            # el programa informó un cambio que ya volvió a lo planeado
+        planned, by_hand = [f"stop {price_text(stop)}"], [f"stop {price_text(touch.sl)} · target {price_text(touch.tp)}"]
+    return "\n".join(p + "   →" for p in planned), "\n".join(by_hand)
+
+
+def manual_card(item: Mapping[str, Any], n: int, total: int) -> RenderableType:
+    """La tarjeta de una operación tocada a mano (§6.2): qué estaba planeado y qué se hizo, por mitad, con la hora;
+    arriba el activo, la dirección, el análisis y, del análisis, el bias, el edge y la hora del guardado (INV-4)."""
+    bias = item.get("market_bias") or "?"
+    edge = item.get("calc_edge")
+    edge_text = signed(Decimal(edge)) if edge is not None else "?"
+    head = Text.from_markup(
+        f"[bold]{escape(item.get('symbol') or '?')}[/bold]  {direction_markup(item.get('direction'))}    "
+        f"{item['trade_id'][:8]} · plan {item['plan_number']} · account {item['account']}\n"
+        f"Bias {escape(bias)} · Edge {edge_text} · analysis saved {gt_text(item.get('saved_gt'))} GT")
+    table = Table(box=None, show_header=True, header_style="dim", pad_edge=False, padding=(0, 3, 0, 0))
+    for column, wrap in (("", False), ("PLANNED", False), ("BY HAND", True), ("WHEN (GT)", False)):
+        table.add_column(column, no_wrap=not wrap, overflow="fold" if wrap else "ellipsis")
+    touches = list(item.get("touches", ()))
+    closed_by_hand = []
+    for half in ("A", "B"):
+        mine = [t for t in touches if t.half == half]
+        if not mine:
+            if half not in item.get("filled", ("A", "B")):
+                state = "not filled"
+            elif half in item.get("closed_halves", ()):
+                state = "untouched · already closed by the program"
+            else:
+                state = f"untouched · still open · stop {price_text(_half_stop(item, half))}"
+            table.add_row(f"Half {half}", "", f"[dim]{state}[/dim]", "")
+            continue
+        for i, touch in enumerate(mine):
+            planned, by_hand = (_close_cells(item, touch) if touch.action == "close" else
+                                _modify_cells(item, touch) if touch.action == "modify" else
+                                ("", f"{escape(touch.action)} by hand"))
+            if touch.action == "close" and touch.profit is not None:
+                closed_by_hand.append(touch.profit)
+            table.add_row(f"Half {half}" if i == 0 else "", planned, by_hand, f"[dim]{gt_text(touch.at_gt)}[/dim]")
+    footer = []
+    if touches and all(t.action == "modify" for t in touches) and all(
+            t.tp == _half_target(item, t.half)[1] for t in touches):
+        footer.append(Text.from_markup(f"[dim]targets unchanged: TP1 {price_text(item.get('tp_a'))} · "
+                                       f"TP2 {price_text(item.get('tp_b'))}[/dim]"))
+    if len(closed_by_hand) == 2:
+        footer.append(Text(f"Both halves closed by hand: total {signed(sum(closed_by_hand, Decimal('0')))} USD"))
+    return Panel(Group(head, Rule("WHAT CHANGED", align="left", style="dim"), table, *footer),
+                 title=f"Manual intervention · {n} of {total}", title_align="left", border_style="yellow",
+                 box=box.ROUNDED)
+
+
+def touch_summary(item: Mapping[str, Any]) -> str:
+    """Qué se tocó, en pocas palabras, para la línea de NEEDS YOU: `half A closed by hand`, `stop moved by hand`."""
+    touches = list(item.get("touches", ()))
+    closed = sorted({t.half for t in touches if t.action == "close" and t.half})
+    if closed:
+        return "both halves closed by hand" if len(closed) == 2 else f"half {closed[0]} closed by hand"
+    moved = []
+    for t in touches:
+        if t.action != "modify":
+            continue
+        if t.sl != _half_stop(item, t.half) and "stop" not in moved:
+            moved.append("stop")
+        if t.tp != _half_target(item, t.half)[1] and "target" not in moved:
+            moved.append("target")
+    if moved:
+        return f"{' and '.join(moved)} moved by hand"
+    return "touched by hand"
+
+
+def first_touch_gt(item: Mapping[str, Any]) -> datetime:
+    """Para ordenar las tarjetas como NEEDS YOU: la más vieja primero."""
+    return min((t.at_gt for t in item.get("touches", ())), default=item.get("saved_gt") or datetime.max)

@@ -1762,12 +1762,28 @@ encabezado de 1B (§6.1), 2A (§6.2) y 3B con el caso TP1 = TP2 (§6.3).
       `tests/test_manual_card_facts.py` (cierre de una mitad, stop movido en las dos, cierre de las dos, el motivo
       anotado reinicia las intervenciones, sin fila del análisis); `tests/test_order_status_on_open.py` compara ahora
       solo las claves de siempre del ítem. SUITE: `2339 passed, 3 skipped`, sin `.data/` antes ni después.
-- [ ] U5. Tarjeta de intervención manual (2A). (RF-43, INV-4; propuesta §6.2)
+- [x] U5. Tarjeta de intervención manual (2A). (RF-43, INV-4; propuesta §6.2)
       `ask_manual_intervention_reasons` muestra una tarjeta por operación (`n of N`, la más vieja primero) con lo
       planeado contra lo hecho a mano, y la lista de motivos según la acción (cierre o modificación), con "Other (write
       it)" y "Answer later". La nota es opcional. Se guarda según la decisión D4.
       Hecho cuando: tests de las dos variantes de §6.2; "Answer later" no anota nada y la alerta sigue en la próxima
       apertura; un motivo elegido la quita; SUITE en verde.
+      **Hecho 2026-12-13:** `cli/order_screens.py`: `manual_card` (título `Manual intervention · n of N`; el activo, la
+      dirección, el análisis, la cuenta y, del análisis, bias, edge y hora del guardado; bajo WHAT CHANGED una fila por
+      mitad con lo planeado → lo hecho a mano y la hora: un cierre con precio, lotes, resultado en USD y en R de la
+      mitad; un cambio de stop con `risk ±x R` (lo que arriesga el stop nuevo menos el planeado, en R del plan, con
+      signo según la dirección) y, si cambió, el objetivo; la mitad no tocada dice si sigue abierta y su stop; con las
+      dos cerradas a mano, el total), `manual_reason_choices` (cierre: "Took profit before TP1", "Cut the loss before
+      the stop", …; cambio: "Moved the stop to protect profit", "Widened the stop", "Moved the target", …; siempre
+      "Other (write it)" y "Answer later"), `manual_reason_text` (decisión D4: `"<motivo> — <nota>"` en `reason`, sin
+      esquema nuevo), `touch_summary` (la línea de NEEDS YOU del panel dice ahora "half A closed by hand" o "stop moved
+      by hand", como el diagrama de §6.1) y `first_touch_gt`. `cli/main.py`: `ask_manual_intervention_reasons` muestra
+      las tarjetas la más vieja primero; "Answer later", u "Other" vacío, no anota nada y la tarjeta vuelve en la
+      próxima apertura (RF-43: obligatorio, nunca bloquea); la nota es opcional. `record_manual_reason` sin cambios.
+      Tests: 11 nuevos en `tests/test_manual_card.py` (las dos variantes con los números de §6.2, las dos mitades
+      cerradas, la lista por acción, el texto guardado, "Answer later" y un motivo elegido contra el mundo de prueba,
+      "Other", el orden de las tarjetas y la línea de NEEDS YOU); `tests/test_order_status_on_open.py` actualizado a la
+      lista de motivos. SUITE: `2350 passed, 3 skipped`, sin `.data/` antes ni después.
 - [ ] U6. Datos y escenarios del plan de orden. (RF-8, RF-9, RF-10, RF-15)
       `PlanOutcome` gana, como campos, la edad del estado de MetaTrader, el spread y su tope, los topes de exposición y
       de pérdida (hoy van en `caps` y en `detail`), y `market_bias` y `calc_edge`. Una función pura, de presentación,

@@ -268,10 +268,13 @@ def test_the_operator_is_asked_on_open(cli_check, monkeypatch, answer, recorded)
     monkeypatch.setattr("tools.execution_engine.record_manual_reason", record)
     with patch("InquirerPy.inquirer.select") as select, patch("InquirerPy.inquirer.text") as text, \
             patch("builtins.input", return_value=""):
-        select.return_value.execute.return_value = "now"
+        select.return_value.execute.side_effect = ["now", "Other (write it)"]       # U5: la tarjeta y su lista
         text.return_value.execute.return_value = answer
         cli.show_order_status_on_open()
-    record.assert_called_once_with(item, answer)
+    if recorded:
+        record.assert_called_once_with(item, answer)
+    else:                                                                        # vacío = contestar después
+        record.assert_not_called()
 
 
 def test_answer_later_records_nothing(cli_check, monkeypatch, capsys):
