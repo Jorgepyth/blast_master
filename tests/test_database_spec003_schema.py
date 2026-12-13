@@ -21,6 +21,7 @@ ORDER_PLAN_COLUMNS = {
     "id", "plan_number", "trade_id", "account_key", "kind", "mode", "created_at", "anchor_at", "saved_at", "symbol",
     "direction", "entry_ref", "stop", "tp_a", "tp_b", "unit", "volume_total", "volume_half", "balance_used",
     "risk_pct", "commission_per_lot", "spread_at_calc", "reason", "caps_snapshot", "shadow_limit_entry",
+    "detail", "validation_price", "invalidation_price",
 }
 SPEC003_TABLES = ("order_plan", "order_event", "shadow_signal")
 SAVED = datetime(2026, 11, 2, 6, 45, 21)

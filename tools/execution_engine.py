@@ -282,10 +282,47 @@ class PlanOutcome:
     shadow_limit_entry: Optional[Decimal] = None
     anchor_utc: Optional[datetime] = None
     caps: Dict[str, Any] = field(default_factory=dict)
+    # Los niveles del análisis que este cálculo juzgó: se guardan en `order_plan` junto con el detalle del motivo, para
+    # poder ver después por qué un plan no salió aunque el análisis se corrija.
+    validation_price: Optional[Decimal] = None
+    invalidation_price: Optional[Decimal] = None
 
     def fail(self, reason: Optional[str], detail: str = "") -> None:
         if reason is not None and self.reason is None:
             self.reason, self.detail = reason, detail
+
+
+@dataclass(frozen=True)
+class LiveMark:
+    """El precio vivo de un activo, tal como lo informó MetaTrader en su último estado."""
+    symbol: str                   # el de MetaTrader
+    price: Decimal                # el precio de venta (bid): es el de las velas del banco, así que cuadra con ellas
+    at_gt: datetime               # cuándo escribió el programa ese estado, en Guatemala y sin zona
+
+
+def read_live_mark_price(asset: str, *, channel: Optional[Channel], symbol_map: Mapping[str, str], now_utc: datetime,
+                         max_age_s: int, max_skew_s: int) -> Tuple[Optional[LiveMark], str]:
+    """`(LiveMark, "")` con el precio vivo de `asset`, o `(None, motivo)` si no hay uno confiable. Sirve de Mark Price al
+    guardar un análisis: solo lee el estado del programa automático (nunca escribe ni envía), y nunca levanta. Un
+    estado más viejo que `max_age_s` (o del futuro más allá de `max_skew_s`) no sirve: el precio ya no es el de ahora."""
+    if channel is None:
+        return None, "the channel with MetaTrader is not configured"
+    symbol = symbol_map.get(asset)
+    if symbol is None:
+        return None, f"{asset} has no MetaTrader symbol"
+    try:
+        status = channel.read_status()
+    except ChannelFileError as e:
+        return None, f"status file unusable: {e}"
+    if status is None or status.written_utc is None:
+        return None, "the program has not written a status yet"
+    age = status.age_seconds(now_utc)
+    if age > max_age_s or age < -max_skew_s:
+        return None, f"MetaTrader data is {age:.0f} s old (limit {max_age_s} s)"
+    reported = status.symbols.get(symbol)
+    if reported is None or reported.bid is None or reported.bid <= 0:
+        return None, f"no price for {symbol} in the status"
+    return LiveMark(symbol=symbol, price=reported.bid, at_gt=utc_to_gt(status.written_utc)), ""
 
 
 def _spec_for(asset: str) -> Mapping[str, Any]:
@@ -337,7 +374,8 @@ def _calculate(ctx: EngineContext, status: AccountStatus, symbol: str, analysis:
     out.spread, out.balance = reported.spread, status.balance
     check = order_plan.check_direction_and_levels(analysis.market_bias, analysis.validation_price,
                                                   analysis.invalidation_price, out.entry)
-    out.fail(check.reason)
+    out.fail(check.reason, f"entry {out.entry}, validation {analysis.validation_price}, "
+                           f"invalidation {analysis.invalidation_price}")
     if check.reason is not None:
         return
     targets = order_plan.compute_targets(out.direction, out.entry, analysis.validation_price,
@@ -413,7 +451,9 @@ def _ask_the_program(ctx: EngineContext, status: AccountStatus, symbol: str, ana
         out.fail(rules.REASON_TOUCH_UNKNOWN, f"the program did not answer: {e}")
         return
     out.fail(rules.level_touch_reason(out.direction, analysis.validation_price, analysis.invalidation_price,
-                                      out.anchor_utc, now, candles, is_open=is_open))
+                                      out.anchor_utc, now, candles, is_open=is_open),
+             f"from anchor {out.anchor_utc:%Y-%m-%d %H:%M}Z to {now:%H:%M}Z: validation "
+             f"{analysis.validation_price}, invalidation {analysis.invalidation_price}")
     if out.reason is not None:
         return
     rows = fresh_rows(ctx)
@@ -440,7 +480,8 @@ def _ask_the_program(ctx: EngineContext, status: AccountStatus, symbol: str, ana
 def compute_plan(analysis: SavedAnalysis, ctx: EngineContext, *, mode: str) -> PlanOutcome:
     """El plan con todas las reglas, sin guardarlo."""
     now = ctx.clock()
-    out = PlanOutcome(mode=mode)
+    out = PlanOutcome(mode=mode, validation_price=analysis.validation_price,
+                      invalidation_price=analysis.invalidation_price)
     out.anchor_utc = gt_to_utc(analysis_anchor(analysis.analysis_start_time, analysis.created_at,
                                                analysis.is_backdated))
     out.fail(rules.eligibility_reason(account_key=ctx.account_key, db_filename=ctx.db_filename,
@@ -482,7 +523,8 @@ def save_plan(outcome: PlanOutcome, analysis: SavedAnalysis, ctx: EngineContext,
         tp_a=outcome.tp_a, tp_b=outcome.tp_b, unit=outcome.unit, volume_total=outcome.volume_total,
         volume_half=outcome.volume_half, balance_used=outcome.balance, risk_pct=ctx.cfg.risk_pct,
         commission_per_lot=ctx.cfg.commission_per_lot.get(outcome.symbol or ""), spread_at_calc=outcome.spread,
-        reason=outcome.reason,
+        reason=outcome.reason, detail=outcome.detail or None,
+        validation_price=outcome.validation_price, invalidation_price=outcome.invalidation_price,
         caps_snapshot=json.dumps(outcome.caps, sort_keys=True), shadow_limit_entry=outcome.shadow_limit_entry)
     outcome.plan_number = plan.plan_number
     return outcome

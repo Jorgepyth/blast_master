@@ -209,3 +209,20 @@ def test_a_plan_reviewed_twice_counts_once(run, plan_saved):
     again = run("review-plan", "1000001", "--matches")
     assert again.exit_code == 0 and "already reviewed: it is not counted again" in again.output
     assert reviews(plan_saved) == [(1000001, True, None)]
+
+
+def test_plans_shows_the_reason_the_detail_and_the_levels(run, world):  # noqa: F811
+    ctx, ea = world(mode="auto")
+    ea.write_status(US500__ask="7688.00")                                  # spread 2.00, tope 1.0
+    plan_on_save(ANALYSIS, ctx)
+    result = run("plans", ctx=ctx)
+    text = flat(result)
+    assert result.exit_code == 0 and "1000001" in text and "US500 sell" in text and "spread_too_wide" in text
+    assert "spread 2" in text and "validation 7640, invalidation 7726, entry 7686" in text
+
+
+def test_plans_rejected_leaves_out_the_valid_suggest_plans(run, world):  # noqa: F811
+    ctx, _ = world()
+    plan_on_save(ANALYSIS, ctx)                                            # suggest_mode: un plan válido que no se envía
+    assert "suggest_mode" in flat(run("plans", ctx=ctx))
+    assert flat(run("plans", "--rejected", ctx=ctx)) == "No plans."

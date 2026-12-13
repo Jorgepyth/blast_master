@@ -1621,6 +1621,47 @@ def orders_stage():
     console.print(orders_stage_text())
 
 
+def orders_plans_text(ctx, last=20, rejected_only=False):
+    """Los últimos planes de la cuenta activa (más nuevo primero), cada uno con su motivo, el detalle con el que falló la
+    regla y los niveles que el plan vio. `rejected_only` deja solo los que no salieron por una regla (sin los
+    `suggest_mode`, que son planes válidos que el modo no envía). Solo lee."""
+    from rich.markup import escape
+    from tools.database import OrderPlan
+    query = ctx.session.query(OrderPlan)
+    if rejected_only:
+        query = query.filter(OrderPlan.reason.isnot(None), OrderPlan.reason != "suggest_mode")
+    plans = query.order_by(OrderPlan.id.desc()).limit(last).all()
+    if not plans:
+        return "No plans."
+    lines = []
+    for p in plans:
+        head = (f"{p.plan_number}  {p.saved_at:%Y-%m-%d %H:%M}  {p.symbol or '-'} {p.direction or '-'}  "
+                f"[bold]{p.reason or 'ok'}[/bold]")
+        parts = []
+        if p.detail:
+            parts.append(escape(p.detail))
+        if p.validation_price is not None or p.invalidation_price is not None:
+            levels = f"levels: validation {_level_text(p.validation_price)}, invalidation {_level_text(p.invalidation_price)}"
+            if p.entry_ref is not None:
+                levels += f", entry {_level_text(p.entry_ref)}"
+            parts.append(levels)
+        lines.append(head + ("\n    [dim]" + "\n    ".join(parts) + "[/dim]" if parts else ""))
+    return "\n".join(lines)
+
+
+def _level_text(value):
+    return "-" if value is None else f"{float(value):g}"
+
+
+@orders.command("plans")
+@click.option("--last", default=20, show_default=True, type=int, help="How many plans to show (newest first).")
+@click.option("--rejected", "rejected_only", is_flag=True,
+              help="Only plans that did not go out because of a rule (not the valid ones of suggest mode).")
+def orders_plans(last, rejected_only):
+    """Recent plans with the reason and the detail of why a rule stopped them (read only)."""
+    console.print(orders_plans_text(_orders_context(), last=last, rejected_only=rejected_only))
+
+
 def flow_judge_automatic_operation():
     """Spec 003 (T50, RF-47): la lección y las emociones de una operación automática, sobre su propia fila
     `demo_auto`. Sin gates de entrada y sin crear filas; todo es opcional."""
@@ -3175,6 +3216,31 @@ def _dir_icon(d):
 def _str_icon(s):
     return "●●●" if s == "Strong" else "●●○" if s == "Mid" else "●○○"
 
+def capture_live_mark_price(asset, now_utc=None):
+    """Spec 003 (T76f): el Mark Price de un análisis nuevo es el precio vivo de MetaTrader al guardar (el de venta, que es
+    el de las velas del banco), con la hora de ese estado como `mark_price_time`. Devuelve `(precio, hora)` o `None` si
+    no hay un precio reciente (canal sin configurar, programa apagado, estado viejo, activo sin símbolo): en ese caso
+    avisa y el análisis se guarda sin Mark Price, que ya era opcional. Solo lee; nunca levanta ni frena el guardado."""
+    reason = ""
+    try:
+        import config.auto_resolution as ar_cfg
+        import tools.execution_engine as engine
+        from config.execution import BROKER_ACCOUNT, CONFIG
+        from tools.execution_channel import FileChannel
+        channel = FileChannel.for_account(BROKER_ACCOUNT) if BROKER_ACCOUNT.channel_enabled else None
+        mark, reason = engine.read_live_mark_price(
+            asset, channel=channel, symbol_map=ar_cfg.MT5_SYMBOL_MAP,
+            now_utc=now_utc or datetime.datetime.now(datetime.timezone.utc), max_age_s=CONFIG.data_max_age_s,
+            max_skew_s=CONFIG.clock_skew_max_s or 5)
+    except Exception as exc:  # noqa: BLE001 -- el Mark Price nunca impide guardar un análisis
+        mark, reason = None, str(exc)
+    if mark is None:
+        console.print(f"[warning]Mark Price not taken from MetaTrader ({reason}). The analysis is saved without it; "
+                      "it can be added later from the repair menu.[/warning]")
+        return None
+    return Decimal(mark.price), mark.at_gt
+
+
 def warn_if_mark_price_off(asset, mark_price, mark_price_time):
     """RF-3: después de guardar un análisis, una línea si el Mark Price no cae en su vela del banco. Es solo un aviso:
     si el chequeo no se puede hacer o falla, no muestra nada y el análisis ya quedó guardado."""
@@ -3590,9 +3656,6 @@ def flow_new_analysis(backdated_timestamp=None, cloned_state: dict = None, start
     # en un clon [1], la hora de la elección (RF-13c); si no, se fija la primera vez que se confirma la fuerza de P0
     # (RF-13) y no cambia con los reinicios del wizard ni si se vuelve a editar P0.
     analysis_start_time = backdated_timestamp or started_at
-    # RF-13d: cuándo se tipeó el Mark Price. Sobrevive a los reinicios; si el operador vuelve atrás y lo tipea de
-    # nuevo, cuenta la última vez.
-    typed_at = {}
         
     while True:
         try:
@@ -3712,11 +3775,12 @@ def flow_new_analysis(backdated_timestamp=None, cloned_state: dict = None, start
             )).execute())
 
             def prompt_mark_price():
-                value = bind_pause(inquirer.text(message="Mark Price (Asset price at analysis completion) [Optional] >", style=INQUIRER_STYLE)).execute()
-                typed_at["mark_price"] = _now_gt()
-                return value
+                return bind_pause(inquirer.text(message="Mark Price (Asset price at analysis completion) [Optional] >", style=INQUIRER_STYLE)).execute()
 
-            mark_price_raw = session.prompt("mark_price_raw", prompt_mark_price)
+            # T76f: un análisis nuevo toma el Mark Price del precio vivo de MetaTrader al guardar; solo un retroactivo
+            # (o un clon con hora tipeada) lo tipea, porque no hay precio vivo del pasado.
+            if backdated_timestamp is not None:
+                mark_price_raw = session.prompt("mark_price_raw", prompt_mark_price)
 
             evp_raw = session.prompt("evp_raw", lambda: bind_pause(inquirer.text(message="Edge Validation Price (Target Convergence) [Optional] >", style=INQUIRER_STYLE)).execute())
             si_raw = session.prompt("si_raw", lambda: bind_pause(inquirer.text(message="Structural Invalidation Price (Nullification Threshold) [Optional] >", style=INQUIRER_STYLE)).execute())
@@ -3936,7 +4000,8 @@ def flow_new_analysis(backdated_timestamp=None, cloned_state: dict = None, start
                     meta_text.append(f"  {edge_desc}\n", style="italic white")
                 meta_text.append(f"Efficiency Timeframe: ", style="dim")
                 meta_text.append(f"{efficiency_timeframe}\n", style="white")
-                mark_price_display = session.state.get("mark_price_raw", "")
+                mark_price_display = (session.state.get("mark_price_raw", "") if backdated_timestamp is not None
+                                      else "auto (MetaTrader, at save)")
                 meta_text.append(f"Mark Price: ", style="dim")
                 meta_text.append(f"{mark_price_display if mark_price_display else 'N/A'}\n", style="white")
 
@@ -4014,15 +4079,22 @@ def flow_new_analysis(backdated_timestamp=None, cloned_state: dict = None, start
                                 console.print("[bold red]Invalid decimal input for price metrics. Setting to None.[/bold red]")
                                 new_record.edge_validation_price = None
                                 new_record.structural_invalidation = None
-                            try:
-                                new_record.mark_price = Decimal(str(mark_price_val)) if mark_price_val.strip() else None
-                            except Exception:
-                                console.print("[bold red]Invalid decimal input for Mark Price. Setting to None.[/bold red]")
-                                new_record.mark_price = None
-                            # RF-13d: en un retroactivo o un clon [2], la hora tipeada del análisis. RF-13e: `saved_at`
-                            # es siempre la hora real, también en un retroactivo (N33).
-                            if new_record.mark_price is not None:
-                                new_record.mark_price_time = backdated_timestamp or typed_at.get("mark_price")
+                            if backdated_timestamp is None:
+                                # T76f: el precio vivo de MetaTrader al guardar, con la hora de ese estado. Si no hay uno
+                                # reciente, el análisis se guarda sin Mark Price (ya era opcional) y se avisa.
+                                live_mark = capture_live_mark_price(asset)
+                                if live_mark is not None:
+                                    new_record.mark_price, new_record.mark_price_time = live_mark
+                            else:
+                                try:
+                                    new_record.mark_price = Decimal(str(mark_price_val)) if mark_price_val.strip() else None
+                                except Exception:
+                                    console.print("[bold red]Invalid decimal input for Mark Price. Setting to None.[/bold red]")
+                                    new_record.mark_price = None
+                                # RF-13d: en un retroactivo o un clon [2], la hora tipeada del análisis. RF-13e:
+                                # `saved_at` es siempre la hora real, también en un retroactivo (N33).
+                                if new_record.mark_price is not None:
+                                    new_record.mark_price_time = backdated_timestamp
                             new_record.saved_at = _now_gt()
                             saved_mark_price = (new_record.mark_price, new_record.mark_price_time)
                             if backdated_timestamp:

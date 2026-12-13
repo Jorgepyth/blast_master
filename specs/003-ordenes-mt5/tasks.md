@@ -53,7 +53,7 @@
     (`claude/spec-003-t76-continuation-fe1f7f`), el commit `8147f73` (T76e y T76f, de
     `claude/blast-master-confidence-intervals-5d552a`) y la rama del rediseño de pantallas
     (`claude/spec003-trading-output-63e4e4`, sección O). `main` avanzó por fast-forward hasta el resultado.
-- **Hecho:** T1 a T76d y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
+- **Hecho:** T1 a T76f y T32b, T37b, T45b, cada una con su registro "Hecho" abajo, y las correcciones R1 a R6 de la
   revisión externa del 2026-11-01 (sección K2). **Etapa 0 completa el 2026-11-04** (`SPREAD_MAX_PRICE` agregado al `.env` con la aprobación del usuario; `stage0_missing` no encuentra nada). **Sigue:** T76 (las 10 pruebas de la Etapa 2 en la demo, la última tarea); de T76 en adelante son
   🖐 (MetaTrader abierto y el usuario presente).
 - **Balance de la demo: 20,000 USD (decisión del usuario del 2026-11-05).** Con el 1% y dos mitades de al menos el lote mínimo, la demo de 1,700 dejaba sin orden casi todo el oro: el tamaño mínimo arriesga una mediana de 79 USD en XAUUSD, 61 en USTEC, 28 en BTCUSD y 8 en US500 (90 análisis con dirección desde mayo). Con 20,000 entran los 90; con 5,000, 37 (5 de 49 de oro). Los criterios de la validación están en unidades de riesgo y porcentajes, así que no dependen del balance. Cómo operar una cuenta real más chica (más riesgo, una sola posición u operar solo lo que cabe) es de la spec de la cuenta real (D24). Cambia `DEMO_ACCOUNT_LOGIN` si la demo es una cuenta nueva.
@@ -1532,6 +1532,36 @@ Se valida en el probador de estrategias, que simula. Ninguna de estas tareas col
       position with magic 310290000511 (plan 999000051 of the same analysis)`; una sola operación de dos mitades (saldo
       final 20,010.78: estas órdenes tienen el objetivo de A lejos y se cierran al terminar la prueba, como en T63).
       SUITE: `2236 passed, 3 skipped, 511 warnings in 118.10s`; `.data/` no existe antes ni después.
+- [x] T76e. Un plan sin orden guarda por qué: el detalle de la regla y los niveles que vio, y `orders plans` los muestra. (RF-1, RF-49, NFR-1)
+      `order_plan` solo guardaba el código del motivo. Ahora guarda también `detail` (lo que midió la regla: "spread 0.2,
+      limit 0.14", "entry 7377.1, validation 7440, invalidation 7294", "from anchor ... to ...: validation ...,
+      invalidation ...", la edad del estado) y `validation_price` e `invalidation_price`, los niveles que el plan juzgó:
+      el análisis se puede corregir después (en `58f2092b` el registro cambió 5 horas más tarde) y sin esto no se sabe
+      qué vio el plan. Tres columnas aditivas, por el shim de `init_db` (los triggers de solo-inserción no se tocan);
+      los planes anteriores las tienen nulas. `python cli/main.py orders plans [--last N] [--rejected]` los lista, solo
+      lectura; `--rejected` deja fuera los `suggest_mode`, que son planes válidos.
+      Hecho cuando: cada motivo con detalle (spread, niveles que se contradicen, nivel ya tocado, estado viejo) lo deja
+      en la fila, los planes que salen y los Choppy guardan los niveles, y el `ALTER TABLE` real corre sobre una copia de
+      una DB real sin perder filas ni los triggers.
+      **Hecho 2026-11-29:** `tests/test_order_plan_rejection_detail.py` (7), `test_orders_commands.py` (2 nuevos).
+      El `ALTER TABLE` se probó sobre una copia de `flight_account_000_us500.db` (10 filas, `integrity_check ok`, los dos
+      triggers siguen, el UPDATE sigue bloqueado); las DBs reales no se tocaron: se migran cuando el CLI las abre.
+- [x] T76f. El Mark Price de un análisis nuevo es el precio vivo de MetaTrader al guardar; ya no se tipea. (spec 002 RF-13c, RF-13d; RF-62)
+      Antes el operador tipeaba el Mark Price a mitad del wizard. Desde ahora, al guardar un análisis que no es
+      retroactivo, `capture_live_mark_price` lee el último estado del programa automático (solo lectura, el mismo
+      canal) y toma el **precio de venta (bid)**, que es el de las velas del banco; `mark_price_time` es la hora de ese
+      estado, no la de un tipeo. El estado tiene que ser reciente (`DATA_MAX_AGE_S`, 60 s): si no lo es, o no hay canal,
+      programa, símbolo o precio, el análisis se guarda sin Mark Price (ya era opcional), se avisa por qué y se puede
+      agregar después desde el menú de reparación. Un retroactivo, o un clon con hora tipeada, sigue tipeándolo: no hay
+      precio vivo del pasado. El Mark Price no entra en ninguna regla del envío (el plan usa el precio vivo y los niveles
+      del análisis): esto no cambia ninguna regla ni cifra del pre-registro.
+      Hecho cuando: un análisis nuevo guarda el bid del estado con la hora del estado y no pregunta el Mark Price; con el
+      estado viejo, sin canal o sin símbolo se guarda sin él y avisa; un retroactivo sigue tipeándolo; ningún test lee el
+      canal real del `.env`.
+      **Hecho 2026-11-29:** `read_live_mark_price` en `tools/execution_engine.py`, `capture_live_mark_price` en
+      `cli/main.py`. `tests/test_live_mark_price.py` (11); `tests/test_analysis_times.py` y `test_auto_export.py`
+      adaptados (un texto menos en el wizard); `tests/conftest.py` deja la cuenta del broker sin canal en todos los
+      tests. SUITE: `2257 passed, 3 skipped`; `.data/` no existe antes ni después.
 - [ ] T76. 🖐 Las 10 pruebas a propósito de la Etapa 2, en la cuenta demo y con el usuario presente (RF-59; criterios
       de finalización de la spec): apagado de emergencia, reinicio de MetaTrader con una operación abierta, orden
       duplicada, rechazo del broker, mitad sola, `breakeven_missed`, posición ajena en la cuenta, cambio de cuenta en

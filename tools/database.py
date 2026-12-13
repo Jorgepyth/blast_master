@@ -333,6 +333,12 @@ class OrderPlan(Base):
     reason: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     caps_snapshot: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     shadow_limit_entry: Mapped[Optional[float]] = mapped_column(Numeric, nullable=True)
+    # Cuando hay `reason`, el detalle con el que falló la regla ("spread 0.2, limit 0.14") y los niveles del análisis
+    # que el plan vio al calcular. Los niveles se pueden corregir después en el análisis (`updated_at`); aquí queda lo
+    # que el plan juzgó. Los planes anteriores a esta columna los tienen nulos (se agregan por el shim de `init_db`).
+    detail: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    validation_price: Mapped[Optional[float]] = mapped_column(Numeric, nullable=True)
+    invalidation_price: Mapped[Optional[float]] = mapped_column(Numeric, nullable=True)
 
 
 class OrderEvent(Base):
@@ -512,6 +518,17 @@ def init_db(db_url: str = "sqlite:///.data/flight_account_001_xauusd.db", *, mig
                 conn.execute(text("ALTER TABLE tactical_audit ADD COLUMN origin VARCHAR NOT NULL DEFAULT 'manual'"))
             if 'order_plan_number' not in columns:
                 conn.execute(text("ALTER TABLE tactical_audit ADD COLUMN order_plan_number INTEGER"))
+
+        # Migrate OrderPlan table (spec 003): el detalle del rechazo y los niveles que vio el plan. Solo agrega columnas;
+        # los triggers de solo-inserción (UPDATE/DELETE) no se tocan, y el guard de `execution_schema_pending` ya
+        # garantizó que la tabla existe si la DB es un diario.
+        if "order_plan" in inspector.get_table_names():
+            columns = [col['name'] for col in inspector.get_columns('order_plan')]
+            if 'detail' not in columns:
+                conn.execute(text("ALTER TABLE order_plan ADD COLUMN detail TEXT"))
+            for _lv_col in ('validation_price', 'invalidation_price'):
+                if _lv_col not in columns:
+                    conn.execute(text(f"ALTER TABLE order_plan ADD COLUMN {_lv_col} NUMERIC"))
 
         # Migrate EfficiencyAudit table
         if "efficiency_audit" in inspector.get_table_names():

@@ -10,6 +10,7 @@ MAE/MFE y `could_hit_tp` sobre estos mismos wizards.
 - **`flow_new_analysis`**: baseline §2.1. Ver T7.
 """
 import datetime
+from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -387,9 +388,10 @@ def test_new_analysis_saves_optional_prices_as_decimal(
 
     mock_text_prompt = MagicMock()
     mock_text.return_value = mock_text_prompt
-    mock_text_prompt.execute.side_effect = ["1930.25", "1950.50", "1900.00"]  # mark_price, evp, si, en ese orden
+    mock_text_prompt.execute.side_effect = ["1950.50", "1900.00"]  # evp, si, en ese orden: el Mark Price ya no se tipea (T76f)
 
-    with patch("builtins.input", return_value=""):
+    with patch("builtins.input", return_value=""), \
+            patch("cli.main.capture_live_mark_price", return_value=(Decimal("1930.25"), datetime.datetime(2026, 11, 2, 6, 45))):
         flow_new_analysis()
 
     with Session(in_memory_db) as session:

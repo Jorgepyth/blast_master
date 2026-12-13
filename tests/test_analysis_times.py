@@ -2,17 +2,20 @@
 Las horas del análisis en `flow_new_analysis` (spec 002):
 - T37: `analysis_start_time` al confirmar P0 por primera vez, sin cambiar con `RestartFlowException`; la hora tipeada
   en un retroactivo y en un clon [2] (RF-13b gana); la hora de elección en un clon [1] (RF-13, RF-13b, RF-13c).
-- T38: `mark_price_time`, la hora en que se tipea el Mark Price (la hora tipeada del análisis en un retroactivo), y
-  `saved_at`, la hora real de "Confirm & Save", también en un retroactivo (RF-13d, RF-13e, N33).
+- T38: `mark_price_time` y `saved_at`, la hora real de "Confirm & Save", también en un retroactivo (RF-13d, RF-13e,
+  N33). Desde T76f (spec 003) el Mark Price de un análisis nuevo ya no se tipea: es el precio vivo de MetaTrader al
+  guardar y su hora es la de ese estado; solo un retroactivo (o un clon con hora tipeada) lo tipea, con la hora tipeada
+  del análisis.
 - T39: después de guardar, una línea de aviso si el Mark Price no cae en su vela; nunca bloquea el guardado (RF-3).
 
 El reloj es falso (`cli.main._now_gt`): devuelve `at(n)`, donde n es la cantidad de `inquirer.select` e
 `inquirer.text` ya respondidos. Así el test sabe en qué punto del wizard se tomó cada hora: `at(3)` es justo después
 de asset, P0 Direction y P0 Strength; `at(16)`, después de los 15 selects que van antes del Mark Price y del Mark
-Price mismo; `at(21)`, después de los 18 selects hasta "save" y los 3 textos.
+Price mismo; `at(20)`, después de los 18 selects hasta "save" y los 2 textos (en un retroactivo, `at(21)`: 3 textos).
 Mismo manejo del wizard que tests/test_wizard_safety_net.py (T7).
 """
 import datetime
+from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
@@ -160,18 +163,25 @@ def test_a_discarded_analysis_saves_nothing(db, clock):
 
 # --- T38: mark_price_time y saved_at ----------------------------------------------------
 
-def test_mark_price_time_is_when_it_is_typed_and_saved_at_is_confirm_and_save(db, clock):
-    record = _run(db, _selects(), texts=("4568.12", "4584", "4520"))
+LIVE = (Decimal("4568.12"), datetime.datetime(2026, 10, 2, 9, 19, 40))
+
+
+def test_a_new_analysis_takes_the_live_metatrader_price_and_saved_at_is_confirm_and_save(db, clock, monkeypatch):
+    asked = []
+    monkeypatch.setattr(cli_main, "capture_live_mark_price", lambda asset, now_utc=None: asked.append(asset) or LIVE)
+    record = _run(db, _selects(), texts=("4584", "4520"))                  # el Mark Price ya no se tipea (T76f)
+    assert asked == ["XAU/USD"]
     assert float(record.mark_price) == 4568.12
-    assert record.mark_price_time == at(16)
-    assert record.saved_at == at(21)
+    assert record.mark_price_time == LIVE[1]                               # la hora del estado de MetaTrader
+    assert record.saved_at == at(20)
+    assert (float(record.edge_validation_price), float(record.structural_invalidation)) == (4584, 4520)
     assert record.created_at != record.saved_at  # created_at sigue con el default de la DB, sin cambios
 
 
-def test_without_a_mark_price_there_is_no_mark_price_time(db, clock):
-    record = _run(db, _selects(), texts=("", "4584", "4520"))
+def test_without_a_live_price_the_analysis_is_saved_with_no_mark_price(db, clock):
+    record = _run(db, _selects(), texts=("4584", "4520"))                  # el conftest: sin precio vivo por defecto
     assert record.mark_price is None and record.mark_price_time is None
-    assert record.saved_at == at(21)
+    assert record.saved_at == at(20)
 
 
 def test_a_backdated_analysis_uses_the_typed_time_for_the_mark_price_and_the_real_time_for_saved_at(db, clock):
@@ -180,17 +190,24 @@ def test_a_backdated_analysis_uses_the_typed_time_for_the_mark_price_and_the_rea
     assert record.saved_at == at(21)  # la hora real, no la tipeada (RF-13e)
 
 
-def test_typing_the_mark_price_again_after_going_back_updates_its_time(db, clock):
+def test_a_backdated_analysis_never_asks_for_the_live_price(db, clock, monkeypatch):
+    monkeypatch.setattr(cli_main, "capture_live_mark_price",
+                        lambda *a, **k: pytest.fail("a backdated analysis has no live price"))
+    record = _run(db, _selects(), texts=("4568.12", "4584", "4520"), backdated_timestamp=TYPED)
+    assert float(record.mark_price) == 4568.12
+
+
+def test_a_backdated_analysis_that_goes_back_keeps_the_last_typed_mark_price(db, clock):
     # Edge Validation Price: el operador vuelve atrás y tipea el Mark Price de nuevo.
-    record = _run(db, _selects(), texts=("4568.12", GoBackException(), "4570.00", "4584", "4520"))
-    assert float(record.mark_price) == 4570.00
-    assert record.mark_price_time == at(17)  # 15 selects, el primer Mark Price y el segundo
+    record = _run(db, _selects(), texts=("4568.12", GoBackException(), "4570.00", "4584", "4520"),
+                  backdated_timestamp=TYPED)
+    assert float(record.mark_price) == 4570.00 and record.mark_price_time == TYPED
 
 
 # --- T39: aviso del Mark Price -------------------------------------------------------------
 
 WARNING = "Warning: Mark Price"
-ALL_PROMPTS = 22  # 19 selects (el último, "feed a Tactical Audit now?") y 3 textos: el wizard llegó al final
+ALL_PROMPTS = 21  # 19 selects (el último, "feed a Tactical Audit now?") y 2 textos: el wizard llegó al final
 
 
 def _saved_and_finished(out):
@@ -221,10 +238,20 @@ def _xau_selects():
     return selects
 
 
+@pytest.fixture
+def live(monkeypatch):
+    """El precio vivo de MetaTrader al guardar, a las 09:16 (la vela donde se comprueba), como lo devolvería el canal."""
+    def use(price):
+        monkeypatch.setattr(cli_main, "capture_live_mark_price",
+                            lambda asset, now_utc=None: (Decimal(price), at(16)))
+    return use
+
+
 @pytest.mark.parametrize("mark_price, warned", [("4568.12", False), ("4600", True)])
-def test_the_mark_price_is_checked_against_its_candle_after_saving(db, clock, bank, capsys, mark_price, warned):
+def test_the_mark_price_is_checked_against_its_candle_after_saving(db, clock, bank, capsys, live, mark_price, warned):
     _bank(bank)
-    record = _run(db, _xau_selects(), texts=(mark_price, "4584", "4520"))
+    live(mark_price)
+    record = _run(db, _xau_selects(), texts=("4584", "4520"))
     out = capsys.readouterr().out
     assert record.mark_price_time == at(16)  # se guardó en los dos casos
     _saved_and_finished(out)
@@ -233,25 +260,28 @@ def test_the_mark_price_is_checked_against_its_candle_after_saving(db, clock, ba
         assert "Warning: Mark Price 4600 is outside its 1M candle at 2026-10-02 09:16 by 30.00" in out
 
 
-def test_without_a_bank_there_is_no_warning_and_the_analysis_is_saved(db, clock, bank, capsys):
-    record = _run(db, _xau_selects(), texts=("4600", "4584", "4520"))
+def test_without_a_bank_there_is_no_warning_and_the_analysis_is_saved(db, clock, bank, capsys, live):
+    live("4600")
+    record = _run(db, _xau_selects(), texts=("4584", "4520"))
     out = capsys.readouterr().out
     assert float(record.mark_price) == 4600 and WARNING not in out
     _saved_and_finished(out)
 
 
-def test_an_unverified_clock_gives_no_warning(db, clock, bank, capsys):
+def test_an_unverified_clock_gives_no_warning(db, clock, bank, capsys, live):
     _bank(bank, clock="clock_unverified")
-    _run(db, _xau_selects(), texts=("4600", "4584", "4520"))
+    live("4600")
+    _run(db, _xau_selects(), texts=("4584", "4520"))
     assert WARNING not in capsys.readouterr().out
 
 
-def test_a_failing_check_never_blocks_the_save(db, clock, bank, capsys, monkeypatch):
+def test_a_failing_check_never_blocks_the_save(db, clock, bank, capsys, monkeypatch, live):
     def broken(*args, **kwargs):
         raise ValueError("corrupted CSV")
 
+    live("4600")
     monkeypatch.setattr(tools.auto_resolution, "check_saved_mark_price", broken)
-    record = _run(db, _xau_selects(), texts=("4600", "4584", "4520"))
+    record = _run(db, _xau_selects(), texts=("4584", "4520"))
     out = capsys.readouterr().out
     assert float(record.mark_price) == 4600 and WARNING not in out
     _saved_and_finished(out)

@@ -139,6 +139,16 @@ Modelo de datos real: 7 tablas (`unified_department`, `analysis_layer`, `efficie
     la retención de `_incoming` en 3 corridas por símbolo (N47).
   - **Spec 003 (órdenes en la cuenta demo): en curso.** El estado está en `specs/003-ordenes-mt5/tasks.md`; la regla
     del broker, en la sección "Acceso a APIs de broker" de abajo.
+    - **El Mark Price ya no se tipea (2026-11-29, T76f).** En un análisis nuevo es el precio de venta (bid) vivo de
+      MetaTrader al guardar, leído del último estado del programa automático (solo lectura); `mark_price_time` es la
+      hora de ese estado. Sin canal, sin programa o con un estado de más de 60 s, el análisis se guarda sin Mark Price y
+      avisa. Un retroactivo o un clon con hora tipeada lo sigue tipeando. **El envío de órdenes nunca lo lee**: el plan
+      usa el precio vivo y los niveles del análisis. Los tests dejan la cuenta del broker sin canal
+      (`tests/conftest.py:_no_real_metatrader_channel`): ninguno lee el `.env` real.
+    - **Un plan sin orden guarda por qué (2026-11-29, T76e).** `order_plan.detail` (lo que midió la regla) y
+      `validation_price`/`invalidation_price` (los niveles que el plan juzgó, que el análisis puede cambiar después).
+      Se ven con `python cli/main.py orders plans [--rejected] [--last N]`. Columnas nuevas por el shim de `init_db`:
+      las DBs reales las reciben la primera vez que el CLI las abre; los planes anteriores las tienen nulas.
 - **3 de los 8 valores de `LifecycleState`** (`PENDING_TACTICS`, `OPEN`, `COMPLETED`) no tienen transición de escritura confirmada en el código — si necesitas usarlos, verifica primero si de verdad hay un flujo que los setea o si vas a ser el primero en escribir esa transición.
 - **Backup 3-2-1 (`tools/backup.py`): Operacional en producción**
   > **[Anotación ingresada por Antigravity — 2026-09-18]**: Esta sección y la infraestructura asociada fueron implementadas, configuradas y verificadas en producción por el agente Antigravity (no por Claude). La nota histórica de la línea 36 (`tools/backup.py no pudo usarse — requiere USB montado y credenciales Backblaze B2, ninguno configurado en este entorno`) queda **SUPERADA Y RESUELTA**.
