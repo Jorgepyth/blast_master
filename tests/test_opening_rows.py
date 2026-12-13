@@ -135,14 +135,26 @@ def test_an_alert_moves_its_row_to_needs_you(world):  # noqa: F811
 
 def test_problems_of_two_causes_are_grouped(world):  # noqa: F811
     ctx, ea = world(mode="auto")
-    for plan in (998000001, 998000002, 998000003):
+    for plan in (5000001, 5000002, 5000003):
         ea.emit("filled", plan=plan, half="A", price="1", volume="0.01")
     ea.emit("placed")                                                    # sin plan
     report = opening_check(ctx, OpeningReport())
     assert len(report.problems) == 4
     assert [(g.cause, g.count) for g in report.problem_groups] == [
-        ("plan 998… is not in account 998", 3), ("event without plan (placed)", 1)]
-    assert report.problem_groups[0].first.endswith("plan 998000001 is not in account 998")
+        ("plan 005… is not in account 005", 3), ("event without plan (placed)", 1)]
+    assert report.problem_groups[0].first.endswith("plan 5000001 is not in account 005")
+
+
+def test_the_test_plans_are_left_out_of_the_panel_but_kept_for_technical(world):  # noqa: F811
+    """U8 (D1 = convivir): los avisos de los planes de prueba 998… de T76 no entran al panel; `problems` sigue entero
+    para `orders status --technical`."""
+    ctx, ea = world(mode="auto")
+    for plan in (998000001, 998000099, 998000100):                      # el último ya está fuera del rango reservado
+        ea.emit("filled", plan=plan, half="A", price="1", volume="0.01")
+    report = opening_check(ctx, OpeningReport())
+    assert len(report.problems) == 3
+    assert report.panel_problems == [p for p in report.problems if "998000100" in p]
+    assert [(g.cause, g.count) for g in report.problem_groups] == [("plan 998… is not in account 998", 1)]
 
 
 def test_group_problems_keeps_unknown_causes_apart():

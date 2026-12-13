@@ -40,14 +40,18 @@ from decimal import Decimal
 from typing import Optional, Sequence
 
 from config.contract_specs import CONTRACT_SPECS, SYMBOL_ALIASES
-from config.execution import BROKER_ACCOUNT, CONFIG, MAGIC_BASE, BrokerAccount, ExecutionConfig, magic_for
+from config.execution import (
+    BROKER_ACCOUNT, CONFIG, MAGIC_BASE, RESERVED_TEST_PLAN_FIRST, RESERVED_TEST_PLAN_LAST, BrokerAccount,
+    ExecutionConfig, magic_for,
+)
 from tools.execution_channel import (
     EVENTS, FileChannel, Instruction, check_write_allowed, checked_expiry, instruction_fields,
 )
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-RESERVED_FIRST = 998_000_001
-RESERVED_LAST = 998_000_099
+ARCHIVE_DIR = os.path.join(ROOT_DIR, ".data", "archives")
+RESERVED_FIRST = RESERVED_TEST_PLAN_FIRST
+RESERVED_LAST = RESERVED_TEST_PLAN_LAST
 SCENARIOS = ("duplicate_order", "broker_rejection", "single_half", "breakeven_missed")
 PLAN_OF = {"duplicate_order": 998_000_001, "broker_rejection": 998_000_002, "single_half": 998_000_003,
           "breakeven_missed": 998_000_004}
@@ -336,7 +340,7 @@ def event_day(text: str) -> str:
 def cmd_cleanup(args) -> int:
     channel = channel_for()
     days = args.date or [datetime.now(timezone.utc).strftime("%Y%m%d")]
-    archive_dir = os.path.join(ROOT_DIR, ".data", "archives")
+    archive_dir = ARCHIVE_DIR
     for day in days:
         try:
             program_stopped(channel, now=datetime.now(timezone.utc))

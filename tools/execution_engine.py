@@ -1000,9 +1000,20 @@ _PLAN_NOT_IN_ACCOUNT = re.compile(r"\Aplan (\d+) is not in account (\S+)\Z")
 _LONG_NUMBER = re.compile(r"\d{5,}")
 
 
+_PLAN_IN_PROBLEM = re.compile(r"\bplan (\d+)\b")
+
+
+def is_test_plan_problem(problem: str) -> bool:
+    """Un aviso de un plan de prueba de T76 (998…, `RESERVED_TEST_PLAN_FIRST`…`LAST`): el panel no lo muestra, solo
+    `orders status --technical` (U8, D1 = convivir, decidido por el usuario el 2026-12-13)."""
+    from config.execution import RESERVED_TEST_PLAN_FIRST, RESERVED_TEST_PLAN_LAST
+    match = _PLAN_IN_PROBLEM.search(_EVENT_PREFIX.sub("", problem, count=1))
+    return match is not None and RESERVED_TEST_PLAN_FIRST <= int(match.group(1)) <= RESERVED_TEST_PLAN_LAST
+
+
 def problem_cause(problem: str) -> str:
-    """La causa de un aviso técnico, para agruparlos: `ea-…-1: plan 998000001 is not in account 998` y el del plan
-    998000002 dan los dos `plan 998… is not in account 998`."""
+    """La causa de un aviso técnico, para agruparlos: `ea-…-1: plan 5000001 is not in account 005` y el del plan
+    5000002 dan los dos `plan 005… is not in account 005`."""
     text = _EVENT_PREFIX.sub("", problem, count=1)
     match = _PLAN_NOT_IN_ACCOUNT.match(text)
     if match:
@@ -1067,8 +1078,14 @@ class OpeningReport:
         return len(self.section(SECTION_NEEDS_YOU)) + len(self.brakes) + len(self.orphan_alerts)
 
     @property
+    def panel_problems(self) -> List[str]:
+        """Los avisos técnicos que cuenta el panel: todos menos los de los planes de prueba 998… (U8)."""
+        return [p for p in self.problems if not is_test_plan_problem(p)]
+
+    @property
     def problem_groups(self) -> List[ProblemGroup]:
-        return group_problems(self.problems)
+        """Los avisos del panel, agrupados por causa. `problems` sigue entero para `--technical`."""
+        return group_problems(self.panel_problems)
 
 
 def _plan_facts(row: Mapping[str, Any], events: Sequence[Any]) -> Any:

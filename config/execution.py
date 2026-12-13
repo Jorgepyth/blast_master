@@ -31,6 +31,10 @@ DEFAULT_METAEDITOR_PATH = r"C:\Program Files\MetaTrader 5\MetaEditor64.exe"
 # Número mágico de las posiciones (plan.md §2.5). Es parte del protocolo con el programa automático, no se configura:
 # cambiarlo dejaría sin dueño a las posiciones ya abiertas.
 MAGIC_BASE = 300300000000
+# Los números de plan de las pruebas a mano de T76 en la demo (`tools/demo_t76_orders.py`): fuera del rango de cualquier
+# cuenta real [000-003] o del probador [999]. El panel de apertura no muestra sus avisos (U8, D1 = convivir).
+RESERVED_TEST_PLAN_FIRST = 998_000_001
+RESERVED_TEST_PLAN_LAST = 998_000_099
 
 
 class ExecutionConfigError(ValueError):

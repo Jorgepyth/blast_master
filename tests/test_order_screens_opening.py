@@ -81,13 +81,25 @@ def test_scenario_a_needs_you_first_oldest_first_and_technical_at_the_foot():
     assert "⚠ 3 need you ● 2 open ✕ 0 not sent ✓ 0 closed" in text
     assert "MetaTrader is offline with 2 open operations" in text
     assert before(text, "⚠ NEEDS YOU", "b4dc5caf · 1000018", "b455bc82 · 1000023", "a9bee595 · 20",
-                  "● OPEN · last known", "000 XAUUSD ▲ BUY ec3272e6 · 23", "002 BTCUSD ▼ SELL c2d5d419 · 2000020",
-                  "55 technical notices")
+                  "● OPEN · last known", "000 XAUUSD ▲ BUY ec3272e6 · 23", "002 BTCUSD ▼ SELL c2d5d419 · 2000020")
     assert "closed, no match in account history (24 h)" in text and "touched by hand → reason needed" in text
     assert "09-12 07:40" in text and "4061.75 4022.00 4101.50 / 4162.00" in text
     assert "NOT SENT" not in text and "CLOSED" not in text                 # las secciones vacías no se dibujan
-    assert "plan 998… is not in account 998 (55)" in text and cli_technical_hint() in text
-    assert "998000001" not in text                                         # el detalle, solo con --technical
+    assert "technical notice" not in text and "998" not in text           # los 55 avisos de prueba 998…: ocultos (U8)
+
+
+def test_other_notices_are_grouped_at_the_foot_and_the_test_plans_are_left_out():
+    rep = scenario_a()
+    rep.problems += [f"ea-20261212T0900{n:02d}Z-1: plan {5000000 + n} is not in account 005" for n in range(1, 3)]
+    text, _ = screen(rep)
+    assert "2 technical notices: plan 005… is not in account 005 (2)." in text and cli_technical_hint() in text
+    assert "5000001" not in text and "998" not in text                     # el detalle, solo con --technical
+
+
+def test_the_quiet_line_does_not_count_the_test_plans():
+    rep = report(rows=[], problems=["ea-x-1: plan 998000001 is not in account 998"])
+    text, drawn = screen(rep)
+    assert not drawn and "technical notice" not in text
 
 
 def cli_technical_hint():

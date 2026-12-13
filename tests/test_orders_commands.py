@@ -56,7 +56,7 @@ def test_status_technical_lists_the_codes_and_every_notice(run, world):  # noqa:
     for plan in (998000001, 998000002):
         ea.emit("filled", plan=plan, half="A", price="1", volume="0.01")
     out = flat(run("status", "--technical", ctx=ctx))
-    assert "2 technical notices: plan 998… is not in account 998 (2)" in out
+    assert "technical notice" not in out.split("Technical notices")[0]  # el panel no cuenta los planes de prueba (U8)
     assert "001 US500 4998a838 plan 1000001: order filled" in out
     assert "plan 998000001 is not in account 998" in out and "plan 998000002 is not in account 998" in out
 

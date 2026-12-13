@@ -334,7 +334,7 @@ def test_cleanup_of_a_past_day_touches_only_that_file(tmp_path):
 
 def _run_cleanup(tmp_path, monkeypatch, argv):
     monkeypatch.setattr(demo, "channel_for", lambda account=None: channel(tmp_path))
-    monkeypatch.setattr(demo, "ROOT_DIR", str(tmp_path / "root"))
+    monkeypatch.setattr(demo, "ARCHIVE_DIR", str(tmp_path / "archives"))
     return demo.main(["cleanup", *argv])
 
 
@@ -344,7 +344,7 @@ def test_cleanup_with_two_dates_keeps_every_other_line_as_in_the_backup(tmp_path
     dec04 = _events_on(tmp_path, DEC_04, [("placed", 998_000_004), ("placed", 1000013)])
     FakeEA(str(channel(tmp_path).root), clock=lambda: DEC_04, login=LOGIN).write_status()   # estado viejo
     assert _run_cleanup(tmp_path, monkeypatch, ["--date", "20261201", "--date", "20261204"]) == 0
-    archives = tmp_path / "root" / ".data" / "archives"
+    archives = tmp_path / "archives"
     for path, day in ((dec01, "20261201"), (dec04, "20261204")):
         backup, = archives.glob(f"events_{LOGIN}_{day}_pre_cleanup_*.log")
         synthetic, = archives.glob(f"events_{LOGIN}_{day}_synthetic_*.log")
@@ -360,7 +360,7 @@ def test_cleanup_refuses_while_the_program_is_running(tmp_path, monkeypatch, cap
     assert _run_cleanup(tmp_path, monkeypatch, ["--date", "20261201"]) == 1
     assert "still running" in capsys.readouterr().err
     assert _read(dec01) == before
-    assert not (tmp_path / "root").exists()
+    assert not (tmp_path / "archives").exists()
 
 
 def test_cleanup_rejects_a_malformed_date(tmp_path, monkeypatch):

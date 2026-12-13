@@ -1688,6 +1688,8 @@ encabezado de 1B (§6.1), 2A (§6.2) y 3B con el caso TP1 = TP2 (§6.3).
       **Hecho 2026-12-13 (decisiones del usuario, con la herramienta de preguntas):**
       - **D1 = archivar.** `U8` se hace, con el candado del canal, respaldo previo en `.data/archives/` y la
         aprobación del usuario en ese momento. Mientras tanto, el panel de `U3` los resume a una línea.
+        **Cambiado el 2026-12-13 a "convivir, ocultos en el panel"** (decisión del usuario, después del hallazgo de
+        `U8`: archivarlos ahora no sirve, porque el programa los vuelve a anunciar al arrancar). Ver `U8`.
       - **D4 = texto:** el motivo elegido y la nota van en el `reason` del evento `manual_reason` de hoy
         (`"Took profit before TP1 — rechazo en 4088"`). Sin campo nuevo en el `payload` ni cambio de esquema.
       - **D5 = inglés**, como el resto del CLI.
@@ -1842,7 +1844,7 @@ encabezado de 1B (§6.1), 2A (§6.2) y 3B con el caso TP1 = TP2 (§6.3).
       `.data/`); actualizados `tests/test_order_plan_hook.py` (la escalera en `suggest`, la versión NOT SENT, el
       vencimiento y "✓ Sent", los decimales) y `tests/test_execution_shadow.py` (INV-4 ahora con el panel dibujado
       entero y la versión NOT SENT del plan). SUITE: `2371 passed, 3 skipped`, sin `.data/` antes ni después.
-- [ ] U8. 🖐 Solo si D1 = archivar: ampliar `python -m tools.demo_t76_orders cleanup` (rama de continuación) para que
+- [x] U8. 🖐 Solo si D1 = archivar: ampliar `python -m tools.demo_t76_orders cleanup` (rama de continuación) para que
       acepte una fecha, y archivar con respaldo las líneas `998…` de los eventos del 2026-12-01 y del 2026-12-04 de la
       demo. Toca un archivo real de eventos: con el candado del canal, respaldo previo en `.data/archives/` y la
       aprobación del usuario en ese momento.
@@ -1853,12 +1855,22 @@ encabezado de 1B (§6.1), 2A (§6.2) y 3B con el caso TP1 = TP2 (§6.3).
       estado de hace menos de 60 s; lo escribe cada 10 s), porque mientras corre agrega líneas al archivo del día.
       6 tests nuevos en `tests/test_demo_t76_orders.py` (un día pasado sin tocar los otros, dos fechas con las demás
       líneas iguales al respaldo, la negativa con el programa vivo, la fecha mal escrita). SUITE: 2377 passed, 3 skipped.
-      **Hallazgo, pendiente de decisión del usuario:** al arrancar, el programa vuelve a cargar de `events\` los
+      **Hallazgo:** al arrancar, el programa vuelve a cargar de `events\` los
       identificadores `ea-deal-…` ya anunciados (`BmLoadReported`, `Events.mqh:241`), y cada segundo anuncia las
       transacciones de los últimos 30 días que no estén en esa lista (`BmReportCloses`, `Trade.mqh:676`). De las 53
       líneas `998…` de esos dos archivos (31 del 01-12 y 22 del 04-12), 34 son `ea-deal-…`. Si se archivan antes de que
       esas transacciones salgan de la ventana de 30 días (alrededor del 2027-01-04), el próximo arranque del programa
       las vuelve a escribir en el archivo de ese día y los avisos vuelven.
+      **Hecho 2026-12-13, por otro camino (decisión del usuario: no esperar al 2027-01-04, "estamos haciendo un ajuste
+      de UI"):** D1 pasa a convivir. No se corre `cleanup` y no se toca ningún archivo real. El panel de apertura deja
+      afuera los avisos de los planes de prueba (`RESERVED_TEST_PLAN_FIRST`…`LAST`, 998000001-998000099, ahora en
+      `config/execution.py` y usados también por `tools/demo_t76_orders.py`): `OpeningReport.panel_problems` y
+      `problem_groups` los excluyen; no cuentan ni en el pie ni en la línea del escenario C. `problems` sigue entero, y
+      `orders status --technical` los lista todos. Tests nuevos: los avisos 998… fuera del panel y presentes para
+      `--technical` (incluido el borde 998000100, que ya no es de prueba), el pie que sigue agrupando los demás avisos,
+      y la línea del escenario C. Los tests de agrupar avisos pasaron a usar planes que no son de prueba. El
+      `cleanup --date` de arriba queda disponible para después del 2027-01-04, si algún día se quiere limpiar el
+      archivo. SUITE: 2380 passed, 3 skipped, sin `.data/`.
 - [ ] U9. 🖐 Verificación del usuario en su uso real, en el checkout principal, después de integrar: las tres pantallas
       con sus datos (apertura con y sin urgencias, una intervención manual, un plan con dos objetivos y, cuando ocurra,
       uno con TP1 = TP2). Las diferencias que encuentre se anotan aquí y se corrigen antes de cerrar la sección.
