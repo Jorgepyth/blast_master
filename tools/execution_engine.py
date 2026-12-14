@@ -771,6 +771,60 @@ def retry_rejected(analysis: SavedAnalysis, ctx: EngineContext) -> Optional[Plan
     return send_with_retries(analysis, ctx, kind="retry")
 
 
+# --- Reintento a mano en modo confirm (RF-19, RF-21, RF-33; D18, D21, D39) ---------------------------------------------
+
+def manual_retry_refusal(analysis: SavedAnalysis, ctx: EngineContext) -> Optional[str]:
+    """Por qué el operador no puede reintentar ahora el plan de un análisis, o `None` si puede. En `confirm` se
+    reintenta a mano dentro de los 15 minutos de RF-16: cuando el último plan no salió por un motivo de `RETRY_ON`
+    (datos viejos, spread ancho) o cuando el broker rechazó las dos mitades de lo enviado (RF-33). En `auto` el proceso
+    de fondo ya reintenta solo. Solo lee (y trae los eventos del programa, para ver un rechazo)."""
+    mode, _ = allowed_mode(ctx)
+    if mode != "confirm":
+        if mode == "auto":
+            return "auto mode retries by itself in the background"
+        return f"retries are by hand only in confirm mode (EXECUTION_MODE={ctx.cfg.mode})"
+    plan = latest_plan(ctx, analysis.trade_id)
+    if plan is None:
+        return "this analysis has no order plan"
+    deadline = confirmation_deadline(analysis, ctx.cfg)
+    if ctx.clock() >= deadline:
+        return f"the {ctx.cfg.confirm_window_min}-minute window closed at {utc_to_gt(deadline):%H:%M} GT"
+    if plan.reason in RETRY_ON:
+        return None
+    if plan.reason is None:
+        if ctx.channel is not None:
+            fresh_rows(ctx)
+        if rejected_by_broker(ctx, plan.plan_number):
+            return None
+        return f"plan {plan.plan_number} has no reason to retry (it was sent or is waiting for your confirmation)"
+    return f"plan {plan.plan_number} was not sent for a reason that cannot be retried ({plan.reason})"
+
+
+def replan_for_confirmation(analysis: SavedAnalysis, ctx: EngineContext) -> PlanOutcome:
+    """El reintento a mano de `confirm`: vuelve a calcular el plan con el estado de ahora y lo guarda como un plan nuevo
+    `retry`. No envía nada: sin motivo, el envío pasa por la confirmación de siempre (`confirm_plan`, que recalcula otra
+    vez y revisa duplicados). Levanta `ValueError` si `manual_retry_refusal` no lo deja."""
+    refusal = manual_retry_refusal(analysis, ctx)
+    if refusal is not None:
+        raise ValueError(refusal)
+    return save_plan(compute_plan(analysis, ctx, mode="confirm"), analysis, ctx, kind="retry")
+
+
+def retryable_analyses(ctx: EngineContext) -> List[SavedAnalysis]:
+    """Los análisis de la cuenta activa que el operador puede reintentar ahora (más nuevo primero): los que tienen un
+    plan guardado dentro de la ventana y pasan `manual_retry_refusal`."""
+    since = utc_to_gt(ctx.clock() - timedelta(minutes=ctx.cfg.confirm_window_min))
+    rows = ctx.session.query(OrderPlan.trade_id).filter(OrderPlan.saved_at >= since).order_by(OrderPlan.saved_at.desc(),
+                                                                                              OrderPlan.id.desc())
+    trade_ids = list(dict.fromkeys(row[0] for row in rows))
+    found = []
+    for trade_id in trade_ids:
+        analysis = load_saved_analysis(ctx.session, trade_id)
+        if analysis is not None and manual_retry_refusal(analysis, ctx) is None:
+            found.append(analysis)
+    return found
+
+
 # --- T38: contexto para el proceso de fondo y el wizard ---------------------------------------------------------------
 
 def _decimal_or_none(value: Any) -> Optional[Decimal]:

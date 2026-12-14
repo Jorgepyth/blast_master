@@ -1884,6 +1884,32 @@ encabezado de 1B (§6.1), 2A (§6.2) y 3B con el caso TP1 = TP2 (§6.3).
 | RF-43 | U3, U4, U5 |
 | INV-2, INV-4 | U3, U5, U7 |
 
+## P. Reintento a mano en `confirm` (2026-12-14)
+
+- [x] R1. Reintentar a mano, dentro de los 15 minutos, un plan que no salió por un motivo que se reintenta.
+      (RF-19, RF-21, RF-33; D18, D21, D39)
+      **Por qué:** en `confirm`, si el plan fallaba ya al guardar, el CLI solo decía "No order was sent" y no había
+      forma de reintentar, aunque RF-19 y RF-21 lo permiten dentro de la ventana. El reintento solo existía si el plan
+      salía bien al guardar y fallaba al confirmar (T42), y en `auto` lo hace el proceso de fondo. Caso real: análisis
+      `049f5a57` de XAU, 2026-12-14 08:54, plan 24 con `stale_data` (`status age 677.9 s, clock skew -0.94 s`): el
+      estado de MetaTrader tenía unos 11 minutos. El "clock skew" del detalle estaba bien.
+      **Hecho:** en el motor, `manual_retry_refusal` (por qué no se puede reintentar, o `None`: solo en `confirm`,
+      con plan, dentro de la ventana, con el último plan en `RETRY_ON` o con las dos mitades rechazadas por el broker),
+      `replan_for_confirmation` (vuelve a calcular y guarda un plan `retry`; **no envía**, el envío sigue pasando por
+      `confirm_plan`, que recalcula y revisa duplicados) y `retryable_analyses`. Ninguna está en la lista de funciones
+      de envío de `tests/test_broker_write_guard.py`, porque ninguna envía. En el CLI, `retry_order_screen`, después del
+      plan en `confirm`: "Retry now" / "Continue without order", con qué revisar y el vencimiento; un reintento fallido
+      avisa y nunca frena el CLI (INV-2). Comando `python cli/main.py orders retry [ID]` (sin ID busca los análisis que
+      se pueden reintentar; acepta los 8 caracteres de las listas) y la opción "[R]" del menú Orders.
+      Tests: 20 nuevos en `tests/test_order_retry.py` (motor con el programa falso: datos viejos reintentados y
+      confirmados, reintento todavía viejo, ventana cerrada, motivo final, plan esperando confirmación, sin plan y
+      fuera de `confirm`, rechazo doble reintentado una vez, la lista; CLI: reintentar y confirmar, continuar sin
+      orden, volver a preguntar, ventana cerrada, motivo final, reintento que falla, el gancho al guardar, `orders
+      retry` sin nada, con el análisis, por ID corto fuera de la ventana, ID desconocido, y el menú).
+      SUITE: 2453 passed, 3 skipped, sin `.data/`.
+- [ ] R2. 🖐 Verificación del usuario en su uso real: con MetaTrader cerrado o el programa detenido, guardar un
+      análisis en `confirm`, ver "Retry now", abrir MetaTrader y reintentar hasta la confirmación.
+
 ## Trazabilidad RF → Tarea
 
 | RF | Tareas | RF | Tareas | RF | Tareas |
@@ -1899,16 +1925,16 @@ encabezado de 1B (§6.1), 2A (§6.2) y 3B con el caso TP1 = TP2 (§6.3).
 | RF-9 | T9 | RF-30 | T64 | RF-51 | T54 |
 | RF-10 | T10, T70 | RF-31 | T66 | RF-52 | T55 |
 | RF-11 | T2, T10 | RF-32 | T66 | RF-53 | T18, T39, T45, T46, T62 |
-| RF-12 | T24, T60 | RF-33 | T28, T37, T38, T66 | RF-54 | T18, T39 |
+| RF-12 | T24, T60 | RF-33 | T28, T37, T38, T66, R1 | RF-54 | T18, T39 |
 | RF-13 | T12 | RF-34 | T65 | RF-55 | T71 |
 | RF-14 | T2, T35 | RF-35 | T7, T59 | RF-56 | T68 |
 | RF-15 | T36, T42 | RF-36 | T65 | RF-57 | T22, T60, T69 |
 | RF-16 | T36 | RF-37 | T5, T16, T40, T66 | RF-58 | T72 |
 | RF-17 | T41 | RF-38 | T15, T17, T60, T61 | RF-59 | T32, T32b, T45, T45b, T46, T76 |
 | RF-18 | T36, T42 | RF-39 | T65 | RF-60 | T32, T32b |
-| RF-19 | T21, T37, T38 | RF-40 | T30, T43 | RF-61 | T37b, T58, T67 |
+| RF-19 | T21, T37, T38, R1 | RF-40 | T30, T43 | RF-61 | T37b, T58, T67 |
 | RF-20 | T22 | RF-41 | T31, T43 | RF-62 | T3, T13, T56 |
-| RF-21 | T23, T37, T38 | RF-42 | T30, T43 | RF-63 | T74 |
+| RF-21 | T23, T37, T38, R1 | RF-42 | T30, T43 | RF-63 | T74 |
 
 Criterios de finalización de la spec sin un RF propio: la demo en una sesión de prueba (T74b) y las pruebas a
 propósito de la Etapa 2 (T76, también en RF-59).

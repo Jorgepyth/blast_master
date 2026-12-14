@@ -1575,6 +1575,40 @@ def orders_review_plan(plan_number, matches, note=None):
     return True, f"Plan {plan_number} reviewed: {'matches' if matches else 'differs'}."
 
 
+def orders_retry(trade_id=None):
+    """Reintento a mano en `confirm` (RF-19, RF-21, RF-33; D18, D21): vuelve a calcular el plan de un análisis cuyo último
+    plan no salió por un motivo que se reintenta, dentro de los 15 minutos, y sigue a la confirmación de siempre. Sin
+    `trade_id` (o un prefijo, como los 8 caracteres de las listas) busca los análisis que se pueden reintentar; con uno
+    solo, lo toma, y con varios, pregunta. Devuelve `(ok, mensaje)` como los demás comandos de `orders`."""
+    import tools.execution_engine as engine
+    from tools.database import UnifiedDepartment
+    ctx = _orders_context()
+    key = ctx.account_key
+    if trade_id:
+        ids = [row[0] for row in ctx.session.query(UnifiedDepartment.id)
+               .filter(UnifiedDepartment.id.like(f"{trade_id.strip()}%")).limit(2)]
+        if len(ids) != 1:
+            what = "No analysis" if not ids else "More than one analysis"
+            return False, f"[danger]{what} matches {trade_id!r} in account {key}.[/danger]"
+        analysis = engine.load_saved_analysis(ctx.session, ids[0])
+        refusal = engine.manual_retry_refusal(analysis, ctx)
+        if refusal is not None:
+            return False, f"[danger]Cannot retry {ids[0][:8]}: {refusal}.[/danger]"
+    else:
+        found = engine.retryable_analyses(ctx)
+        if not found:
+            return False, (f"[danger]Nothing to retry: no plan of the last {ctx.cfg.confirm_window_min} min in account "
+                           f"{key} stopped for a reason that can be retried.[/danger]")
+        analysis = found[0]
+        if len(found) > 1:
+            analysis = inquirer.select(
+                message="Which analysis?", pointer=">", qmark="", style=INQUIRER_STYLE,
+                choices=[Choice(a, name=f"{a.trade_id[:8]} {a.asset} {a.market_bias} (saved {a.created_at:%H:%M})")
+                         for a in found]).execute()
+    result = retry_order_screen(analysis, ctx, None, key, ask_first=False)
+    return True, ("" if result == "sent" else f"Analysis {analysis.trade_id[:8]}: no order ({result}).")
+
+
 def _finish(ok_message):
     ok, message = ok_message
     console.print(message)
@@ -1620,6 +1654,13 @@ def orders_review_plan_command(plan_number, matches, note):
     if matches == (note is not None):
         raise click.UsageError("use exactly one of --matches or --differs NOTE")
     _finish(orders_review_plan(plan_number, matches, note))
+
+
+@orders.command("retry")
+@click.argument("trade_id", required=False)
+def orders_retry_command(trade_id):
+    """Retry the order plan of an analysis that was not sent (stale data, spread, broker rejection), within 15 min."""
+    _finish(orders_retry(trade_id))
 
 
 @orders.command("stage")
@@ -1713,6 +1754,7 @@ def flow_orders_menu():
                      Choice("test", name="[5] Record a stage 2 test"), Choice("stage", name="[6] Stage"),
                      Choice("judge", name="[7] Lesson and emotions of an automatic operation"),
                      Choice("review", name="[8] Record a plan reviewed by hand (stage 1)"),
+                     Choice("retry", name="[R] Retry a plan that was not sent (within 15 min)"),
                      Choice("back", name="[9] Back to Main Menu")],
             pointer=">", qmark="", style=INQUIRER_STYLE).execute()
         if action == "back":
@@ -1731,6 +1773,13 @@ def flow_orders_menu():
             console.print(orders_stage_text())
         elif action == "judge":
             flow_judge_automatic_operation()
+        elif action == "retry":
+            try:
+                message = orders_retry()[1]
+            except Exception as exc:  # noqa: BLE001 -- el menú sigue aunque el reintento falle
+                message = f"[danger]Retry failed: {exc}[/danger]"
+            if message:
+                console.print(message)
         elif action == "review":
             plan_number = get_mandatory_int("Plan number")
             verdict = inquirer.select(message="Against your own calculation, the plan...",
@@ -3375,10 +3424,7 @@ def order_plan_after_save(trade_id):
     if cfg.mode == "suggest":
         return False
     if cfg.mode == "confirm":
-        if outcome.reason is None:
-            confirm_order_screen(analysis, ctx, outcome)
-        else:
-            console.print("The analysis is saved. No order was sent.")
+        retry_order_screen(analysis, ctx, outcome, key)
         return True
     if outcome.reason is None:
         console.print(f"[success]Order sent to MetaTrader (plan {outcome.plan_number}).[/success]")
@@ -3506,6 +3552,45 @@ def confirm_order_screen(analysis, ctx, outcome):
         shown = result
         if result.reason not in engine.RETRY_ON or ctx.clock() >= engine.confirmation_deadline(analysis, ctx.cfg):
             return result.reason
+
+
+def retry_order_screen(analysis, ctx, outcome, account=None, *, ask_first=True):
+    """Spec 003 (RF-19, RF-21, RF-33; D18, D21): después de mostrar un plan en `confirm`. Sin motivo, la confirmación de
+    siempre. Con un motivo que se reintenta (datos viejos, spread ancho, rechazo del broker) y la ventana abierta,
+    "Retry now" vuelve a calcular el plan con el estado de ahora (un plan `retry` nuevo) y lo muestra; "Continue
+    without order" deja el análisis guardado sin orden. Con `ask_first=False` el primer reintento sale sin preguntar
+    (`orders retry`). Devuelve lo que devolvió la confirmación, o el motivo con el que quedó sin orden."""
+    import tools.execution_engine as engine
+    from cli.order_screens import expiry_line, retry_hint
+    ask = ask_first
+    while outcome is None or outcome.reason is not None:
+        reason = getattr(outcome, "reason", None)
+        refusal = engine.manual_retry_refusal(analysis, ctx)
+        if refusal is not None:
+            if reason in engine.RETRY_ON:
+                console.print(f"[warning]No retry: {refusal}.[/warning]")
+            console.print("The analysis is saved. No order was sent.")
+            return reason
+        if ask:
+            deadline = engine.confirmation_deadline(analysis, ctx.cfg)
+            console.print(retry_hint(reason))
+            console.print(f"[bold]{expiry_line(engine.utc_to_gt(deadline), (deadline - ctx.clock()).total_seconds())}"
+                          "[/bold]")
+            choice = inquirer.select(
+                message="Retry the order plan?",
+                choices=[Choice("retry", name="Retry now"), Choice("continue", name="Continue without order")],
+                pointer=">", qmark="", style=INQUIRER_STYLE).execute()
+            if choice == "continue":
+                console.print("The analysis is saved. No order was sent.")
+                return reason
+        ask = True
+        try:
+            outcome = engine.replan_for_confirmation(analysis, ctx)
+        except Exception as exc:  # noqa: BLE001 -- INV-2: un reintento fallido nunca frena el CLI
+            console.print(f"[warning]Order plan not computed: {exc}. The analysis is saved.[/warning]")
+            return reason
+        render_order_plan(outcome, analysis, account)
+    return confirm_order_screen(analysis, ctx, outcome)
 
 
 def auto_export_and_wait(symbols_of):

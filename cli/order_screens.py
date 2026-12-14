@@ -864,6 +864,17 @@ def expiry_line(deadline_gt: datetime, left_s: float) -> str:
     return f"Expires {deadline_gt:%H:%M} GT ({left // 60} min left)"
 
 
+_RETRY_HINTS = {
+    "stale_data": "Check that MetaTrader is open and BlastMasterExecutor is running on the chart, then retry.",
+    "spread_too_wide": "Wait for the spread to narrow, then retry.",
+}
+
+
+def retry_hint(reason: Optional[str]) -> str:
+    """Qué revisar antes de reintentar un plan que no salió (RF-19, RF-21, RF-33)."""
+    return _RETRY_HINTS.get(reason or "", "The broker rejected both halves: check MetaTrader's journal, then retry.")
+
+
 def sent_line(before: Any, after: Any) -> str:
     """La línea después de enviar (§6.3, RF-15): lo que cambió al recalcular con el precio del momento, incluido el paso
     de dos objetivos a uno o al revés."""
